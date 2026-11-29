@@ -18,6 +18,12 @@
 -- the draw distance. Border rings have their own 3-slot cache keyed by a
 -- signature and are replaced only once their successor is built.
 local V = ...
+local RockOutline=V.require("render/PowerRockOutline")
+local SilphStone=V.require("render/SilphStone")
+local InteriorGlass=V.require("render/InteriorGlass")
+local InteriorRoomStyle=V.require("data/InteriorWallProfile")
+local InteriorDoorLive = V.require("render/InteriorDoorLive")
+local okFurnitureSupport,NativeFurnitureSupport=pcall(V.require,"mesh/interiors/props/NativeFurnitureSupport")
 local Mat4 = V.require("render/Mat4")
 local Perf = V.require("render/OutdoorPerf") -- Lab 55
 local Shaders = V.require("render/Shaders")
@@ -922,7 +928,11 @@ end
 
 local function releaseRecord(rec)
   if not rec then return end
+  InteriorDoorLive.release(rec.interiorDoorState);rec.interiorDoorState=nil
   Shrubs.release(rec)
+  RockOutline.release(rec.rockOutline);rec.rockOutline=nil
+  if rec.stoneMesh then rec.stoneMesh:release();rec.stoneMesh=nil end
+  InteriorGlass.release(rec.interiorGlass);rec.interiorGlass=nil
   if rec.compiledCaveImage then rec.compiledCaveImage:release();rec.compiledCaveImage=nil end
   if rec.healerFR then rec.healerFR.released = true end
   if rec.buildOwner then rec.buildOwner.inflight[rec]=nil;rec.buildOwner=nil end
@@ -1269,16 +1279,24 @@ function Scene.waterSummary(input, geom)
     seaY = heights[math.floor((#heights + 1) / 2)]
   end
   local seaPx
+  local seaRects={}
+  for mid in pairs(mids)do
+   local a,b,c,d
+   if input.atlas and input.atlas.underRect then a,b,c,d=input.atlas.underRect(mid)end
+   if a then seaRects[#seaRects+1]={a,b,c,d} end
+  end
   local atlas = input.atlas
   if seaMid and atlas and atlas.underRect and atlas.w and atlas.h then
     local u0, v0 = atlas.underRect(seaMid)
     if u0 then seaPx = { math.floor(u0 * atlas.w + 0.5), math.floor(v0 * atlas.h + 0.5) } end
   end
   return { blocks = blocks, total = total, waterCells = waterCells, seaMid = seaMid,
-           seaY = seaY, seaPx = seaPx }
+           seaY = seaY, seaPx = seaPx, seaRects=seaRects }
 end
 
 function Scene:_build(key, input)
+  InteriorRoomStyle.bindStyle(self,key,input) -- same admission on fresh and warm records
+  if input and not input.isBorder and okFurnitureSupport and type(NativeFurnitureSupport)=="table" and type(NativeFurnitureSupport.bind)=="function" then NativeFurnitureSupport.bind(input) end -- bind live admission before cache hydration too
   local solarBuild = Solar.available(self) and not sunless(input)
   local t0 = now()
   -- Lab 57 SIGNS: sign textures are prepared HERE, in the build coroutine and before the mesher, which drops
@@ -1326,6 +1344,7 @@ function Scene:_build(key, input)
     layoutVersion = input.layoutVersion, mesher = mesherName, sig = input.sig,
     isBorder = input.isBorder or nil,
   }
+  rec.interiorDoorState=InteriorDoorLive.new(atlas)
   rec.compiledCaveImage=geom.compiledCaveImage
   rec.compiledCaveQuery=geom.compiledCaveQuery
   rec.compiledCaveAnimation=geom.compiledCaveAnimation
@@ -1335,6 +1354,9 @@ function Scene:_build(key, input)
     self.inflight[rec]=true;rec.buildOwner=self;rec.buildCoroutine=coroutine.running()
   end
   rec.healerFR = geom.roomShell and geom.roomShell.healerFR or nil
+  SilphStone.attach(rec,input,V.require)
+  RockOutline.attach(rec,input,geom,V.require)
+  rec.interiorGlass=InteriorGlass.new(geom.roomShell and geom.roomShell.martGlass)
   if signOwner then -- the record now owns the sign resources
     rec.signRuntime, signOwner.signRuntime = signState, nil
     self.inflight[signOwner] = nil; signOwner.buildOwner = nil
@@ -1568,9 +1590,14 @@ function Scene:_pcSettings(input, plan)
     sun = Solar.mode()
     slice = sun == "moving" and (sliceOn() and "1" or "0") or "-"
   end
+  local rocks=""
+  if input.mapId=="FR_POWER_PLANT" and not input.isBorder and input.pair=="building__rom_082d4e9c" then
+    local plant=V.require("mesh/interiors/PowerPlant")
+    rocks=";powerRocks="..plant.rockOutlineProducer..";powerSurfaces="..plant.surfaceProducer
+  end
   return ("sh=%d;sun=%s;sl=%s;rg=%d;plan=%s;sg=%d"):format(self.shadows and 1 or 0, sun, slice,
     self.retroGrass and 1 or 0, tostring(plan), input.signCompat and 1 or 0) -- Lab 57 SIGNS: the sign gate changes sign geometry
-    .. ";sd=" .. self:_pcSignDigest(input) .. ";vt=" .. (VoxelTrees.active() and "1" or "0")
+    .. rocks .. ";sd=" .. self:_pcSignDigest(input) .. ";vt=" .. (VoxelTrees.active() and "1" or "0")
 end
 
 -- Top of _build. -> nil (cache off / bypassed) | ctx; ctx.rec is a finished record on a hit.
@@ -1610,6 +1637,8 @@ function Scene:_pcBegin(key, input, signState)
     host.voxelTreeMode=voxelTreeMode
     if SignRuntime then host.signUpload, host.signRelease = SignRuntime.upload, SignRuntime.release end
     local rec = pc:tryLoad(self, rk, full, input, plan, host)
+    if rec then SilphStone.attach(rec,input,V.require);RockOutline.attach(rec,input,nil,V.require) end
+    if rec then rec.interiorDoorState=InteriorDoorLive.new(input.atlas) end
     host.signState = nil
     if treeGeneration~=VoxelTrees.generation() or voxelTreeMode~=(VoxelTrees.active()==true) then
       if rec then releaseRecord(rec) end
@@ -1656,6 +1685,7 @@ function Scene:_pcFinish(ctx, rec, input, plan)
   elseif not ctx.voxelTreeMode and (rec.frVoxelTrees or ctx.voxelTrees) then why = "unexpected voxel trees"
   elseif rec.mesher ~= "FrlgMesher" then why = "mesher " .. tostring(rec.mesher)
   elseif rec.healerFR then pc:bypass("healer rig"); rec.pcInfo = nil; return
+  elseif rec.interiorGlass then pc:bypass("interior glass rig"); rec.pcInfo=nil; return
   elseif plan ~= ctx.plan then why = "plan changed"
   elseif self:_pcSettings(input, plan) ~= ctx.settings then why = "settings changed"
   elseif self._pcPainted then why = "painted atlas without pre-paint pixels"
@@ -1782,6 +1812,7 @@ end
 -- FAR SHADOWS / SUN SHADOWS policy for one record. -> "now" (Lab 52: mask
 -- inline) | "defer" | "skip". Indoor/cave contact masks are always "now".
 function Scene:_maskPlan(key, input)
+  if self._evenIndoor and self._evenIndoor[key]then return "skip"end
   if sunless(input) then return "now" end
   return self:_maskPlanFor(key, input.isBorder == true)
 end
@@ -2663,7 +2694,12 @@ function Scene:prepareFrame(env)
   end
   local frame = env.frame or 0
   for _, rec in ipairs(visible) do
-    local img = rec.compiledCaveImage or liveImage(rec.pair, nil, false)
+    local live = liveImage(rec.pair, nil, false)
+    local img = rec.compiledCaveImage or live
+    if rec.interiorDoorState then
+      local why;img,why=InteriorDoorLive.refresh(rec.interiorDoorState,live,env.frame)
+      if why and not rec.interiorDoorState.warned then rec.interiorDoorState.warned=true;self.log(why) end
+    end
     if img then
       rec.liveTex = img
       rec.opaqueTex = not rec.compiledCaveImage and env.mips and Mip.get(img, frame) or img
@@ -2704,7 +2740,7 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
               (Solar.casts(self) and rec.solarBucket == self._solarDirection.bucket)) then
               if rec.shadowKind == "sun" then Solar.noteMask(env.vp) end
               Shaders.shadow(shader, rec.shadow, rec.shadowXf[1], rec.shadowXf[2])
-            elseif rec.poolsOnly then
+            elseif not env.unshadedIndoor and rec.poolsOnly then
               -- worker "atmos" (GW-P4): shadows off, pools-only mask present
               Shaders.shadow(shader, rec.poolsOnly, rec.shadowXf[1], rec.shadowXf[2], nil, nil, true)
             else
@@ -2753,7 +2789,7 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
             -- false here, which is exactly "ignore VertexAO" (Shaders.ao).
             local aoOn = (layer == "opaque" and rec.aoOpaque)
               or (layer == "under" and rec.aoUnder) or false
-            Shaders.ao(shader, aoOn)
+            Shaders.ao(shader, not env.unshadedIndoor and aoOn)
           end
           local t = tex(rec)
           if t and ch.mesh:getTexture() ~= t then ch.mesh:setTexture(t) end
@@ -2782,7 +2818,7 @@ local function bindSignMap(self, shader, rec, env)
     (Solar.casts(self) and rec.solarBucket == self._solarDirection.bucket)) then
     if rec.shadowKind == "sun" then Solar.noteMask(env.vp) end
     Shaders.shadow(shader, rec.shadow, rec.shadowXf[1], rec.shadowXf[2])
-  elseif rec.poolsOnly then
+  elseif not env.unshadedIndoor and rec.poolsOnly then
     Shaders.shadow(shader, rec.poolsOnly, rec.shadowXf[1], rec.shadowXf[2], nil, nil, true)
   else
     Shaders.shadow(shader, nil)
@@ -2796,6 +2832,7 @@ local function overTex(rec) return rec.overTex end
 local function keyedTex(rec) return rec.keyedTex or rec.liveTex end
 
 function Scene:draw(env)
+  env=InteriorRoomStyle.drawEnv(self,env) -- local shadow-free room view; caller env untouched
   local g = love.graphics
   local opaque = Shaders.get("OPAQUE")
   local cutout = TreeView.shader(Shaders)
@@ -2825,6 +2862,7 @@ function Scene:draw(env)
     end
     counters = { calls = 0, tris = 0 }
   end
+  if env.gpuDetail=="staticLayers" then pcall(env.gpuTimer.beginGpuPass,"staticLayers",env.gpuEye) end
   g.setShader(opaque)
   Shaders.frame(opaque, env)
   drawLayer(self, opaque, "opaque", opaqueTex, env, planes, counters, true)
@@ -2834,21 +2872,38 @@ function Scene:draw(env)
   drawLayer(self, cutout, "under", underTex, env, planes, counters, true)
   drawLayer(self, cutout, "over", overTex, env, planes, counters, true)
   drawLayer(self, cutout, "keyed", keyedTex, env, planes, counters, true)
+  if env.gpuDetail=="staticLayers" then pcall(env.gpuTimer.endGpuPass,"staticLayers",env.gpuEye) end
+  if env.gpuDetail=="foliageTrees" then pcall(env.gpuTimer.beginGpuPass,"foliageTrees",env.gpuEye) end
   if self.voxelTrees then self.voxelTrees:draw(self, env, planes, boxVisible, cutout, counters) end
+  if env.gpuDetail=="foliageTrees" then pcall(env.gpuTimer.endGpuPass,"foliageTrees",env.gpuEye) end
+  if env.gpuDetail=="propsSigns" then pcall(env.gpuTimer.beginGpuPass,"propsSigns",env.gpuEye) end
   if SignRuntime then SignRuntime.draw(self, cutout, Shaders, env, planes, boxVisible, counters, bindSignMap) end -- Lab 57 SIGNS
+  if env.gpuDetail=="propsSigns" then pcall(env.gpuTimer.endGpuPass,"propsSigns",env.gpuEye) end
+  if env.gpuDetail=="foliageShrubs" then pcall(env.gpuTimer.beginGpuPass,"foliageShrubs",env.gpuEye) end
   Shrubs.draw(self,Shaders,env,counters,bindSignMap)
+  if env.gpuDetail=="foliageShrubs" then pcall(env.gpuTimer.endGpuPass,"foliageShrubs",env.gpuEye) end
+  if env.gpuDetail=="grass" then pcall(env.gpuTimer.beginGpuPass,"grass",env.gpuEye) end
+
   if self.retroGrass then
     local pt = self._pacerPass -- Lab 55 (G0): FramePacer.PASS.grass = 4
     local t0 = pt and pt.clock()
     self.retroGrass:draw(self,env,planes,boxVisible,opaque,cutout,counters)
     if t0 then pt.sample(4, t0) end
   end
+  if env.gpuDetail=="grass" then pcall(env.gpuTimer.endGpuPass,"grass",env.gpuEye) end
+  if env.gpuDetail=="propsLighting" then pcall(env.gpuTimer.beginGpuPass,"propsLighting",env.gpuEye) end
   if self.lighting then
     for _,rec in ipairs(self.visible or{})do
       if rec.lightRecord then local calls,tris=self.lighting:draw(rec,env);counters.calls=counters.calls+calls;counters.tris=counters.tris+tris end
     end
   end
+  if env.gpuDetail=="propsLighting" then pcall(env.gpuTimer.endGpuPass,"propsLighting",env.gpuEye) end
   g.setShader()
+  for _,rec in ipairs(self.visible or {}) do
+    if rec.stoneMesh then SilphStone.draw(rec,env,counters) end
+    if rec.rockOutline then RockOutline.draw(rec,counters) end
+  end
+  InteriorGlass.draw(self,env,counters)
   self.frameTris = counters.tris
   self.frameCalls = counters.calls
   self.grassMotionTris=counters.motionTris or 0

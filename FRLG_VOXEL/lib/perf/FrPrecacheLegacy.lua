@@ -1,6 +1,66 @@
 -- Exact prior cache identities: scheduling/IO changes only.
 -- Geometry, source, codec and renderer output parity are separately required.
 return {
+ -- Exact battle-card performance patch; all299 retained producer rows match3296.
+ ["0c6d2d3849fea69a1296d4ebb2816207"]={"61bcc83fecbc7eee39dbd60c363a9519","65778b1ea22bd4542f40727ebecc633f","0504b94075fdc5213479d5817d3038e8","0d1ce2431a5fc17a70cb50d76bd9e65f","023279b4279c09f6379e5f046935c844"},
+
+ -- Exact remaining-stalls patch: four pure live modules excluded; all300 retained producer rows match3295.
+ ["61bcc83fecbc7eee39dbd60c363a9519"]={"65778b1ea22bd4542f40727ebecc633f","0504b94075fdc5213479d5817d3038e8","0d1ce2431a5fc17a70cb50d76bd9e65f","023279b4279c09f6379e5f046935c844"},
+
+ -- Exact3294 static producers unchanged: retained BattleCut shader preparation only.
+ ["65778b1ea22bd4542f40727ebecc633f"]={"0504b94075fdc5213479d5817d3038e8","0d1ce2431a5fc17a70cb50d76bd9e65f","023279b4279c09f6379e5f046935c844"},
+ -- Exact3293 static producers unchanged: only painted runtime resource preparation.
+ ["0504b94075fdc5213479d5817d3038e8"]={"0d1ce2431a5fc17a70cb50d76bd9e65f","023279b4279c09f6379e5f046935c844"},
+ -- Exact3292 producer identity: XR live session and refresh help text only.
+ ["0d1ce2431a5fc17a70cb50d76bd9e65f"]={"023279b4279c09f6379e5f046935c844"},
+ -- Battle runtime culling, stage search and spawn scheduling only; static record production unchanged.
+ ["73b1464e178236acee1e5e83e1be0605"]={"da523f80d9c9699f93df7c03054abbe4","12c92f930d64ffc631d775a5e219d39e","e163a680d484740372692bdd996f7f21","7a1dc06addb575efba4f3f5b942bc783","eb0f55c26432a711635f85eb860d95e2","4d4117b2f84259def105fdda4f26d40e","110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Follower exhausted rest and VR release lifecycle only; static record production unchanged.
+ ["da523f80d9c9699f93df7c03054abbe4"]={"12c92f930d64ffc631d775a5e219d39e","e163a680d484740372692bdd996f7f21","7a1dc06addb575efba4f3f5b942bc783","eb0f55c26432a711635f85eb860d95e2","4d4117b2f84259def105fdda4f26d40e","110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Follower faint lifecycle only; static record production unchanged.
+ ["12c92f930d64ffc631d775a5e219d39e"]={"e163a680d484740372692bdd996f7f21","7a1dc06addb575efba4f3f5b942bc783","eb0f55c26432a711635f85eb860d95e2","4d4117b2f84259def105fdda4f26d40e","110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Battle preparation scheduling and loading screen labels only; static record production unchanged.
+ ["e163a680d484740372692bdd996f7f21"]={"7a1dc06addb575efba4f3f5b942bc783","eb0f55c26432a711635f85eb860d95e2","4d4117b2f84259def105fdda4f26d40e","110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Equivalent shading and timing probes only; static record production unchanged.
+ ["7a1dc06addb575efba4f3f5b942bc783"]={"eb0f55c26432a711635f85eb860d95e2","4d4117b2f84259def105fdda4f26d40e","110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Render timing markers only; static record production unchanged.
+ ["eb0f55c26432a711635f85eb860d95e2"]={"4d4117b2f84259def105fdda4f26d40e","110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Wilds dynamic sprite reuse only; static world record producers unchanged.
+ ["4d4117b2f84259def105fdda4f26d40e"]={"110294bfea0a55c4626425ed630c1e97","6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Exact3278 GPU pass diagnostic markers only; static world record producers unchanged.
+ ["110294bfea0a55c4626425ed630c1e97"]={"6386d64fb34ec18f4b4d2b7f3d392c74","2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Exact3277 world eye-target allocation only; static world record producers unchanged.
+ ["6386d64fb34ec18f4b4d2b7f3d392c74"]={"2e223858500a01eac1b80c0819b9d1af","060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Exact3276 tree GPU stride plus zero-effect fragment guards; static record producers remain unchanged.
+ ["2e223858500a01eac1b80c0819b9d1af"]={"060aabde5a48ea1241ba846e829f63a6","2dec7a73e0acf4d3e0d6e8ca99188994"},
+
+ -- Exact3276 tree GPU template stride only; CPU stamp producer and all retained render attributes verified separately.
+ ["2dec7a73e0acf4d3e0d6e8ca99188994"]={"060aabde5a48ea1241ba846e829f63a6"},
+
+ -- Exact3275 changes only live presentation and shader execution shortcuts; static world producers, geometry, textures and density unchanged.
+ ["9e1c933d1bf5f20c9b5a25c1a3b6ed06"]={"65ab4c264eb7f0d0764cd5024feee376","66929036ffa79060449c60743b6a739c","215f09cd4d64f3f7679081ba8d761421","5d0cf78e16cfe2862e305343b8413c15","810759520e5caa97f16a0b96336911ae"},
+
+ -- Exact3274 adds only diagnostic probe registrations to FramePacer; static producers unchanged. Native encounter/roamer functions are outside this mod fingerprint.
+ ["65ab4c264eb7f0d0764cd5024feee376"]={"66929036ffa79060449c60743b6a739c","215f09cd4d64f3f7679081ba8d761421","5d0cf78e16cfe2862e305343b8413c15","810759520e5caa97f16a0b96336911ae"},
+
+ -- Exact3273 live panel-copy deferral and uniform capability cache only; static producer and GLSL sources unchanged.
+ ["66929036ffa79060449c60743b6a739c"]={"215f09cd4d64f3f7679081ba8d761421","5d0cf78e16cfe2862e305343b8413c15","810759520e5caa97f16a0b96336911ae"},
+
+ -- Exact3272 live billboard uploads, idle watch hold and callback timing only; static producers unchanged.
+ ["215f09cd4d64f3f7679081ba8d761421"]={"5d0cf78e16cfe2862e305343b8413c15","810759520e5caa97f16a0b96336911ae"},
+
+ -- Exact3271 diagnostics and Recall only; static world producers unchanged.
+ ["5d0cf78e16cfe2862e305343b8413c15"]={"810759520e5caa97f16a0b96336911ae"},
+
  -- Exact3264 GC headroom scheduling only; static producer output unchanged.
  ["5c7ff67792f3301f16e45f53df020821"]={"49edf7da7976037edd13e20f9119ff70","e9ce22a5df9d367f47594f825c78baf8","547faaddc78603ec3f77dcc86f669764","f3693637e020ab516f081bd28e38c205","0859563cc0619ed338ab921c73523c0d","e55ca30ae0dfe3596b2d0014fc4145a5","18d8db4cb0740a71cd7b3d0dbee1e04c","f788608e65e3795936968f4ed04ba6e0","b53b3add0d22252d3590db5c2e00cae8"},
  -- Exact3263 capture-HUD adoption guard only; static producer output unchanged.

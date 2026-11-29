@@ -115,8 +115,26 @@ function M.install(V,Host)
   local previous=rawget(fa,'tick');local original=fa.tick
   if type(original)~='function'then return false end
   local function wrapped(self,...)
-   local l=rec.lease;if l then step(l)end
-   return original(self,...)
+   local l=rec.lease
+   if l and l.adoptPending then
+    -- The prior native role can still be recall/rest until this tick resolves
+    -- the accepted throw. Keep the landing pose without treating that old role
+    -- as a new cancellation of the just-created lease.
+    if not active(l)then clear('context changed')else
+     if not l.npc then l.npc=Native.current()end
+     if l.npc then put(l.npc,l.pose)end
+    end
+   elseif l then step(l)end
+   local result=original(self,...)
+   -- A physical throw owns the reveal. The native renderer is adopted at full
+   -- size, hidden by Catch, instead of growing once before the VR beam starts.
+   if l and rec.lease==l and l.cryPending and l.npc and Native.current()==l.npc
+    and active(l) and self.mon==l.mon
+    and self.role=='follow' and self.renderer and (self.renderer.recall or 1)>=1 then
+    l.cryPending,l.adoptPending=false,false
+    if type(l.patch.playCry)=='function'then pcall(l.patch.playCry,l.mon.species)end
+   end
+   return result
   end
   rec.fa,rec.previous,rec.wrapped=fa,previous,wrapped;fa.tick=wrapped;return true
  end
@@ -138,9 +156,17 @@ function M.install(V,Host)
   end)
   if not dest or not attach(fa)then return false,'no_safe_throw_destination'end
   local ok,why=original(self,W,mon,target);if ok~=true then return ok,why end
+  -- Only an accepted, gated VR throw takes this path. Leave menu-driven swaps
+  -- and recalls on their native timeline. Catch already hides follower:1 before
+  -- returning success, so adopting full size cannot flash a second grow effect.
+  if type(fa.resetDisplay)=='function'then
+   fa:resetDisplay()
+   fa.swapFresh=false
+   if fa.renderer then fa.renderer.recallPlaced=false end
+  end
   local p=n and copyPose(n)or{facing=Player.facing};p.x,p.y,p.px,p.py,p.elev,p.moving=dest.x,dest.y,dest.x*16,dest.y*16,dest.elev,false
   rec.lease={owner=self,ex=W,fa=fa,session=s,map=s.map,game=game,mon=mon,npc=n,pose=p,
-   patch=patch,collision=Collision,player=Player,hold=now()+M.HOLD}
+   patch=patch,collision=Collision,player=Player,hold=now()+M.HOLD,cryPending=true,adoptPending=true}
   if n then put(n,p)end;if self.deployed then self.deployed.cell={x=dest.x,y=dest.y}end
   -- Approach checks must use the same actual safe cell as the beam/follower.
   self:armApproach(mon,{x=dest.x,y=dest.y},s)

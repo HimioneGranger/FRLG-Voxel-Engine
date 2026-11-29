@@ -248,6 +248,27 @@ local function tiled(job, xyz, S, T, src, nrm, lift)
   end
 end
 
+-- A measured apron can separate a thin physical lip from the taller body.
+-- Source heights are projected art; map each admitted band once, never repeat.
+local function standing(job,xyz,S,T,src,nrm,lift,bands)
+  if not bands then return tiled(job,xyz,S,T,src,nrm,lift) end
+  assert(#bands>=2 and bands[1][1]==0 and mabs(bands[#bands][1]-T)<1e-9,'native apron bands')
+  local width=src[3]-src[1];assert(width>0,'native apron width')
+  local s=0
+  while s<S-1e-9 do
+    local sn=mmin(S,s+width)
+    for i=1,#bands-1 do
+      local a,b=bands[i],bands[i+1]
+      assert(b[1]>a[1] and b[2]>a[2],'native apron band order')
+      local pts={}
+      for _,c in ipairs{{s,a[1],a[2]},{sn,a[1],a[2]},{sn,b[1],b[2]},{s,b[1],b[2]}}do
+        local X,Y,Z=xyz(c[1],c[2]);pts[#pts+1]=P(X,Y,Z,src[1]+c[1]-s,c[3])
+      end
+      face(job,pts,nrm,lift)
+    end
+    s=sn
+  end
+end
 -- ------------------------------------------------------------ wall tests
 -- (a wall cell with a slanted face -- the mesher's diagOf, known from finish
 -- on -- does not stand on the cell edge: the face beside it stays)
@@ -295,9 +316,16 @@ function R.piece(ctx, spec)
   -- FRONT: rows F - H .. F at y 0 .. H (V = F - y); art shorter than H: the
   -- front rows again above, course by course (never stretched)
   job.face = "front"
-  if hasTop then
+  if spec.front ~= false and spec.nativeApronBands then
+    local r=spec.nativeFrontSource or {X0,F-H,X1,F}
+    standing(job,function(s,t)return X0+s,H-t,F end,X1-X0,H,r,SOUTH,lift,spec.nativeApronBands)
+  elseif spec.front ~= false and spec.nativeFrontSource then
+    local r=spec.nativeFrontSource
+    assert(type(r)=='table' and #r==4 and r[3]>r[1] and r[4]>r[2], 'Relief.piece: native front source')
+    tiled(job, function(s,t)return X0+s,H-t,F end,X1-X0,H,r,SOUTH,lift)
+  elseif spec.front ~= false and hasTop then
     face(job, { P(X0, 0, F, X0, F), P(X1, 0, F, X1, F), P(X1, H, F, X1, F - H), P(X0, H, F, X0, F - H) }, SOUTH, lift)
-  else
+  elseif spec.front ~= false then
     face(job, { P(X0, 0, F, X0, F), P(X1, 0, F, X1, F), P(X1, drawn, F, X1, first), P(X0, drawn, F, X0, first) }, SOUTH, lift)
     if H > drawn + 1e-9 then
       job.face = "front~repeat"
@@ -306,6 +334,32 @@ function R.piece(ctx, spec)
         { X0, first, X1, F }, SOUTH, lift)
     end
   end
+  if spec.nativeTopSource then
+    -- A source-projected end can contain upright returns on both sides.
+    -- Its admitted cap crop supplies the top once; returns stay upright.
+    local r=spec.nativeTopSource
+    assert(type(r)=='table' and #r==4 and r[3]>r[1] and r[4]>r[2], 'Relief.piece: native top source')
+    job.face='top'
+    face(job,{P(X0,H,Z0,r[1],r[2]),P(X1,H,Z0,r[3],r[2]),
+      P(X1,H,F,r[3],r[4]),P(X0,H,F,r[1],r[4])},UP,lift)
+  elseif spec.nativeTopRows then
+    local row0,row1=spec.nativeTopRows[1],spec.nativeTopRows[2]
+    assert(row1>row0,'native counter top rows')
+    job.face='top'
+    if spec.centerFlowers then
+      local xs={X0,X1};for _,v in ipairs{65,66,78,161,162,174}do if v>X0 and v<X1 then xs[#xs+1]=v end end;table.sort(xs)
+      local ys={row0,row1};for _,v in ipairs{38,53}do if v>row0 and v<row1 then ys[#ys+1]=v end end;table.sort(ys)
+      for i=1,#xs-1 do for j=1,#ys-1 do
+        local a,b,c,d=xs[i],xs[i+1],ys[j],ys[j+1];local za=Z0+(F-Z0)*(c-row0)/(row1-row0);local zb=Z0+(F-Z0)*(d-row0)/(row1-row0)
+        local baseX=(a>=161 and b<=174)and 160 or ((a>=65 and b<=78)and 64 or nil)
+        local u0,u1,v0,v1=a,b,c,d
+        if baseX and c>=38 and d<=53 then local px=a==baseX+1 and baseX+1.5 or baseX+3.5;u0,u1,v0,v1=px-.01,px+.01,34.49,34.51 end
+        face(job,{P(a,H,za,u0,v0),P(b,H,za,u1,v0),P(b,H,zb,u1,v1),P(a,H,zb,u0,v1)},UP,lift)
+      end end
+    else
+    face(job,{P(X0,H,Z0,X0,row0),P(X1,H,Z0,X1,row0),P(X1,H,F,X1,row1),P(X0,H,F,X0,row1)},UP,lift)
+    end
+  else
   -- TOP (drawn): z zd .. F at y = H shows V = z - H
   if hasTop then
     job.face = "top"
@@ -339,10 +393,18 @@ function R.piece(ctx, spec)
         P(X0, H, Z0 + 1, X0, first + 1) }, UP, lift)
     end
   end
+  end
   -- side dressing: the front rows' edge strip (or the lid rows), tiled 1:1
   local sides = spec.sides
   if sides == nil then sides = "front" end
   local function sideSrc(west)
+    -- Optional source-owned apron for inferred returns. This does not change
+    -- the front/cap or which side faces exist; callers must admit the art.
+    if spec.nativeSideSource then
+      local r=spec.nativeSideSource
+      assert(type(r)=='table' and #r==4 and r[3]>r[1] and r[4]>r[2], 'Relief.piece: native side source')
+      return r
+    end
     local w = mmin(PX, X1 - X0)
     if spec.sideW ~= nil then
       assert(type(spec.sideW) == "number" and spec.sideW > 0, "Relief.piece: sideW")
@@ -368,7 +430,7 @@ function R.piece(ctx, spec)
   end
   if back and sides then
     job.face = "back"
-    tiled(job, function(s, t) return X1 - s, H - t, Z0 end, X1 - X0, H, sideSrc(false), NORTH, lift)
+    standing(job, function(s, t) return X1 - s, H - t, Z0 end, X1 - X0, H, sideSrc(false), NORTH, lift,spec.nativeApronBands)
   end
   -- FLANKS (west at X0, east at X1)
   local fl = spec.flanks or {}
@@ -379,13 +441,17 @@ function R.piece(ctx, spec)
   if sides then
     if fw then
       job.face = "flank"
-      tiled(job, function(s, t) return X0, H - t, Z0 + s end, F - Z0, H, sideSrc(true), WEST, lift)
+      standing(job, function(s, t) return X0, H - t, Z0 + s end, F - Z0, H, sideSrc(true), WEST, lift,spec.nativeApronBands)
     end
     if fe then
       job.face = "flank"
-      tiled(job, function(s, t) return X1, H - t, F - s end, F - Z0, H, sideSrc(false), EAST, lift)
+      standing(job, function(s, t) return X1, H - t, F - s end, F - Z0, H, sideSrc(false), EAST, lift,spec.nativeApronBands)
     end
   end
+  if spec.centerFlowers and spec.z0==2 then ctx.env.require("mesh/interiors/props/CenterCounterFlowers").emit(ctx,spec)end
+  -- Exact-art families may finish their silhouette here, before callers
+  -- journal the final owned vertices. Never retain temporary rectangle refs.
+  if spec.finalizeGeometry then spec.finalizeGeometry() end
   return job.stats
 end
 

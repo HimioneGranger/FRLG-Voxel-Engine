@@ -90,6 +90,18 @@ end
 -- group when EVERY other cell of that group is part of the same drawing (so a
 -- group is taken whole or not at all); row-major (idx.all order)
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/Department1Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department2Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department3Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department4Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department5Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/GameCornerFixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Condo3Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo1Fixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/BikeShopFixtures").admitted(ctx) then return {} end
   local want = {}
   local function take(list)
     for _, c in ipairs(list or {}) do
@@ -259,7 +271,8 @@ local function allWallCol(ctx, x, ya, yb)
 end
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "MartShelf")
+  V.require("mesh/interiors/props/InteriorApplianceProfile").martCornerPlant(ctx)
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   for _, pc in ipairs(ts.pieces or pieces(ctx, ts)) do
     local h = pc.h

@@ -179,7 +179,8 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
   mediump vec4 c = TEX_HI(tex, v_uv) * color;
   mediump float lit = 1.0;
   mediump float pool = 0.0;
-  if (u_shadowOn > 0.5) {
+  // Zero direct sun makes shadow attenuation invisible; pools still need the mask.
+  if (u_shadowOn > 0.5 && ((v_sun != 0.0 && u_shadowFade != 0.0) || u_poolGain != 0.0)) {
     // R = occluder top, G = occluder bottom + 1 (0: none): shadowed only
     // between the two, so floating boards and crowns cast offset shadows.
     // B = warm ground-pool strength (render/LightPools.lua), same fetch.
@@ -189,7 +190,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
     mediump float below = 1.0 - smoothstep(-0.02, 0.10, (sm.y - 1.0) - v_y);
     lit = 1.0 - above * below * u_shadowFade;
     pool = sm3.b;
-  } else if (u_poolOn > 0.5) {
+  } else if (u_poolOn > 0.5 && u_poolGain != 0.0) {
     // pools-only mask (no shadow mask on this map): one fetch, no shadow maths
     pool = TEX_HI(u_shadow, v_suv).b;
   }
@@ -208,9 +209,11 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
   // partial hit here too, but a glass texel of a registered window is fully
   // overwritten by the emissive mix below, so lit panes are unaffected; only
   // unregistered glass reads a little extra dim.
-  mediump float waterK = clamp((c.b - max(c.r, c.g) - 0.10) * 3.0, 0.0, 1.0);
-  graded *= mix(1.0, u_waterDark, waterK * u_waterFade);
-  if (u_emitOn > 0.5) {
+  if (u_waterFade != 0.0) {
+    mediump float waterK = clamp((c.b - max(c.r, c.g) - 0.10) * 3.0, 0.0, 1.0);
+    graded *= mix(1.0, u_waterDark, waterK * u_waterFade);
+  }
+  if (u_emitOn > 0.5 && u_emitGain != 0.0) {
     // coordinator review: windows must read as warm yellow, not the atlas'
     // own daytime blue glass tinted by emitGain -- blend toward a fixed
     // warm colour, keeping a little of the texel's own shading (the
@@ -240,11 +243,13 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
   // ground. v_up (n.y) restricts most of the strength to upward faces
   // (ground, sills); walls get only a gentle wash. The add is also capped
   // so even a bright wall/ground texel cannot blow out to white.
-  mediump float poolW = 0.15 + 0.85 * v_up;
-  mediump vec3 poolRaw = c.rgb * pool * poolW * u_poolColor * u_poolGain;
-  mediump float poolMax = max(max(poolRaw.r, poolRaw.g), poolRaw.b);
-  mediump vec3 poolAdd = poolRaw * (poolMax > 0.55 ? 0.55 / max(poolMax, 0.0001) : 1.0);
-  graded += poolAdd;
+  if (u_poolGain != 0.0) {
+    mediump float poolW = 0.15 + 0.85 * v_up;
+    mediump vec3 poolRaw = c.rgb * pool * poolW * u_poolColor * u_poolGain;
+    mediump float poolMax = max(max(poolRaw.r, poolRaw.g), poolRaw.b);
+    mediump vec3 poolAdd = poolRaw * (poolMax > 0.55 ? 0.55 / max(poolMax, 0.0001) : 1.0);
+    graded += poolAdd;
+  }
   graded = clamp(graded*u_worldMul + u_worldAdd*min(1.0, max(max(c.r,c.g),c.b)*4.0),0.0,1.0);
   return applyCaveDark(vec4(mix(graded, u_fogColor.rgb, fogAmount()), 1.0));
 }
@@ -403,22 +408,25 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
   if (c.a < u_alphaCut) discard;
   mediump float lit = 1.0;
   mediump float pool = 0.0;
-  if (u_shadowOn > 0.5) {
+  // Zero direct sun makes shadow attenuation invisible; pools still need the mask.
+  if (u_shadowOn > 0.5 && ((v_sun != 0.0 && u_shadowFade != 0.0) || u_poolGain != 0.0)) {
     mediump vec3 sm3 = TEX_HI(u_shadow, v_suv).rgb;
     mediump vec2 sm = sm3.rg * u_hscale;
     mediump float above = smoothstep(0.03, 0.22, sm.x - v_y - v_bias);
     mediump float below = 1.0 - smoothstep(-0.02, 0.10, (sm.y - 1.0) - v_y);
     lit = 1.0 - above * below * u_shadowFade;
     pool = sm3.b;
-  } else if (u_poolOn > 0.5) {
+  } else if (u_poolOn > 0.5 && u_poolGain != 0.0) {
     pool = TEX_HI(u_shadow, v_suv).b;
   }
   mediump float shade = min(v_base + v_sun * lit, 1.04);
   mediump vec3 graded = c.rgb * shade * u_gradeMul + u_gradeAdd;
   // coordinator review round 2: see Shaders.OPAQUE's matching comment.
-  mediump float waterK = clamp((c.b - max(c.r, c.g) - 0.10) * 3.0, 0.0, 1.0);
-  graded *= mix(1.0, u_waterDark, waterK * u_waterFade);
-  if (u_emitOn > 0.5) {
+  if (u_waterFade != 0.0) {
+    mediump float waterK = clamp((c.b - max(c.r, c.g) - 0.10) * 3.0, 0.0, 1.0);
+    graded *= mix(1.0, u_waterDark, waterK * u_waterFade);
+  }
+  if (u_emitOn > 0.5 && u_emitGain != 0.0) {
     mediump float emit = TEX_HI(u_emit, v_uv).r;
     mediump float luma = dot(c.rgb, vec3(0.299, 0.587, 0.114));
     mediump float glow = luma * 0.4 + 0.6;
@@ -431,11 +439,13 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
     mediump float emitMix = emit * u_emitOn * u_emitGain * v_emit;
     graded = mix(graded, u_emitColor * glow, emitMix);
   }
-  mediump float poolW = 0.15 + 0.85 * v_up;
-  mediump vec3 poolRaw = c.rgb * pool * poolW * u_poolColor * u_poolGain;
-  mediump float poolMax = max(max(poolRaw.r, poolRaw.g), poolRaw.b);
-  mediump vec3 poolAdd = poolRaw * (poolMax > 0.55 ? 0.55 / max(poolMax, 0.0001) : 1.0);
-  graded += poolAdd;
+  if (u_poolGain != 0.0) {
+    mediump float poolW = 0.15 + 0.85 * v_up;
+    mediump vec3 poolRaw = c.rgb * pool * poolW * u_poolColor * u_poolGain;
+    mediump float poolMax = max(max(poolRaw.r, poolRaw.g), poolRaw.b);
+    mediump vec3 poolAdd = poolRaw * (poolMax > 0.55 ? 0.55 / max(poolMax, 0.0001) : 1.0);
+    graded += poolAdd;
+  }
   graded = clamp(graded*u_worldMul + u_worldAdd*min(1.0, max(max(c.r,c.g),c.b)*4.0),0.0,1.0);
   return applyCaveDark(vec4(mix(graded, u_fogColor.rgb * mix(1.0, min(c.a, 1.0), u_premul), fogAmount()), min(c.a, 1.0)));
 }
@@ -507,8 +517,22 @@ function Shaders.get(kind)
   return shader
 end
 
--- Quiet send: a uniform the GLSL compiler optimised away must not throw.
+-- Linked shader uniform availability is immutable. Avoid constructing a Lua
+-- error on every map/layer/eye for uniforms this shader does not contain.
+-- This caches capability only, never uniform values or per-eye matrices.
+local uniformPresence = setmetatable({}, { __mode = "k" })
 function Shaders.send(shader, name, ...)
+  local known = uniformPresence[shader]
+  local present = known and known[name]
+  if present == nil and shader.hasUniform then
+    local ok, value = pcall(shader.hasUniform, shader, name)
+    if ok and type(value) == "boolean" then
+      if not known then known = {}; uniformPresence[shader] = known end
+      known[name], present = value, value
+    end
+  end
+  if present == false then return false end
+  -- Preserve protected-send behavior for invalid data and proxy shaders.
   local ok = pcall(shader.send, shader, name, ...)
   return ok
 end
@@ -674,7 +698,12 @@ local function cacheFor(shader)
 end
 Shaders._cacheFor = cacheFor -- test seam
 function Shaders.invalidateCache(shader)
-  if shader then caches[shader] = nil else for k in pairs(caches) do caches[k] = nil end end
+  if shader then
+    caches[shader], uniformPresence[shader] = nil, nil
+  else
+    for k in pairs(caches) do caches[k] = nil end
+    for k in pairs(uniformPresence) do uniformPresence[k] = nil end
+  end
 end
 local function sendRaw(shader, name, ...) return Shaders.send(shader, name, ...) end
 -- number / image / boolean value
@@ -812,6 +841,7 @@ local radialUniform = {0,0,0,0}
 -- the previous map's cut origin. Ordinary field shaders receive nothing.
 local cutOrigin={0,0,0}
 function Shaders.dark(shader,env,rec)
+  V.require('render/WaterSampling').bind(shader,env,rec)
   FogBackdrop.send(shader,env,rec)
   local cut=Shaders.override
   if cut and (shader==cut.OPAQUE or shader==cut.CUTOUT)then
@@ -870,6 +900,7 @@ function Shaders.texSize(shader, image)
 end
 
 function Shaders.release()
+  V.require('render/WaterSampling').release()
   for k, s in pairs(compiled) do
     if s.release then pcall(s.release, s) end
     compiled[k] = nil
@@ -882,6 +913,7 @@ Shaders.OPAQUE=FogBackdrop.decorate(Shaders.OPAQUE)
 Shaders.CUTOUT=FogBackdrop.decorate(Shaders.CUTOUT)
 local GrassDeform=V.require("grass/GrassDeform")
 Shaders.OPAQUE=GrassDeform.decorate(Shaders.OPAQUE)
+Shaders.OPAQUE=V.require('render/WaterSampling').decorate(Shaders.OPAQUE)
 Shaders.CUTOUT=GrassDeform.decorate(Shaders.CUTOUT)
 Shaders.CUTOUT=V.require("render/FrlgTreeLod").decorate(Shaders.CUTOUT)
 return Shaders

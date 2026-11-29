@@ -163,43 +163,70 @@ end
 -- cells a battler could reach on foot, or on the water while surfing / in
 -- the water pass). Returns an array of { x, z, d } nearest first; ties go
 -- toward the facing direction.
-function BattleStage.walkOrder(m, px, pz, facing, pass, surfing, radius)
+-- Expand the BFS only as consumers need the next candidate. A nearby arena
+-- must not query every reachable tile out to FAR_RADIUS before it can win.
+-- Repeated scans share the queue and preserve the original facing/tie order.
+local function walkCursor(m, px, pz, facing, pass, surfing, radius)
   local order = { { x = px, z = pz, d = 0 } }
   local seen = { [px * 65536 + pz] = true }
   local dirs = ORDER[facing] or ORDER.down
   local head = 1
-  while head <= #order do
-    local c = order[head]
-    head = head + 1
-    if c.d < radius then
-      for _, dn in ipairs(dirs) do
-        local d = DIRS[dn]
-        local nx, nz = c.x + d[1], c.z + d[2]
-        local key = nx * 65536 + nz
-        if not seen[key] then
-          seen[key] = true
-          local info = m.cell(nx, nz)
-          local pass_ = info and not info.warp and (info.walk
-            or (info.water and (surfing or pass.water == "any")))
-          if pass_ then order[#order + 1] = { x = nx, z = nz, d = c.d + 1 } end
+  local function at(index)
+    while index > #order and head <= #order do
+      local c = order[head]
+      head = head + 1
+      if c.d < radius then
+        for _, dn in ipairs(dirs) do
+          local d = DIRS[dn]
+          local nx, nz = c.x + d[1], c.z + d[2]
+          local key = nx * 65536 + nz
+          if not seen[key] then
+            seen[key] = true
+            local info = m.cell(nx, nz)
+            local pass_ = info and not info.warp and (info.walk
+              or (info.water and (surfing or pass.water == "any")))
+            if pass_ then order[#order + 1] = { x = nx, z = nz, d = c.d + 1 } end
+          end
         end
       end
     end
+    return order[index]
   end
+  return function()
+    local index = 0
+    return function()
+      index = index + 1
+      local c = at(index)
+      if c then return index, c end
+    end
+  end
+end
+
+-- Keep the public materialized API for tools/tests; stage finding uses the
+-- cursor directly, avoiding distant collision/height/neighbor lookups.
+function BattleStage.walkOrder(m, px, pz, facing, pass, surfing, radius)
+  local each, order = walkCursor(m, px, pz, facing, pass, surfing, radius), {}
+  for _, c in each() do order[#order + 1] = c end
   return order
 end
 
 local function fits(m, pass, surfing, shape, ox, oz, ax, az)
   local lo, hi
-  for i, c in ipairs(BattleStage.footprint(shape, ox, oz, ax, az)) do
-    local isOwn = (c[1] == ox and c[2] == oz)
-    if not BattleStage.standable(pass, m.cell(c[1], c[2]), surfing, isOwn) then return false end
-    local h = m.height(c[1], c[2])
-    if h then
-      lo = (lo == nil or h < lo) and h or lo
-      hi = (hi == nil or h > hi) and h or hi
+  -- Match footprint's order without allocating a table for every tested cell.
+  -- Most candidates reject early; no later cells need to be materialized.
+  local rx, rz = rightOf(ax, az)
+  local half = (shape.width - 1) / 2
+  for k = -shape.own, shape.length - 1 - shape.own do
+    for side = -half, half do
+      local x, z = ox + ax * k + rx * side, oz + az * k + rz * side
+      local isOwn = (x == ox and z == oz)
+      if not BattleStage.standable(pass, m.cell(x, z), surfing, isOwn) then return false end
+      local h = m.height(x, z)
+      if h then
+        lo = (lo == nil or h < lo) and h or lo
+        hi = (hi == nil or h > hi) and h or hi
+      end
     end
-    local _ = i
   end
   if lo and hi and hi - lo > BattleStage.MAX_STEP then return false end
   return true
@@ -352,9 +379,9 @@ function BattleStage.find(q, input)
     return nil
   end
   for _, pass in ipairs(passes) do
-    local walk = BattleStage.walkOrder(m, px, pz, input.facing, pass, surfing, far)
+    local each = walkCursor(m, px, pz, input.facing, pass, surfing, far)
     -- the preferred wide patch, if one is near
-    for _, cand in ipairs(walk) do
+    for _, cand in each() do
       if cand.d > near then break end
       local c = try(pass, cand, shapes[1])
       if c then return c end
@@ -363,7 +390,7 @@ function BattleStage.find(q, input)
     -- weighed by walking distance + the shape's cost (ties: roomier shape)
     local best, bestScore
     for _, shape in ipairs(shapes) do
-      for _, cand in ipairs(walk) do
+      for _, cand in each() do
         if bestScore and cand.d + (shape.cost or 0) >= bestScore then break end
         local c = try(pass, cand, shape)
         if c then

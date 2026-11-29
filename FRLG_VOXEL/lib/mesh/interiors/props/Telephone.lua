@@ -189,6 +189,16 @@ function T.applies(ctx, idx) return idx.byBeh[BEH_PHONE] ~= nil end
 
 -- PURE: the phone cells (and the wall cells above wall phones in the same box)
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/Department1Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department2Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department3Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department4Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department5Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo3Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo1Fixtures").admitted(ctx)then return{}end
+
   local want = {}
   local all = units(ctx, idx.byBeh[BEH_PHONE] or {}, idx.pair or ctx.pair)
   -- row-major (the index order): north cells first
@@ -288,10 +298,29 @@ local function underside(ctx, under, mid, px0, px1, yb, za, zEnd)
 end
 
 -- the wall phone: the wall column + the phone body
+local dividerMounts={FR_SILPH_CO_2F={[195]=true,[925]=true,[1028]=true},FR_SILPH_CO_3F={[582]=true,[589]=true,[605]=true},FR_SILPH_CO_4F={[204]=true,[668]=true}}
 local function wallPhone(ctx, ts, u, under, over)
   local R = ts.lib.Relief
   local p = u.phone
   local x, y, g = p.x, p.y, p.hgt or 0
+  local upperOffice=ctx.pair=="building__rom_082d4ecc" and ctx.mapId:match("^FR_SILPH_CO_[567]F$") and p.mid==903
+  if upperOffice or (dividerMounts[ctx.mapId] and dividerMounts[ctx.mapId][y*64+x]) then
+    -- The divider already owns the wallpaper. Mount just the phone relief
+    -- to that plane using the same source crop as the ordinary wall phone.
+    local A=T.WALL_ART
+    local plane=(y==3 and ((ctx.mapId=="FR_SILPH_CO_2F" and x==3) or (ctx.mapId=="FR_SILPH_CO_4F" and x==12) or upperOffice)) and 4 or y-1+7/16
+    local back=plane+T.BACK_GAP
+    local depth=T.RECESS-T.BACK_GAP
+    local frontRow=y+A.r1/PX
+    local lift=back-(frontRow-depth)
+    local baseHeight=g+(y+1-T.RECESS+T.BACK_GAP-(frontRow-depth))-lift
+    local left,right=x+A.c0/PX,x+A.c1/PX
+    R.piece(ctx,{x0=left,x1=right,z0=frontRow-depth,z1=frontRow,h=(A.r1-A.r0)/PX-depth,
+      g=baseHeight,first=y+A.r0/PX,lift=lift,back=true,flanks={w=true,e=true},sideW=1/PX,
+      under=under,over=over,tag="phone"})
+    underside(ctx,under,p.mid,left,right,baseHeight+lift,back,back+depth)
+    return
+  end
   local zb = u.cells[1].y
   local CH = (ctx.WH or 2.0) - T.TOP_GAP -- the column height
   -- the sides: closed by a wall run on every row (the core's faces close the

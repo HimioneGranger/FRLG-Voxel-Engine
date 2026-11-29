@@ -6,6 +6,8 @@ A 3D voxel/render engine for FireRed and LeafGreen: reviewed buildings,
 **Engine only:** requires a compatible Gen1Recomp Gen 3 host and your own game
 data. The host, ROMs, saves and optional gameplay mods are not included.
 
+Beta 9 brings the reviewed FireRed interior models, walls, ceilings, furniture, stairs and room-specific details into the engine. Trainer Tower floors 4F through 8F use the matching singles, doubles or knockout course. The Union Room includes the approved angled corner stripes and repaired floor edges.
+
 **Beta 8** adds the approved round shrubs, Saffron railing cleanup,
 watch-refresh and memory-cleanup improvements, and send-out/roamer fixes.
 It includes **Trees: Cards / Voxel / Voxel Low Res** and the beta 7 controls and
@@ -51,7 +53,7 @@ establish headset performance.
 Keep your saves. Remove beta 1's old `VRITK_FRLG_HOST` folder if present.
 Changed geometry may prepare once; compatible completed caches are reused.
 
-Reference engine baseline: FireRed lab 3268 plus reviewed Saffron railing correction, engine 0.3.33/mod API 2/LÖVE, with OpenXR on
+Reference engine baseline: FireRed lab 3297 with the reviewed FireRed interior compiler output, engine 0.3.33/mod API 2/LÖVE, with OpenXR on
 Quest. Preparation and controls need matching host services. This ZIP does not
 update the host, install the custom title/Oak mod or supply a Steam Frame launcher.
 The separate Windows PCVR host trial is not bundled in this engine ZIP.

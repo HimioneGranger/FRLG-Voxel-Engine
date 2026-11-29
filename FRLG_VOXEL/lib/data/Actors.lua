@@ -31,6 +31,8 @@ local V = ...
 local _ = V
 
 local Actors = {}
+local okFurnitureSupport,FurnitureSupport=pcall(V.require,"mesh/interiors/props/NativeFurnitureSupport")
+if not okFurnitureSupport or type(FurnitureSupport)~="table"then FurnitureSupport=nil end
 
 local CELL = 16
 
@@ -273,6 +275,10 @@ end
 local function collectProviders(game, n)
   local list = Actors.providers
   if #list == 0 then return n end
+  -- Diagnostic observer only: existing provider errors/results remain unchanged.
+  local observer=Actors._pacerProviderTiming
+  local t0,token
+  if observer then t0,token=observer.clock("actorProviders") end
   providerCtx.game = game
   for _, p in ipairs(list) do
     if not p.failed then
@@ -299,6 +305,7 @@ local function collectProviders(game, n)
       end
     end
   end
+  if observer and t0 then observer.sample("actorProviders",t0,token,true) end
   return n
 end
 
@@ -356,6 +363,7 @@ function Actors.collect(game, cullX, cullZ, far)
           r.x = (px + CELL / 2) / CELL
           r.z = (py + CELL / 2) / CELL
           r.liftPx = -(tonumber(eo.raiseY) or 0)
+          if FurnitureSupport and (gid==92 or gid==101) then local M=engine("src.core.game3.map");local def=M and M.currentDef and M.currentDef();r.liftPx=r.liftPx+FurnitureSupport.liftPx(M and M.current,def,eo,gid,r.x,r.z)end
           r.gid = gid
           r.facing = eo.facing or "down"
           local okW, wp = pcall(Objects.walkPhase, eo)

@@ -238,7 +238,7 @@ function K.inputDigest(input, tick)
   local acc = md5hex(table.concat({
     tostring(input.kind), tostring(input.mapType), tostring(input.pair), tostring(input.mapId),
     w, h, tostring(input.originX or 0), tostring(input.originY or 0),
-    tostring(input.isBorder and 1 or 0), tostring(input.layoutVersion), tostring(input.sig), warps, events,
+    tostring(input.isBorder and 1 or 0), tostring(input.regionalBorder), tostring(input.layoutVersion), tostring(input.sig), warps, events,
   }, ";"))
   local grid = input.grid
   if type(grid) ~= "table" then return nil, "no grid" end
@@ -445,6 +445,14 @@ function K.edgeDigest(input, tick)
     end
   end
   flush()
+  if input.adjacentNativeWaterBank then
+    acc=md5hex(acc.."adjacentNativeWaterBank-v1")
+    for y=0,h-1 do for x=0,w-1 do
+      local ok,v=pcall(input.adjacentNativeWaterBank,x,y)
+      add(ok and 1 or 0);add(ok and v or nil)
+    end end
+    flush()
+  end
   local terrainBorder=K.nativeTerrainBorderDigest(input,tick)
   if terrainBorder then acc=md5hex(acc..terrainBorder)end
   local connected=K.connectedBuildingDigest(input.connectedBuildingSource,tick)

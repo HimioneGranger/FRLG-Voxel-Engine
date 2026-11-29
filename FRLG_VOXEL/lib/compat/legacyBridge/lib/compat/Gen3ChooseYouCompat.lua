@@ -715,8 +715,40 @@ function M.installFollowerBackend(ctx)
     self.override,self.approach,self.encounter,self.deployed,self.recallAt=nil,nil,nil,nil,nil
     return ex
   end
+  local rawTick = F.wildsTick
+  local function wrappedTick(self, W, ready)
+    local o = self.override
+    local mon = o and o.mon
+    local session = self:session()
+    local inParty = false
+    if o and o.session == session and session and type(session.party) == "table" then
+      for i = 1, 6 do if session.party[i] == mon then inParty = true; break end end
+    end
+    if inParty and not o.recalled and type(mon) == "table" and (tonumber(mon.hp) or 0) <= 0 then
+      -- Fainting can remove the follower card before a physical recall can
+      -- target it. Retire our send-out transaction and its hide ownership.
+      local adapter = W.followerAdapter
+      local owner = type(adapter) == "table" and rawget(adapter, "override")
+      local ok, done = true, true
+      -- Native menu selection may have superseded this old Catch transaction.
+      -- Never replace that new companion with a recall for our stale one.
+      if owner and owner.mon == mon then
+        ok, done = pcall(W.vrFollowerOverride, mon, "recall", session)
+      end
+      if ok and done then
+        o.recalled = true
+        self.deployed, self.approach, self.encounter, self.recallAt = nil, nil, nil, nil
+        if self.hiddenAt then self:hideCard(false) end
+      end
+    end
+    return rawTick(self, W, ready)
+  end
   F.wilds=wrapped
-  return true,function()if F.wilds==wrapped then F.wilds=raw end end
+  if type(rawTick) == "function" then F.wildsTick=wrappedTick end
+  return true,function()
+    if F.wilds==wrapped then F.wilds=raw end
+    if F.wildsTick==wrappedTick then F.wildsTick=rawTick end
+  end
 end
 
 function M.installLowHealth(ctx)

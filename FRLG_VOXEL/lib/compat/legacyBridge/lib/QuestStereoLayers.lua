@@ -15,15 +15,62 @@
 -- input.claim on "at least one registered VRITK layer is actually live"
 -- instead of claiming unconditionally whenever the bridge itself is bound.
 
+-- Diagnostic only; elapsed spans also include driver/scheduler waits.
+-- Reports are bounded per entry and never participate in failure accounting.
+local function drawClock()
+  local timer = love and love.timer
+  if timer and type(timer.getTime) == "function" then
+    local ok, t = pcall(timer.getTime)
+    if ok and type(t) == "number" then return t end
+  end
+end
+local function drawMeasured(entry, id, started, ok)
+  if not started then return end
+  local ended = drawClock()
+  if not ended or ended < started then return end
+  local ms = (ended - started) * 1000
+  entry.drawMaxMs = math.max(entry.drawMaxMs or 0, ms)
+  if ms <= 8 then return end
+  entry.slowDraws = (entry.slowDraws or 0) + 1
+  if ended < (entry.nextSlowDrawReport or 0) then return end
+  entry.nextSlowDrawReport = ended + 1
+  print(string.format("[StereoDrawCallback] t=%.6f id=%s elapsed=%.3fms ok=%s slow=%d max=%.3fms",
+    ended, id, ms, tostring(ok), entry.slowDraws, entry.drawMaxMs))
+end
+
 local Layers = {}
 local entries = {}
+local orderedIds = {}
 local MAX_CONSECUTIVE_FAILURES = 3
+-- Diagnostic only: wall-clock spans include scheduler pauses. One report/second
+-- per provider; retained maximum is available through debugState.
+local function clock()
+  if love and love.timer and love.timer.getTime then return love.timer.getTime() end
+end
+local function measured(entry, id, started, ok)
+  if not started then return end
+  local ended = clock()
+  local ms = (ended - started) * 1000
+  entry.updateLastMs = ms
+  entry.updateMaxMs = math.max(entry.updateMaxMs or 0, ms)
+  if ms < 4 then return end
+  entry.slowUpdates = (entry.slowUpdates or 0) + 1
+  if ended < (entry.nextSlowReport or 0) then return end
+  entry.nextSlowReport = ended + 1
+  local stages = ""
+  if type(entry.layer.updateTiming) == "function" then
+    local got, detail = pcall(entry.layer.updateTiming)
+    if got then stages = tostring(detail) end
+  end
+  pcall(print, string.format("[StereoCallback] t=%.6f id=%s elapsed=%.3fms ok=%s slow=%d max=%.3fms %s",
+    ended, id, ms, tostring(ok), entry.slowUpdates, entry.updateMaxMs, stages))
+end
 
-local function ids()
+local function refreshOrder()
   local out = {}
   for id in pairs(entries) do out[#out + 1] = id end
   table.sort(out)
-  return out
+  orderedIds = out
 end
 
 local function fail(entry, stage, detail)
@@ -50,6 +97,7 @@ function Layers.register(id, layer)
     consecutiveErrors = 0,
     lastError = nil,
   }
+  refreshOrder()
   return true
 end
 
@@ -60,15 +108,18 @@ function Layers.unregister(id, layer)
     pcall(entry.layer.invalidate)
   end
   entries[id] = nil
+  refreshOrder()
   return true
 end
 
 function Layers.update(context)
   local records = {}
-  for _, id in ipairs(ids()) do
+  for _, id in ipairs(orderedIds) do
     local entry = entries[id]
     if entry and not entry.failed then
+      local started = clock()
       local ok, scene = pcall(entry.layer.update, context)
+      measured(entry, id, started, ok)
       if ok then
         entry.consecutiveErrors, entry.lastError = 0, nil
         if scene ~= nil then
@@ -86,7 +137,9 @@ function Layers.draw(records)
   for _, record in ipairs(type(records) == "table" and records or {}) do
     local entry = entries[record.id]
     if entry and not entry.failed and entry.layer == record.layer then
+      local started = drawClock()
       local ok, detail = pcall(entry.layer.draw, record.scene)
+      pcall(drawMeasured, entry, record.id, started, ok)
       if ok then
         entry.consecutiveErrors, entry.lastError = 0, nil
       else
@@ -107,6 +160,7 @@ end
 function Layers.clear()
   Layers.invalidate()
   for id in pairs(entries) do entries[id] = nil end
+  orderedIds = {}
 end
 
 -- W4 P2 review fix #3: true while at least one registered layer is not
@@ -120,13 +174,16 @@ end
 
 function Layers.debugState()
   local out = { version = 1, layers = {} }
-  for _, id in ipairs(ids()) do
+  for _, id in ipairs(orderedIds) do
     local entry = entries[id]
     out.layers[#out.layers + 1] = {
       id = id,
       failed = entry.failed == true,
       consecutiveErrors = entry.consecutiveErrors,
       lastError = entry.lastError,
+      updateLastMs = entry.updateLastMs,
+      updateMaxMs = entry.updateMaxMs,
+      slowUpdates = entry.slowUpdates,
     }
   end
   return out

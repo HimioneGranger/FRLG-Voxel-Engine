@@ -121,6 +121,17 @@ function T.classify(ctx, cells, ts)
 end
 
 function T.props(ctx, ts)
+  if ctx.pair=="building__rom_082d50c4" then
+    local arena=ctx.env.require("mesh/interiors/LeagueArena")[ctx.mapId]
+    if arena then
+      local match=true
+      for i,mid in ipairs(arena.grid) do
+        local cell=ctx:at((i-1)%13,math.floor((i-1)/13))
+        if not cell or cell.mid~=mid then match=false;break end
+      end
+      if match then return end
+    end
+  end
   local R = ts.lib.Relief
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   local I = T.INSET
@@ -131,9 +142,19 @@ function T.props(ctx, ts)
     -- the top shows the rows just above the front, 1:1 over the piece's
     -- depth; never above the capital's row (ring 1)
     local first = math.max(z1 - H - (z1 - z0), u.minY - 1)
-    local st = R.piece(ctx, { x0 = x0, x1 = x1, z0 = z0, z1 = z1, h = H, g = u.g, first = first,
+    local height=H
+    if ctx.pair=="building__rom_082d4f2c" and ctx.mapId=="FR_POKEMON_MANSION_1F"
+        and u.cells[1].mid==701 and u.cells[#u.cells].mid==717 then
+      -- Art starts halfway down the over tile. The sixteen rows from
+      -- that outline to the lip belong to the square top.
+      x0,x1,z1=u.x,u.x+1,u.maxY+1
+      z0=z1-1
+      first=u.minY-.5
+      height=z1-first-1
+    end
+    local st = R.piece(ctx, { x0 = x0, x1 = x1, z0 = z0, z1 = z1, h = height, g = u.g, first = first,
       under = under, over = over, tag = "pillar" })
-    ts.pieces[#ts.pieces + 1] = { x = u.x, minY = u.minY, maxY = u.maxY, h = H, first = first, tris = st and st.tris or 0 }
+    ts.pieces[#ts.pieces + 1] = { x = u.x, minY = u.minY, maxY = u.maxY, h = height, first = first, tris = st and st.tris or 0 }
     -- (the mesher counts the pillars it draws; these are drawn here)
     local stats = ctx.env.stats
     if type(stats) == "table" then stats.pillarsDrawn = (stats.pillarsDrawn or 0) + 1 end

@@ -320,6 +320,26 @@ function P.plan(ctx)
   -- 3. tile rules and per-map cells
   local tiles, cells, cuts, wallsOnly, stairArt = mapRules(ctx)
   local function add(p, kind, entry, why)
+    if p.cinnabarFixture or p.gameCornerFixture then return end
+    if p.departmentFixtures or p.departmentFurniture then return end
+    if p.undergroundEntranceFixture then return end
+    if p.volunteerFixture then return end
+    if p.wardensFixture then return end
+    if p.safariSecretFixture then return end
+    if p.safariFixture then return end
+    if p.dayCareAppliance then return end
+    if p.seaCottageAppliance then return end
+    if p.restaurantFixture then return end
+    if p.condoFixture then return end
+    if p.condoFixture then return end
+    if p.safariServiceFixture then return end
+    if p.linkRoomFixture then return end
+    if p.linkRoomFixture then return end
+    if p.ceruleanPoolFixture then return end
+    if p.bikeShopArt then return end
+    if p.museumStairArt then return end
+    if p.vermilionFixture then return end
+    if (ctx.mapId=="FR_ROUTE_2_EAST_BUILDING" or ctx.mapId=="FR_ROUTE_2_VIRIDIAN_FOREST_NORTH_ENTRANCE" or ctx.mapId=="FR_ROUTE_2_VIRIDIAN_FOREST_SOUTH_ENTRANCE" or ctx.mapId=="FR_ROUTE_7_EAST_ENTRANCE" or ctx.mapId=="FR_ROUTE_8_WEST_ENTRANCE" or ctx.mapId=="FR_ROUTE_15_WEST_ENTRANCE_1F" or ctx.mapId=="FR_ROUTE_18_EAST_ENTRANCE_1F" or ctx.mapId=="FR_ROUTE_11_EAST_ENTRANCE_1F" or ctx.mapId=="FR_ROUTE_11_EAST_ENTRANCE_2F" or ctx.mapId=="FR_ROUTE_16_NORTH_ENTRANCE_2F" or ctx.mapId=="FR_ROUTE_18_EAST_ENTRANCE_2F" or ctx.mapId=="FR_ROUTE_15_WEST_ENTRANCE_2F" or ctx.mapId=="FR_ROUTE_12_NORTH_ENTRANCE_2F") and ctx.env.require("data/InteriorWallProfile").forEnv(ctx.env) and ctx.env.require("mesh/interiors/Route11NativePlants").owns(ctx,p,p.x,p.y) then return end
     local k = key(p.x, p.y)
     if plan.targets[k] then return end
     -- (1.1) one owner per cell: a furniture type's cell (or group) is never a
@@ -418,6 +438,47 @@ local DIRS4 = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } }
 function P.classify(ctx)
   local st = { props = {}, log = {}, plan = nil, version = P.VERSION }
   STATE[ctx] = st
+  st.route11Scopes=ctx.env.require("mesh/interiors/props/Route11Scopes").classify(ctx)
+  st.vermilionGym=ctx.env.require("mesh/interiors/props/VermilionGymFixtures").classify(ctx)
+  if ctx.mapId=="FR_PEWTER_CITY_MUSEUM_1F" then
+    st.museumStairs=ctx.env.require("mesh/interiors/props/MuseumStairs").classify(ctx)
+  end
+  st.bikeShop=ctx.env.require("mesh/interiors/props/BikeShopFixtures").classify(ctx)
+  st.ceruleanPool=ctx.env.require("mesh/interiors/props/CeruleanPoolFixtures").classify(ctx)
+  st.recordCorner=ctx.env.require("mesh/interiors/props/RecordCornerFixtures").classify(ctx)
+  st.tradeCenter=ctx.env.require("mesh/interiors/props/TradeCenterFixtures").classify(ctx)
+  st.safariService=ctx.env.require("mesh/interiors/props/SafariServiceFixtures").classify(ctx)
+  st.condo1=ctx.env.require("mesh/interiors/props/Condo1Fixtures").classify(ctx)
+  st.condo3=ctx.env.require("mesh/interiors/props/Condo3Fixtures").classify(ctx)
+  st.restaurant=ctx.env.require("mesh/interiors/props/RestaurantFixtures").classify(ctx)
+  st.seaCottage=ctx.env.require("mesh/interiors/props/SeaCottageFixtures").classify(ctx)
+  st.dayCare=ctx.env.require("mesh/interiors/props/DayCareFixtures").classify(ctx)
+  st.safari=ctx.env.require("mesh/interiors/props/SafariFixtures").classify(ctx)
+  st.safariSecret=ctx.env.require("mesh/interiors/props/SafariSecretFixtures").classify(ctx)
+  st.wardens=ctx.env.require("mesh/interiors/props/WardensFixtures").classify(ctx)
+  st.volunteer=ctx.env.require("mesh/interiors/props/VolunteerFixtures").classify(ctx)
+  st.undergroundEntrance=ctx.env.require("mesh/interiors/props/UndergroundEntranceFixtures").classify(ctx)
+  if ctx.mapId:match("^FR_CELADON_CITY_CONDOMINIUMS_") and ctx.env.require("data/InteriorWallProfile").forEnv(ctx.env)then
+    for y=1,18 do for x=0,14 do local c=ctx:at(x,y);local t=ctx:at(x,y-1)
+      if c and c.mid==721 and t and (t.mid==713 or t.mid==714) and not c.typeOwner then
+        ctx:set(c,"role","plant");ctx:set(c,"plantTop",t);ctx:set(c,"groundMid",641);ctx:set(c,"suppressDecal",true);ctx:set(t,"suppressDecal",true)
+      end
+    end end
+  end
+  st.department1Fixtures=ctx.env.require("mesh/interiors/props/Department1Fixtures").classify(ctx)
+  st.department1Furniture=ctx.env.require("mesh/interiors/props/Department1Furniture").classify(ctx)
+  st.department2Fixtures=ctx.env.require("mesh/interiors/props/Department2Fixtures").classify(ctx)
+  st.department2Furniture=ctx.env.require("mesh/interiors/props/Department2Furniture").classify(ctx)
+  st.department3Fixtures=ctx.env.require("mesh/interiors/props/Department3Fixtures").classify(ctx)
+  st.department3Furniture=ctx.env.require("mesh/interiors/props/Department3Furniture").classify(ctx)
+  st.department4Fixtures=ctx.env.require("mesh/interiors/props/Department4Fixtures").classify(ctx)
+  st.department4Furniture=ctx.env.require("mesh/interiors/props/Department4Furniture").classify(ctx)
+  st.department5Fixtures=ctx.env.require("mesh/interiors/props/Department5Fixtures").classify(ctx)
+  st.department5Furniture=ctx.env.require("mesh/interiors/props/Department5Furniture").classify(ctx)
+  st.cinnabar=ctx.env.require("mesh/interiors/props/CinnabarLabFixtures").classify(ctx)
+  st.gameCorner=ctx.env.require("mesh/interiors/props/GameCornerFixtures").classify(ctx)
+  st.towerGraves=ctx.env.require("mesh/interiors/props/Grave").claimRemaining(ctx)
+  st.towerPosts=ctx.env.require("mesh/interiors/props/TrainerTowerPosts").classify(ctx)
   local plan = P.plan(ctx)
   st.plan = plan
   local function log(fmt, ...) st.log[#st.log + 1] = string.format(fmt, ...) end
@@ -900,6 +961,8 @@ local function drawBox(ctx, pr, list)
   local ins = kd.inset or P.BOX_INSET
   local iw, ie, inn, is = ins[1], ins[2], ins[3], ins[4]
   local h = pr.h or kd.h
+  local A=ctx.env.require("mesh/interiors/props/InteriorApplianceProfile")
+  if A.oakInstrumentProp and A.oakInstrumentProp(ctx,pr,list,h,ins)then return end
   local ST = (ctx.C.WALL_STRIP_TEXELS or 3) / 16
   local cells = pr.cells
   local sub = env.subRect
@@ -1014,6 +1077,38 @@ end
 
 function P.props(ctx)
   local st = STATE[ctx]
+  if st and st.towerGraves then ctx.env.require("mesh/interiors/props/Grave").props(ctx,st.towerGraves)end
+  if st and st.towerPosts then ctx.env.require("mesh/interiors/props/TrainerTowerPosts").emit(ctx,st.towerPosts)end
+  if st and st.cinnabar then ctx.env.require("mesh/interiors/props/CinnabarLabFixtures").emit(ctx,st.cinnabar)end
+  if st and st.gameCorner then ctx.env.require("mesh/interiors/props/GameCornerFixtures").emit(ctx,st.gameCorner)end
+  if st and st.department5Furniture then ctx.env.require("mesh/interiors/props/Department5Furniture").emit(ctx,st.department5Furniture) end
+  if st and st.department5Fixtures then ctx.env.require("mesh/interiors/props/Department5Fixtures").emit(ctx,st.department5Fixtures) end
+  if st and st.department4Furniture then ctx.env.require("mesh/interiors/props/Department4Furniture").emit(ctx,st.department4Furniture) end
+  if st and st.department4Fixtures then ctx.env.require("mesh/interiors/props/Department4Fixtures").emit(ctx,st.department4Fixtures) end
+  if st and st.department3Furniture then ctx.env.require("mesh/interiors/props/Department3Furniture").emit(ctx,st.department3Furniture) end
+  if st and st.department3Fixtures then ctx.env.require("mesh/interiors/props/Department3Fixtures").emit(ctx,st.department3Fixtures) end
+  if st and st.department2Furniture then ctx.env.require("mesh/interiors/props/Department2Furniture").emit(ctx,st.department2Furniture) end
+  if st and st.department2Fixtures then ctx.env.require("mesh/interiors/props/Department2Fixtures").emit(ctx,st.department2Fixtures) end
+  if st and st.department1Furniture then ctx.env.require("mesh/interiors/props/Department1Furniture").emit(ctx,st.department1Furniture) end
+  if st and st.department1Fixtures then ctx.env.require("mesh/interiors/props/Department1Fixtures").emit(ctx,st.department1Fixtures) end
+  if st and st.undergroundEntrance then ctx.env.require("mesh/interiors/props/UndergroundEntranceFixtures").emit(ctx,st.undergroundEntrance) end
+  if st and st.volunteer then ctx.env.require("mesh/interiors/props/VolunteerFixtures").emit(ctx,st.volunteer) end
+  if st and st.wardens then ctx.env.require("mesh/interiors/props/WardensFixtures").emit(ctx,st.wardens) end
+  if st and st.safariSecret then ctx.env.require("mesh/interiors/props/SafariSecretFixtures").emit(ctx,st.safariSecret) end
+  if st and st.safari then ctx.env.require("mesh/interiors/props/SafariFixtures").emit(ctx,st.safari) end
+  if st and st.dayCare then ctx.env.require("mesh/interiors/props/DayCareFixtures").emit(ctx,st.dayCare) end
+  if st and st.seaCottage then ctx.env.require("mesh/interiors/props/SeaCottageFixtures").emit(ctx,st.seaCottage) end
+  if st and st.restaurant then ctx.env.require("mesh/interiors/props/RestaurantFixtures").emit(ctx,st.restaurant)end
+  if st and st.condo3 then ctx.env.require("mesh/interiors/props/Condo3Fixtures").emit(ctx,st.condo3) end
+  if st and st.condo1 then ctx.env.require("mesh/interiors/props/Condo1Fixtures").emit(ctx,st.condo1) end
+  if st and st.safariService then ctx.env.require("mesh/interiors/props/SafariServiceFixtures").emit(ctx,st.safariService) end
+  if st and st.tradeCenter then ctx.env.require("mesh/interiors/props/TradeCenterFixtures").emit(ctx,st.tradeCenter) end
+  if st and st.recordCorner then ctx.env.require("mesh/interiors/props/RecordCornerFixtures").emit(ctx,st.recordCorner) end
+  if st and st.ceruleanPool then ctx.env.require("mesh/interiors/props/CeruleanPoolFixtures").emit(ctx,st.ceruleanPool) end
+  if st and st.bikeShop then ctx.env.require("mesh/interiors/props/BikeShopFixtures").emit(ctx,st.bikeShop) end
+  if st and st.museumStairs then ctx.env.require("mesh/interiors/props/MuseumStairs").emit(ctx,st.museumStairs) end
+  if st and st.vermilionGym then ctx.env.require("mesh/interiors/props/VermilionGymFixtures").emit(ctx,st.vermilionGym)end
+  if st and st.route11Scopes then ctx.env.require("mesh/interiors/props/Route11Scopes").emit(ctx)end
   if not st or #st.props == 0 then return end
   local live = {}
   for _, pr in ipairs(st.props) do if stillClaimed(pr) then live[#live + 1] = pr end end

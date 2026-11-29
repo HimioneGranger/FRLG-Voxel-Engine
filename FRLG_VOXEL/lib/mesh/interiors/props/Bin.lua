@@ -146,6 +146,8 @@ function T.classify(ctx, cells, ts)
 end
 
 function T.props(ctx, ts)
+  local ship=V.require("mesh/interiors/props/ShipBin")
+  if ship.emit(ctx,ts,T.H)then return end
   local R = ts.lib.Relief
   local under = ctx:buffer("opaque")
   local px = 1 / (R.PX or 16)

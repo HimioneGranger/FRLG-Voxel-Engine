@@ -36,6 +36,25 @@
 -- No globals, no debug / package / io (mod sandbox); per-build state on ts.
 local V = ...
 local _ = V
+-- Generated family configuration is room/art gated; never mutate shared T defaults.
+local function profile(ctx)
+ local req=(ctx.env and ctx.env.require)or(V and V.require)
+ if not req then return nil end
+ local ok,m=pcall(req,"mesh/interiors/props/InteriorFurnitureProfile")
+ if not ok or not m then return nil end
+ return m.get(ctx,"Bed")
+end
+local function param(ctx,key,fallback)local p=profile(ctx);if p and p[key]~=nil then return p[key]end;return fallback end
+local function piece(ctx,R,spec)
+ local p=profile(ctx)
+ if p then
+  local req=(ctx.env and ctx.env.require)or(V and V.require)
+  local H=req("mesh/interiors/props/FurnitureForm")
+  return H.piece(ctx,R,spec,p)
+ end
+ return R.piece(ctx,spec)
+end
+
 
 local T = {
   id = "Bed", version = "bed 0.1 (2026-10-02)",
@@ -108,6 +127,12 @@ end
 -- the mesher read it as a potted plant (foot = { the plant cells and the
 -- walkable cells whose over art they carried })
 local function beds(ctx, idx)
+  local p=profile(ctx)
+  if p and p.nativeBed and p.nativeBed.ownedCells then
+    local b=p.nativeBed;local owned={}
+    for _,q in ipairs(b.ownedCells)do local c=ctx:at(q[1],q[2]);if not c or c.mid~=q[3]then return{}end;owned[#owned+1]=c end
+    return{{b={htop=2,top=0},ax=b.sourceOrigin[1],ay=b.sourceOrigin[2],cells=owned,g=b.ground}}
+  end
   local list = T.BEDS[idx.pair or ctx.pair or ""]
   if not list then return {} end
   local out = {}
@@ -127,7 +152,9 @@ local function beds(ctx, idx)
           elseif math.abs((c.hgt or 0) - g) > 1e-9 then mixed = true end
         end
       end
-      if ok and mixed then
+      -- Exact native-art pilot may reconstruct projected furniture across source height bytes.
+      -- Physical cell heights and gameplay collision remain untouched.
+      if ok and mixed and not param(ctx,"allowMixedGround",false) then
         local foot = {}
         for i = 1, #b.col do
           local q = ctx:at(a.x, a.y + i - 1)
@@ -147,7 +174,7 @@ local function beds(ctx, idx)
             for _, q in ipairs(grp.cells) do if not mine[q] then ok = false end end
           end
         end
-        if ok then out[#out + 1] = { b = b, ax = a.x, ay = a.y, cells = cells } end
+        if ok then out[#out + 1] = { b = b, ax = a.x, ay = a.y, cells = cells, g = a.hgt or 0 } end
       end
     end
   end
@@ -228,7 +255,7 @@ function T.classify(ctx, cells, ts)
       end
     elseif whole then
       local b = bd.b
-      local headBack = bd.ay + (b.htop / PX) + T.HEAD_H - T.HEAD_T
+      local headBack = bd.ay + (b.htop / PX) + param(ctx,"headHeight",T.HEAD_H) - param(ctx,"headThickness",T.HEAD_T)
       local ytop = bd.cells[1].y
       local ybot = bd.cells[#bd.cells].y
       for _, c in ipairs(bd.cells) do
@@ -239,9 +266,10 @@ function T.classify(ctx, cells, ts)
           ground = plainBelow(ctx, c, set, ybot, ytop) or c.mid
         end
         if c.role == "plant" then ctx:plant(c.x, c.y, false) end
-        ctx:claim(c.x, c.y, ground, T.BED_H)
+        local custom=profile(ctx)
+        ctx:claim(c.x,c.y,(custom and custom.nativeBed and custom.groundMid)or ground,param(ctx,"mattressHeight",T.BED_H))
       end
-      list[#list + 1] = { ax = bd.ax, ay = bd.ay, b = b, g = bd.cells[1].hgt or 0 }
+      list[#list + 1] = { ax = bd.ax, ay = bd.ay, b = b, g = bd.g or bd.cells[1].hgt or 0 }
     end
   end
   ts.beds = list
@@ -251,11 +279,15 @@ function T.props(ctx, ts)
   local R = ts.lib.Relief
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   for _, k in ipairs(ts.beds or {}) do
+    local p=profile(ctx)
+    if p and p.nativeBed then
+      ctx.env.require("mesh/interiors/props/FurnitureForm").nativeBed(ctx,k,p,under)
+    else
     local b = k.b
     local x0, x1 = k.ax + b.x0 / PX, k.ax + b.x1 / PX
     local foot = k.ay + b.foot / PX
     local htop = k.ay + b.htop / PX
-    local hz = htop + T.HEAD_H             -- the headboard's front plane
+    local hz = htop + param(ctx,"headHeight",T.HEAD_H)             -- the headboard's front plane
     local hx0, hx1 = k.ax + b.hx0 / PX, k.ax + b.hx1 / PX
     -- headboard (the frame's columns), in two courses so that every edge meets
     -- an edge (gate G5): the part above the mattress is a lifted piece (up AND
@@ -264,12 +296,12 @@ function T.props(ctx, ts)
     -- outline rows; the part below (hidden in front by the mattress) shows the
     -- frame's rows on its back and flanks
     local hw = hx1 - hx0
-    R.piece(ctx, { x0 = hx0, x1 = hx1, z0 = hz - T.HEAD_T - T.BED_H, z1 = hz - T.BED_H,
-      h = T.HEAD_H - T.BED_H, lift = T.BED_H, g = k.g,
-      first = htop, lid = { htop, htop + T.HEAD_T }, sideW = hw,
+    piece(ctx, R, { x0 = hx0, x1 = hx1, z0 = hz - param(ctx,"headThickness",T.HEAD_T) - param(ctx,"mattressHeight",T.BED_H), z1 = hz - param(ctx,"mattressHeight",T.BED_H),
+      h = param(ctx,"headHeight",T.HEAD_H) - param(ctx,"mattressHeight",T.BED_H), lift = param(ctx,"mattressHeight",T.BED_H), g = k.g,
+      first = htop, lid = { htop, htop + param(ctx,"headThickness",T.HEAD_T) }, sideW = hw,
       under = under, over = over, tag = "head" })
-    R.piece(ctx, { x0 = hx0, x1 = hx1, z0 = hz - T.HEAD_T, z1 = hz, h = T.BED_H, g = k.g,
-      first = hz - T.HEAD_T - T.BED_H, sides = "lid", sideW = hw,
+    piece(ctx, R, { x0 = hx0, x1 = hx1, z0 = hz - param(ctx,"headThickness",T.HEAD_T), z1 = hz, h = param(ctx,"mattressHeight",T.BED_H), g = k.g,
+      first = hz - param(ctx,"headThickness",T.HEAD_T) - param(ctx,"mattressHeight",T.BED_H), sides = "lid", sideW = hw,
       under = under, over = over, tag = "head~low" })
     -- mattress: its lid the rows below (pillow, blanket), its front the foot rows.
     -- Built as up to three strips side by side: the middle one (the headboard's
@@ -285,11 +317,12 @@ function T.props(ctx, ts)
     parts[#parts + 1] = { a, b2, false, { w = a <= mx0 + 1e-9, e = b2 >= mx1 - 1e-9 } }
     if b2 < mx1 - 1e-9 then parts[#parts + 1] = { b2, mx1, true, { w = false, e = true } } end
     for _, p in ipairs(parts) do
-      R.piece(ctx, { x0 = p[1], x1 = p[2], z0 = hz, z1 = foot, h = T.BED_H, g = k.g,
-        first = hz - T.BED_H, back = p[3], flanks = p[4], sideW = sw,
+      piece(ctx, R, { x0 = p[1], x1 = p[2], z0 = hz, z1 = foot, h = param(ctx,"mattressHeight",T.BED_H), g = k.g,
+        first = hz - param(ctx,"mattressHeight",T.BED_H), back = p[3], flanks = p[4], sideW = sw,
         sideU = (p[1] <= mx0 + 1e-9) and mx0 or nil,
         under = under, over = over, tag = "bed" })
     end
+    end -- exact-admitted native bed / legacy bed
   end
 end
 

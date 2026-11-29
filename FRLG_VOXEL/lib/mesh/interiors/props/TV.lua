@@ -118,6 +118,8 @@ function T.applies(ctx, idx) return idx.byBeh[BEH_TV] ~= nil end
 
 -- PURE: the TV cells (and their console cells), in index order
 function T.match(ctx, idx)
+  if V.require("mesh/interiors/props/VolunteerFixtures").admitted(ctx)then return{}end
+
   local want = {}
   for _, u in ipairs(units(ctx, idx.byBeh[BEH_TV] or {}, idx.pair or ctx.pair)) do
     want[#want + 1] = u.tv
@@ -157,7 +159,7 @@ local function wallRun(ctx, x, y)
 end
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "TV")
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   local px = 1 / (R.PX or 16)
   for _, u in ipairs(ts.units or {}) do
@@ -169,13 +171,27 @@ function T.props(ctx, ts)
     -- flanks: skipped only against a wall run; at the map's edge (the Fan
     -- Club TV, x = W - 1) nothing closes the side, so it is drawn
     local fl = { w = not wallRun(ctx, x - 1, y), e = not wallRun(ctx, x + 1, y) }
-    R.piece(ctx, { x0 = x + iw, x1 = x + 1 - ie, z0 = y + ib, z1 = y + 1, h = T.TV_H, g = g,
-      first = y + ib, flanks = fl, under = under, over = over, tag = "tv" })
+    local cfg = V.require("mesh/interiors/props/InteriorApplianceProfile").get(ctx,"TV")
+    local stand = cfg and cfg.stand_height or 0
+    if c.mid~=53 or (not c.frontMid and not u.console) then stand=0 end
+    if stand>0 and cfg.surfaces then
+      local A=V.require("mesh/interiors/props/InteriorApplianceProfile")
+      A.surfaceBox(ctx,{x0=x+iw,x1=x+1-ie,z0=y+ib,z1=y+1,g=g,h=stand,cfg=cfg,sourceX=x,sourceY=y,stand=true,under=under,over=over,tag="tv-stand"})
+      A.surfaceBox(ctx,{x0=x+iw,x1=x+1-ie,z0=y+ib,z1=y+1,g=g+stand*cfg.height_scale,h=T.TV_H,cfg=cfg,sourceX=x,sourceY=y,under=under,over=over,tag="tv"})
+    else
+      R.piece(ctx, { x0 = x + iw, x1 = x + 1 - ie, z0 = y + ib, z1 = y + 1, h = T.TV_H, g = g,
+        first = y + ib, flanks = fl, under = under, over = over, tag = "tv" })
+    end
     if u.console then
       local k, s = u.console, u.spec
       local z0 = k.y + s.r0 * px
+      local A=V.require("mesh/interiors/props/InteriorApplianceProfile")
+      if cfg and cfg.nativeConsole and c.mid==53 and (k.mid==654 or (ctx.mapId=="FR_SAFFRON_CITY_COPYCATS_HOUSE_2F" and k.mid==641)) then
+        A.nativeConsole(ctx,c,k,under,over)
+      else
       R.piece(ctx, { x0 = k.x + s.c0 * px, x1 = k.x + s.c1 * px, z0 = z0, z1 = k.y + 1,
         h = T.CONSOLE_H, g = k.hgt or 0, first = z0, under = under, over = over, tag = "console" })
+      end
     end
   end
 end

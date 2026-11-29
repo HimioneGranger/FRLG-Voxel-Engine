@@ -19,11 +19,15 @@ local providers={
  require("mesh/Route12Profiles"),
  require("mesh/TanobyProfiles"),
 }
+local AnimationAdmission=require('mesh/FrlgBuildingAnimationAdmission')
 local P={}
 P.seviiRoofTemplate=require('mesh/SeviiPurpleProfiles').roofTemplate
-P.terrain=require('mesh/FrlgElevationProfiles').terrain
+P.seviiWallTemplates=require('mesh/SeviiPurpleProfiles').wallTemplates
+local terrain=require('mesh/FrlgElevationProfiles').terrain
+P.terrain=function(input,atlas,C) input,atlas=AnimationAdmission.wrap(input,atlas);return terrain(input,atlas,C)end
 for _,method in ipairs({"match","ownership","connected","water"})do
  P[method]=function(input,comp,atlas)
+  input,atlas=AnimationAdmission.wrap(input,atlas)
   for _,provider in ipairs(providers)do
    local fn=provider[method]
    if fn then local result=fn(input,comp,atlas);if result then return result end end

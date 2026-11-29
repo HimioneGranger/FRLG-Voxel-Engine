@@ -78,17 +78,36 @@ local CATCH_KEYS = { "catchRefreshTargets", "catchVtiInput", "catchTailStep",
 
 local CPU_LAYER_KEYS = { "FRLG_CATCH.ball", "VRITK_FRLG_HOST.bridge",
   "fixedUpdate", "nativeRuntime", "audioUpdate", "inputStep",
-  "fieldUpdate", "hudUpdate", "taskUpdate", "fieldWeatherUpdate",
+  "fieldUpdate", "followerUpdate", "playerUpdate", "roamerTry", "encountersLoaded",
+  "hudUpdate", "taskUpdate", "fieldWeatherUpdate",
+  "battleUpdate", "battleAnimUpdate", "battleAnimMove", "audioPlaySe", "audioBakeSlot", "audioBuildSeSoundData", "audioPlayCry",
   "drainDeferred", "tilesetStep", "compatWorldTick",
   "displayPresent", "fieldDraw", "gameHud", "renderCompose",
   "stereoUpdate", "sceneDraw", "hostDrawEye",
   "tabletGen3Refresh", "tabletTools", "watchMapDraw", "watchMapCopy",
+  "actorCollect", "actorProviders", "billboardPrepare",
   "rtcNightScan", "fieldResolve", "fieldTiles", "fieldBelow", "fieldActors", "fieldOverTiles", "fieldAbove" }
 local FIELD_INNER_KEYS = { "fieldResolve", "fieldTiles", "fieldBelow", "fieldActors", "fieldOverTiles", "fieldAbove" }
 local CPU_INNER_SPECS = {
+  -- Battle diagnostic children are inclusive. Battle callbacks can prepare SE
+  -- synchronously outside the Audio.update span. Never sum nested timings.
+  { "battleUpdate", "src.core.game3.battle", "update" },
+  { "battleAnimUpdate", "src.core.game3.battle.anim", "update" },
+  { "battleAnimMove", "src.core.game3.battle.anim", "launchMove" },
+  { "audioPlaySe", "src.core.game3.audio", "playSe" },
+  { "audioBakeSlot", "src.core.game3.m4a_player", "bakeSlot" },
+  { "audioBuildSeSoundData", "src.core.game3.audio", "_buildSeSoundData" },
+  { "audioPlayCry", "src.core.game3.audio", "playCry" },
   { "displayPresent", "src.core.game3.display", "present" },
   { "fieldDraw", "src.core.game3.field_view", "draw" },
   { "fieldUpdate", "src.core.game3.field", "update" },
+  -- Inclusive diagnostic children: followerUpdate includes Wilds' followerTick
+  -- wrapper; roamerTry and encountersLoaded can nest inside that same span.
+  -- Never sum these with fieldUpdate or each other as disjoint frame work.
+  { "followerUpdate", "src.world.game3.Follower", "update" },
+  { "playerUpdate", "src.core.game3.player", "update" },
+  { "roamerTry", "src.core.game3.roamer", "tryEncounter" },
+  { "encountersLoaded", "src.core.game3.encounters", "ensureLoaded" },
   { "hudUpdate", "src.ui.game3.hud", "update" },
   { "taskUpdate", "src.core.game3.task", "update" },
   { "fieldWeatherUpdate", "src.core.game3.field_weather", "update" },
@@ -617,6 +636,11 @@ function FramePacer:_logLayerTiming()
         available=r and r==(love and love._pacerOuterLoop) and r.tabletObserver==self.tabletObserver and type(r.tabletSources)=="table" and r.tabletSources[key]==self.tabletObserver or false
         owned=self:_tabletOwned()==true
       end
+    if key=="actorProviders" then
+      local actors=self.actorRegistry
+      available=type(actors)=="table" and actors._pacerProviderTiming==self.cpuObserver
+      owned=available
+    end
     if key=="rtcNightScan" then
       local r=self.rtcRegistry
       available=type(r)=="table" and r==(love and love._pacerOuterLoop) and r.rtcObserver==self.rtcObserver
@@ -1503,6 +1527,7 @@ end
 function FramePacer:_logWindow()
   local reportT0=self.cpuEnabled and getTime() or nil
   local win, walls = self.win, self.walls
+  self.log(("pacer quest-diag build=3271 t=%.6f frames=%d-%d mode=automatic elapsedInclusive=true gpuCompletion=false"):format(getTime(),self.frameNo-win.n+1,self.frameNo))
   local n = win.n
   for i = #walls, n + 1, -1 do walls[i] = nil end
   table.sort(walls)
@@ -1762,6 +1787,20 @@ function FramePacer.install(r, opts)
       self:_wrap(r.hostApi, "beginFrame", "layers", "hostBeginFrame")
       self:_wrap(r.hostApi, "updateLayers", "layers", "hostUpdateLayers")
     end
+    -- 3271 fills actor preparation gaps without duplicating existing pass timers.
+    if opts.android then
+      local ok,actors=pcall(V.require,"data/Actors")
+      if ok and type(actors)=="table" then
+        self.cpuSources.actorCollect=actors
+        self.probeReady.actorCollect=self:_wrapCpu(actors,"collect","actorCollect")
+        self.actorRegistry,self.actorPrevious=actors,actors._pacerProviderTiming
+        actors._pacerProviderTiming=self.cpuObserver
+        self.probeReady.actorProviders=true
+      end
+      local bb=view and view.billboards
+      self.cpuSources.billboardPrepare=bb
+      self.probeReady.billboardPrepare=self:_wrapCpu(bb,"prepare","billboardPrepare")
+    end
     if opts.android and r.xr then self:_wrapXR(r.xr) end
   end
   if type(self.getGame) == "function" then
@@ -1781,6 +1820,8 @@ function FramePacer:detach()
   self:cancelCollector("renderer detached")
   self:_slackRelease("renderer detached") -- Lab 51: never leave the collector stopped
   self.cpuEnabled = false
+  if self.actorRegistry and self.actorRegistry._pacerProviderTiming==self.cpuObserver then self.actorRegistry._pacerProviderTiming=self.actorPrevious end
+  self.actorRegistry,self.actorPrevious=nil,nil
   local xr=self.xrRegistry
   if xr and xr.xrObserver==self.xrObserver then xr.xrObserver=self.xrPrevious end
   self.xrRegistry,self.xrPrevious=nil,nil

@@ -2,7 +2,8 @@
 -- Source art is never tiled, cropped, mirrored or stretched to repair a join.
 local V=...
 local H={stats={}}
-local shader,items,positions,sourceRoot
+local Style=V.require('render/NativeHorizonStyle')
+local shader,items,positions,sourceRoot,regions
 local format={{'VertexPosition','float',3},{'VertexTexCoord','float',2}}
 local code=[[
 uniform mat4 u_vp;
@@ -12,6 +13,7 @@ uniform vec3 u_fog;
 uniform vec3 u_mul;
 uniform vec3 u_add;
 uniform float u_m;
+uniform float u_coastal;
 varying vec3 v_world;
 #ifdef VERTEX
 vec4 position(mat4 unused, vec4 p){
@@ -24,6 +26,7 @@ vec4 position(mat4 unused, vec4 p){
 #ifdef PIXEL
 vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc){
  vec4 art=Texel(tex,tc);
+ art.rgb=nativeHorizonColor(tex,tc,art);
  if(art.a<0.01)discard;
  float distanceM=length(v_world.xz-u_eye.xz)*u_m;
  // Sky scenery has a height-thinning atmosphere. Terrain keeps the exact
@@ -31,6 +34,19 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc){
  float altitude=max(v_world.y-0.75,0.0)*u_m;
  float opticalDistance=distanceM/pow(1.0+altitude/12.8,2.0);
  float amount=clamp((opticalDistance-u_fog.x)/max(u_fog.y-u_fog.x,0.001),0.0,1.0);
+ // Coastal mist attenuates the whole landform smoothly. The old low-altitude
+ // cutoff erased its shore while leaving a clear crest floating above it.
+ // Keep a faint complete silhouette; native terrain draw fog is untouched.
+ if(u_coastal>0.5){
+  float coastalDistance=distanceM/(1.0+altitude/64.0);
+  float transmission=max(0.12,exp(-coastalDistance/max(u_fog.y*2.0,1.0)));
+  // Low maritime mist grows with distance, without deleting the shoreline.
+  // Keep depth/alpha intact and retain at least seven percent of the art.
+  float lowMist=exp(-altitude/8.0);
+  float farMist=smoothstep(u_fog.y*0.5,u_fog.y*2.0,distanceM);
+  transmission=max(0.07,transmission*(1.0-0.45*lowMist*farMist));
+  amount=1.0-transmission;
+ }
  // Fully fogged ground matches the current directional sky, including at night.
  vec3 backdrop=fogBackdropColor(v_world,u_fogSkyHorizon);
  vec3 lit=clamp(art.rgb*u_mul+u_add,0.0,1.0);
@@ -40,9 +56,9 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc){
 ]]
 local function init()
  local config=assert(load(assert(V.mod:read('assets/horizons/placements.lua')), '@horizon-placements'))()
- positions=config.positions
+ positions=config.positions;regions=config.regions
  local Fog=V.require('render/FogBackdrop')
- shader=love.graphics.newShader(Fog.GLSL..code)
+ shader=love.graphics.newShader(Fog.GLSL..code:gsub('#ifdef PIXEL',function()return '#ifdef PIXEL\n'..Style.GLSL end,1));Style.sendPalette(shader)
  items={}
  for _,c in ipairs(config.cards)do
   local bytes=assert(V.mod:read('assets/horizons/'..c.asset))
@@ -54,8 +70,9 @@ local function init()
   local a={c.x1,top,c.z1,0,0};local b={c.x2,top,c.z2,1,0}
   local cc={c.x2,bottom,c.z2,1,1};local dd={c.x1,bottom,c.z1,0,1}
   local mesh=love.graphics.newMesh(format,{a,b,cc,a,cc,dd},'triangles','static');mesh:setTexture(image)
-  items[#items+1]={mesh=mesh,image=image,config=c}
+  items[#items+1]={mesh=mesh,image=image,config=c,colors=Style.get(c.asset,image)}
  end
+ Style.finishBake()
  H.Fog=Fog
 end
 local function draw(vp,eye,m,env,mapId)
@@ -77,16 +94,24 @@ local function draw(vp,eye,m,env,mapId)
   item.distance2=dx*dx+dz*dz
  end
  table.sort(items,function(a,b)return a.distance2>b.distance2 end)
- for _,item in ipairs(items)do g.draw(item.mesh)end
- H.stats={map=mapId,fog=env.fog,fogColor=env.fogColor,grade=grade,eye=eye,offset=offset,cards=#items,
-  atmosphere='Live3254 range/palette; separate height-thinning background atmosphere, 12.8m scale height; native terrain unchanged'}
- return #items
+ local rendered=0;for _,item in ipairs(items)do if item.config.region==regions[mapId] then g.setDepthMode('lequal',true);shader:send('u_coastal',1);shader:send('u_nativeColors',item.colors);g.draw(item.mesh);rendered=rendered+1 end end
+ H.stats={map=mapId,fog=env.fog,fogColor=env.fogColor,grade=grade,eye=eye,offset=offset,cards=rendered,
+  atmosphere='Live fog range/palette; whole-landform attenuation and low mist; native terrain unchanged'}
+ return rendered
 end
 function H.release()
  for _,item in ipairs(items or {}) do item.mesh:release();item.image:release() end
+ Style.release()
  if shader then shader:release() end
  shader,items,positions=nil,nil,nil
  H.stats={};H.failed=nil
+end
+function H.coastal(mapId)
+ if not positions or not regions or not regions[mapId] then return false end
+ for _,item in ipairs(items or {})do
+  if item.config.region==regions[mapId] and (item.config.asset=='islands.png' or item.config.key=='six-woodland' or item.config.key=='one-volcanic' or item.config.key=='three-woodland' or item.config.key=='two-upland') then return item.config end
+ end
+ return false
 end
 function H.active(mapId,outdoor)
  if not outdoor or H.failed then return false end
@@ -107,3 +132,4 @@ function H.draw(vp,eye,m,env,mapId,outdoor)
  return result
 end
 return H
+

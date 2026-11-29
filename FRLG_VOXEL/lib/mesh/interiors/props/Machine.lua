@@ -158,6 +158,10 @@ end
 
 -- PURE: the wall machines and the all-machine groups, row-major (idx.all order)
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/CinnabarLabFixtures").admitted(ctx)then return{}end
+  if V.require("mesh/interiors/props/WardensFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SeaCottageFixtures").admitted(ctx) then return {} end
   local want, okG = {}, {}
   for _, b in ipairs({ 0x95, 0x9E }) do
     for _, c in ipairs(idx.byBeh[b] or {}) do
@@ -256,8 +260,10 @@ end
 T._sideKind = sideKind -- (tests)
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "Machine")
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
+  local A=V.require("mesh/interiors/props/InteriorApplianceProfile")
+  if A.oakMachines(ctx,ts,under,over)then return end
   local H = T.H
   local list = ts.pieces or pieces(ctx, ctx.pair, ts.cells)
   -- pass 1: the sides of every piece, its (inset) back edge, the piece per cell

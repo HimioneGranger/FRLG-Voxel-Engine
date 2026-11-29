@@ -116,14 +116,61 @@ function XRSession:start()
   end
   self.started = true
   self.state = "session-created"
-  self.refreshRate = profile.refreshRate
-  local okR, applied = pcall(vr.XR.requestRefreshRate, profile.refreshRate)
+  self:_queueRefresh(profile.refreshRate)
   self.foveation = foveation
   pcall(vr.XR.setFixedFoveatedRendering, foveation)
-  self.log(("[FRLG_VOXEL] Quest OpenXR session created: eyes %.0f%% (canvas x%.2f) at %d Hz (refresh request %s), foveation %s")
-    :format(profile.eyeScale * 100, self:renderScale(), profile.refreshRate, tostring(okR and applied),
+  self.log(("[FRLG_VOXEL] Quest OpenXR session created: eyes %.0f%% (canvas x%.2f), requested %d Hz (deferred until running), foveation %s")
+    :format(profile.eyeScale * 100, self:renderScale(), profile.refreshRate,
       foveation and "ON" or "OFF"))
   return true
+end
+
+-- Refresh requests are asynchronous and can be rejected before READY. Keep
+-- the setting separate from observed Hz; retry only after the session runs.
+local function refreshClock()
+  return love and love.timer and love.timer.getTime and love.timer.getTime() or os.clock()
+end
+
+function XRSession:_queueRefresh(wanted)
+  self.requestedRefreshRate = tonumber(wanted) or 72
+  self._refreshPending, self._refreshAttempts, self._refreshAt = true, 0, 0
+  self._refreshWasRunning = false
+  -- Existing consumers use this for a software-cap ceiling, never proof of Hz.
+  self.refreshRate = self.actualRefreshRate or self.requestedRefreshRate
+end
+
+function XRSession:_pollRefresh(vr)
+  if not self._refreshPending then return end
+  local now = refreshClock()
+  if now < (self._refreshAt or 0) then return end
+  self._refreshAt = now + 1
+  local wanted = self.requestedRefreshRate
+  local function observe()
+    if type(vr.XR.refreshRate) ~= "function" then return nil end
+    local ok, value = pcall(vr.XR.refreshRate)
+    value = ok and tonumber(value) or nil
+    if value and value > 0 and value < 1000 then
+      self.actualRefreshRate, self.refreshRate = value, value
+      return value
+    end
+  end
+  local actual = observe()
+  if actual and math.abs(actual - wanted) < 0.1 then
+    self._refreshPending = false
+    self.log(("[FRLG_VOXEL] refresh verified: requested %.0f Hz, runtime %.0f Hz"):format(wanted, actual))
+    return
+  end
+  if self._refreshAttempts >= 4 then
+    self._refreshPending = false
+    self.log(("[FRLG_VOXEL] refresh NOT verified after four requests: requested %.0f Hz, runtime %s Hz"):format(wanted, tostring(actual or "unknown")))
+    return
+  end
+  self._refreshAttempts = self._refreshAttempts + 1
+  local ok, accepted, detail = pcall(vr.XR.requestRefreshRate, wanted)
+  actual = observe() or actual
+  self.log(("[FRLG_VOXEL] refresh request %d: wanted %.0f Hz, accepted=%s, runtime=%s Hz, detail=%s")
+    :format(self._refreshAttempts, wanted, tostring(ok and accepted == true), tostring(actual or "unknown"), tostring(ok and detail or accepted)))
+  if actual and math.abs(actual - wanted) < 0.1 then self._refreshPending = false end
 end
 
 -- How much larger than the eye swapchain the eye canvases are drawn (>= 1; 1 = same size). The blit into
@@ -171,9 +218,8 @@ function XRSession:applyDisplay(d)
   local vr = self:handle()
   if not (self.started and vr) then return out end
   if not old or old.refreshRate ~= d.refreshRate then
-    local ok, applied = pcall(vr.XR.requestRefreshRate, d.refreshRate)
-    out.refresh = ok and applied ~= false
-    self.refreshRate = d.refreshRate
+    self:_queueRefresh(d.refreshRate)
+    out.refreshPending = true
   end
   if not old or old.foveation ~= d.foveation then
     local ok, applied = pcall(vr.XR.setFixedFoveatedRendering, d.foveation ~= false)
@@ -191,7 +237,9 @@ end
 function XRSession:_assertFrameCap()
   local ok, FrameCap = pcall(require, "src.core.FrameCap")
   if not (ok and type(FrameCap) == "table") then return end
-  local rate = self.refreshRate or 72
+  -- Keep the prior requested-rate ceiling while an asynchronous switch is
+  -- pending; otherwise a stale 72 Hz observation briefly caps a 90 Hz session.
+  local rate = math.max(self.refreshRate or 72, self.requestedRefreshRate or 72)
   local want = rate >= 110 and 130 or (rate >= 90 and 100 or 75)
   if self.capSaved == nil then self.capSaved = FrameCap.current end
   if FrameCap.current ~= want then FrameCap.current = want end
@@ -224,11 +272,14 @@ function XRSession:_submitEyes(canvases)
     local canvas = canvases[index]
     local ok, tex, tw, th = pcall(vr.XR.acquireEye, index)
     if not ok or not tex then return false, "eye-swapchain-unavailable" end
+    if vr.GL.beginGpuPass then pcall(vr.GL.beginGpuPass,"resolveBlit",index) end
     local token = canvas and self:_token(canvas)
     local sw, sh = 0, 0
     if canvas then sw, sh = pixelDimensions(canvas) end
     local okB, copied = false, false
     if token then okB, copied = pcall(vr.GL.blitToTexture, token, sw, sh, tex, tw, th) end
+    if vr.GL.endGpuPass then pcall(vr.GL.endGpuPass,"resolveBlit",index) end
+    if vr.GL.cancelGpuPass then pcall(vr.GL.cancelGpuPass) end
     pcall(vr.XR.releaseEye, index)
     if not (okB and copied) then return false, "eye-blit-failed" end
   end
@@ -318,7 +369,15 @@ function XRSession:frame(hooks)
     return nil, "session-lost"
   end
   local okR, running = pcall(vr.XR.isRunning)
-  if not (okR and running) then self.state = "waiting-for-focus"; return nil, self.state end
+  if not (okR and running) then
+    self._refreshWasRunning = false
+    self.state = "waiting-for-focus"; return nil, self.state
+  end
+  if not self._refreshWasRunning then
+    self:_queueRefresh(self.requestedRefreshRate or self.refreshRate or 72)
+    self._refreshWasRunning = true
+  end
+  self:_pollRefresh(vr)
   self:_assertFrameCap()
   local okW, token, shouldRender = pcall(vr.XR.waitFrame)
   if not okW or not token then return nil, "frame-wait-failed" end
@@ -388,6 +447,8 @@ function XRSession:stop(reason)
   local vr = self:handle()
   if self.started and vr then pcall(vr.XR.stop) end
   self.started = false
+  self._refreshPending, self._refreshWasRunning = false, false
+  self.actualRefreshRate = nil
   self.state = reason or "stopped"
   -- W4 / CRITIQUE #12: a resumed session's first input read must come back
   -- nil, not the previous session's last controls.

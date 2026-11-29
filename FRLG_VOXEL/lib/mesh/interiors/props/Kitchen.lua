@@ -159,6 +159,8 @@ end
 
 -- PURE: the cells wanted, row-major
 function T.match(ctx, idx)
+  if V.require("mesh/interiors/props/VolunteerFixtures").admitted(ctx)then return{}end
+
   local want, seen = {}, {}
   local pair = idx.pair or ctx.pair
   for _, beh in ipairs({ BEH_KITCHEN, BEH_FOOD }) do
@@ -302,7 +304,9 @@ local function sideRule(side, h, xa, xb, ya, yb)
 end
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  if V.require("mesh/interiors/props/ShipKitchenFixtures").islands(ctx,ts)then return end
+
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "Kitchen")
   local PX = R.PX
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   local pieces = ts.pieces or {}
@@ -323,6 +327,15 @@ function T.props(ctx, ts)
     local x0, x1 = pc.x0 + (iw and I or 0), pc.x1 - (ie and I or 0)
     local z0 = pc.y0 + (ib and I or 0)
     local z1 = pc.y1
+    local A=V.require("mesh/interiors/props/InteriorApplianceProfile")
+    local cfg=A.get(ctx,"Kitchen")
+    local c0,c1=ctx:at(pc.x0,pc.y0),ctx:at(pc.x0+1,pc.y0)
+    if cfg and pc.kind=="fridge" and (c0.mid==183 or c0.mid==279) and (ctx.mapId=="FR_SAFFRON_CITY_COPYCATS_HOUSE_1F"or ctx.mapId=="FR_CELADON_CITY_HOUSE1"or ctx.mapId=="FR_LAVENDER_TOWN_HOUSE1"or ctx.mapId=="FR_LAVENDER_TOWN_HOUSE2"or ctx.mapId=="FR_SAFFRON_CITY_HOUSE"or ctx.mapId=="FR_SAFFRON_CITY_MR_PSYCHICS_HOUSE"or ctx.mapId=="FR_FOUR_ISLAND_HOUSE1"or ctx.mapId=="FR_FOUR_ISLAND_HOUSE2"or ctx.mapId=="FR_FIVE_ISLAND_HOUSE1"or ctx.mapId=="FR_FIVE_ISLAND_HOUSE2"or ctx.mapId=="FR_SIX_ISLAND_HOUSE"or ctx.mapId=="FR_THREE_ISLAND_HOUSE1"or ctx.mapId=="FR_SEVEN_ISLAND_SEVAULT_CANYON_HOUSE"or ctx.mapId=="FR_SIX_ISLAND_WATER_PATH_HOUSE2"or ctx.mapId=="FR_TWO_ISLAND_CAPE_BRINK_HOUSE"or ctx.mapId=="FR_TWO_ISLAND_HOUSE"or ctx.mapId=="SEVII_ONE_ISLAND_HOUSE1"or ctx.mapId=="SEVII_ONE_ISLAND_HOUSE2"or ctx.mapId=="FR_THREE_ISLAND_HOUSE2"or ctx.mapId=="FR_THREE_ISLAND_HOUSE3"or ctx.mapId=="FR_THREE_ISLAND_HOUSE4"or ctx.mapId=="FR_THREE_ISLAND_HOUSE5") then
+      local fc={height_scale=1,depth_scale=1,surfaces={top={1,-3,16,7},front={1,7,16,24},panel={5.5,9.5},frame={1.5,6.5},highlight={1.5,.5},topPatches={{rect={1,-3,16,-2},pigment={1.5,6.5}},{rect={1,-2,16,-1},pigment={1.5,.5}}}}}
+      A.surfaceBox(ctx,{x0=x0+1/16,x1=x1,z0=z1-.625,z1=z1,g=pc.g,h=h,cfg=fc,sourceX=pc.x0,sourceY=pc.y0,under=under,over=over,tag="kitchen:fridge"})
+    elseif cfg and cfg.surfaces and pc.kind=="sink" and pc.x1-pc.x0==2 and ((c0.mid==49 and c1.mid==50) or (c0.mid==224 and c1.mid==225) or (c0.mid==320 and c1.mid==321 and (ctx.mapId=="FR_FOUR_ISLAND_HOUSE1"or ctx.mapId=="FR_FOUR_ISLAND_HOUSE2"or ctx.mapId=="FR_FIVE_ISLAND_HOUSE1"or ctx.mapId=="FR_FIVE_ISLAND_HOUSE2"or ctx.mapId=="FR_SIX_ISLAND_HOUSE"or ctx.mapId=="FR_THREE_ISLAND_HOUSE1"or ctx.mapId=="FR_SEVEN_ISLAND_SEVAULT_CANYON_HOUSE"or ctx.mapId=="FR_SIX_ISLAND_WATER_PATH_HOUSE2"or ctx.mapId=="FR_TWO_ISLAND_CAPE_BRINK_HOUSE"or ctx.mapId=="FR_TWO_ISLAND_HOUSE"or ctx.mapId=="SEVII_ONE_ISLAND_HOUSE1"or ctx.mapId=="SEVII_ONE_ISLAND_HOUSE2"or ctx.mapId=="FR_THREE_ISLAND_HOUSE2"or ctx.mapId=="FR_THREE_ISLAND_HOUSE3"or ctx.mapId=="FR_THREE_ISLAND_HOUSE4"or ctx.mapId=="FR_THREE_ISLAND_HOUSE5"))) then
+      A.surfaceBox(ctx,{x0=x0,x1=x1,z0=z0,z1=z1,g=pc.g,h=h,cfg=cfg,sourceX=pc.x0,sourceY=pc.y0,under=under,over=over,tag="kitchen:sink"})
+    else
     -- the picture as if the foot stood s further south ...
     local spec = {
       x0 = x0, x1 = x1, z0 = z0 + s, z1 = z1 + s, h = h, g = pc.g,
@@ -343,7 +356,8 @@ function T.props(ctx, ts)
         local v = src[i]
         dst[#dst + 1] = newV(v[1], v[2], v[3] - s, v[4], v[5], v[6], v[7], v[8])
       end
-    end
+    end    end
+
   end
 end
 

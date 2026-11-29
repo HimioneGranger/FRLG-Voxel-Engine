@@ -77,7 +77,14 @@ T.PIECES = {
   -- box" plus an open map-edge flank fail when they leave the group; RESULTS.md)
   building__rom_082d4f44 = { [710] = GLASS_TALL },                 -- Celadon restaurant (0x8B)
 }
-local BEHS = { 0x89, 0x8B }
+local GLASS_DAMAGED = { kind="cabinet", w=2, u0=1, u1=24, top=-4, foot=24 }
+local DRESSER_DAMAGED = { kind="dresser", w=1, u0=0, u1=16, top=2, foot=24 }
+local BEHS = { 0x89, 0x8B, 0xA2 }
+local function robbed(ctx)
+ if ctx.mapId~="FR_CERULEAN_CITY_HOUSE2" or ctx.pair~="building__rom_082d4fa4" then return false end
+ local cfg=V.require("mesh/interiors/props/InteriorApplianceProfile").get(ctx,"Cabinet")
+ return cfg and cfg.robbedNative==true
+end
 
 local function plain(c, beh)
   return c and c.role == "furniture" and not c.walkable and c.beh == beh
@@ -86,6 +93,7 @@ end
 -- the pieces of the room (pure): { x, y, L, cells, beh } in row-major order
 local function pieces(ctx, idx)
   local tiles = T.PIECES[idx.pair or ctx.pair or ""]
+  if robbed(ctx)then tiles={ [649]=GLASS_DAMAGED, [655]=DRESSER_DAMAGED }end
   if not tiles then return {} end
   local list = {}
   for _, b in ipairs(BEHS) do
@@ -145,10 +153,22 @@ end
 T._pieces = pieces -- (tests)
 
 function T.applies(ctx, idx)
-  return T.PIECES[idx.pair or ctx.pair or ""] ~= nil and (idx.byBeh[0x89] ~= nil or idx.byBeh[0x8B] ~= nil)
+  return robbed(ctx) or (T.PIECES[idx.pair or ctx.pair or ""] ~= nil and (idx.byBeh[0x89] ~= nil or idx.byBeh[0x8B] ~= nil))
 end
 
 function T.match(ctx, idx)
+  if V.require("mesh/interiors/props/WardensFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariSecretFixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo3Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo1Fixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariServiceFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariFixtures").admitted(ctx)then return{}end
+
   local want = {}
   for _, pc in ipairs(pieces(ctx, idx)) do
     for _, c in ipairs(pc.cells) do want[#want + 1] = c end
@@ -176,6 +196,7 @@ function T.classify(ctx, cells, ts)
       -- piece's front shows it
       local borrowed = true
       for _, c in ipairs(pc.cells) do if c.frontMid == nil then borrowed = false end end
+      if L==GLASS_DAMAGED or L==DRESSER_DAMAGED then borrowed=true end -- exact projected face cleanup is owned by the room wall compiler
       for _, c in ipairs(pc.cells) do ctx:claim(c.x, c.y, nil, h) end
       list[#list + 1] = { x = pc.x, y = pc.y, L = L, h = h, g = pc.cells[1].hgt or 0, borrowed = borrowed }
     end
@@ -193,10 +214,11 @@ local function beside(ctx, x, y)
 end
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "Cabinet")
   local PX = R.PX
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   local I = T.INSET
+  V.require("mesh/interiors/props/InteriorApplianceProfile").nativeDesk(ctx,under,over)
   for _, p in ipairs(ts.pieces or {}) do
     local L, x, y = p.L, p.x, p.y
     local w = L.w
@@ -216,14 +238,23 @@ function T.props(ctx, ts)
     local z0 = y
     local back = false
     if nK == "piece" then z0 = y + I; back = true elseif nK == "floor" then back = true end
+    local cfg = V.require("mesh/interiors/props/InteriorApplianceProfile").get(ctx,"Cabinet")
+    local robbedOpening=cfg and cfg.robbedOpen
+    if cfg and L==DRESSER_DAMAGED then cfg=cfg.robbedDresser end
+    local nativeHeight = p.h
+    if cfg and cfg.front_height>0 and (L==GLASS or L==DRESSER or L==GLASS_DAMAGED or L==DRESSER_DAMAGED) and p.borrowed then nativeHeight=cfg.front_height end
     local first = y + L.top / PX
     -- the drawn top never reaches behind the back face
-    if first + p.h < z0 + s then first = z0 + s - p.h end
+    if first + nativeHeight < z0 + s then first = z0 + s - nativeHeight end
+    if cfg and cfg.surfaces and cfg.front_height>0 and (L==GLASS or L==DRESSER or L==GLASS_DAMAGED or L==DRESSER_DAMAGED) and p.borrowed then
+      V.require("mesh/interiors/props/InteriorApplianceProfile").surfaceBox(ctx,{shape=robbedOpening and "robbed-open" or nil,open=robbedOpening,x0=x0,x1=x1,z0=z0,z1=y+1,g=p.g,h=nativeHeight,cfg=cfg,sourceX=x,sourceY=y,under=under,over=over,tag=L.kind})
+    else
     R.piece(ctx, {
-      x0 = x0, x1 = x1, z0 = z0 + s, z1 = y + 1 + s, h = p.h, g = p.g + s, lift = -s,
+      x0 = x0, x1 = x1, z0 = z0 + s, z1 = y + 1 + s, h = nativeHeight, g = p.g + s, lift = -s,
       first = first, back = back, flanks = { w = flankW, e = flankE },
       under = under, over = over, tag = L.kind,
     })
+    end
     local B = L.bin
     if B then
       local F = y + 1 + s                                  -- the foot row in picture rows
@@ -234,11 +265,16 @@ function T.props(ctx, ts)
       local bflankE = true
       if B.u1 == w * PX and eK == "wall" then bflankE = false end
       if bh > 0 and bz0 - s >= y then
+        if cfg and cfg.binSurfaces and L==GLASS and p.borrowed then
+          local bc={height_scale=cfg.height_scale,depth_scale=cfg.depth_scale,surfaces=cfg.binSurfaces}
+          V.require("mesh/interiors/props/InteriorApplianceProfile").surfaceBox(ctx,{x0=x+B.u0/PX+I,x1=bx1,z0=bz0-s,z1=F-s,g=p.g,h=bh,cfg=bc,sourceX=x,sourceY=y,under=under,over=over,tag="bin"})
+        else
         R.piece(ctx, {
           x0 = x + B.u0 / PX + I, x1 = bx1, z0 = bz0, z1 = F, h = bh, g = p.g + s, lift = -s,
           first = bfirst, back = true, flanks = { w = true, e = bflankE },
           under = under, over = over, tag = "bin",
         })
+        end
       end
     end
   end

@@ -487,6 +487,33 @@ function BattleCards.new(opts)
     hpStyle = opts.hpStyle or BattleCards.HP_STYLE }, BattleCards)
 end
 
+-- Opt-in entry diagnostics. Caller bounds captures and emits one report outside draws.
+function BattleCards:beginTiming()
+  self.entryTiming = {}
+end
+function BattleCards:endTiming()
+  local result = self.entryTiming
+  self.entryTiming = nil
+  return result
+end
+local function stamp(self)
+  if not self.entryTiming then return nil end
+  local timer = love and love.timer and love.timer.getTime
+  local ok, value = pcall(timer or function() end)
+  if ok and type(value) == "number" and value == value and value > -math.huge and value < math.huge then
+    return value
+  end
+  self.entryTiming = nil -- diagnostics must never change native rendering/errors
+end
+local function elapsed(self, key, started)
+  if started and self.entryTiming then
+    local finished = stamp(self)
+    if finished and finished >= started then
+      self.entryTiming[key] = (self.entryTiming[key] or 0) + (finished - started) * 1000
+    end
+  end
+end
+
 local function newCanvas(w, h)
   local ok, c = pcall(love.graphics.newCanvas, w, h, { dpiscale = 1 })
   if not ok or not c then return nil end
@@ -785,8 +812,16 @@ function BattleCards:renderBattler(id, side, desc, trainers, base, trainerOx)
   if desc then desc.cw, desc.ch = cw, ch end
   self.battlerSize = self.battlerSize or {}
   self.battlerSize[id] = { cw, ch }
+  self.trainerDrawn = self.trainerDrawn or {}
+  if not (desc and desc.image) and not (trainers and #trainers > 0) then
+    self.trainerDrawn[id] = false
+    return false
+  end
+  local phase = stamp(self)
   local c = self:canvas("battler", id, cw, ch)
+  if phase then elapsed(self, "battler.canvas." .. id, phase) end
   if not c then return false end
+  phase = stamp(self)
   local g = love.graphics
   g.setCanvas(c)
   g.origin()
@@ -795,6 +830,8 @@ function BattleCards:renderBattler(id, side, desc, trainers, base, trainerOx)
   g.setBlendMode("alpha")
   g.clear(0, 0, 0, 0)
   local drew = false
+  if phase then elapsed(self, "battler.bindClear." .. id, phase) end
+  phase = stamp(self)
   -- pan-in fix: trainer pictures slide in on their own offset, so they get their own card (canvas)
   local tc = BattleCards.PAN_WORLD and trainers and #trainers > 0 and self:canvas("trainer", id, cw, ch) or nil
   self.trainerDrawn = self.trainerDrawn or {}
@@ -814,6 +851,8 @@ function BattleCards:renderBattler(id, side, desc, trainers, base, trainerOx)
     drew = true
   end
   if tc then g.setCanvas(c) end
+  if phase then elapsed(self, "battler.trainer." .. id, phase) end
+  phase = stamp(self)
   if desc and desc.image then
     local px, py = BattleCards.canvasPos(desc)
     -- Alpha (fades, the flash blink) is applied when the card is drawn
@@ -846,6 +885,7 @@ function BattleCards:renderBattler(id, side, desc, trainers, base, trainerOx)
     drew = true
   end
   g.setColor(1, 1, 1, 1)
+  if phase then elapsed(self, "battler.sprite." .. id, phase) end
   return drew
 end
 
@@ -924,9 +964,17 @@ local function drawBar(slot)
   g.rectangle("fill", x, y, math.floor(w * f + 0.5), 8)
 end
 
+local function drawHealthboxTranslated(source, id, st, x, y)
+  love.graphics.translate(BattleCards.HP_PAD_X - x, BattleCards.HP_PAD_Y - y)
+  return source:drawHealthbox(id, st)
+end
+
 -- Draws one HP card canvas. source = BattleSource; slot = BattleSource:slot.
 function BattleCards:renderHp(id, source, slot, st)
+  local phase = stamp(self)
   local c = self:canvas("hp", id)
+  if phase then elapsed(self, "hp.canvas." .. id, phase) end
+  phase = stamp(self)
   if not c then return false end
   local g = love.graphics
   g.setCanvas(c)
@@ -936,6 +984,8 @@ function BattleCards:renderHp(id, source, slot, st)
   g.setBlendMode("alpha")
   g.clear(0, 0, 0, 0)
   g.setColor(1, 1, 1, 1)
+  if phase then elapsed(self, "hp.bindClear." .. id, phase) end
+  phase = stamp(self)
   local drew = false
   if self.hpStyle == "bar" then
     drawBar(slot)
@@ -943,11 +993,15 @@ function BattleCards:renderHp(id, source, slot, st)
   else
     local tlx, tly = source:healthboxTopLeft(id, st)
     g.push()
-    g.translate(BattleCards.HP_PAD_X - tlx, BattleCards.HP_PAD_Y - tly)
-    drew = source:drawHealthbox(id, st)
+    local ok, result = pcall(drawHealthboxTranslated, source, id, st, tlx, tly)
     g.pop()
+    -- Balance our transform scope before the outer all-state guard handles
+    -- the error. Preserve the native error object and normal return value.
+    if not ok then error(result, 0) end
+    drew = result
   end
   g.setColor(1, 1, 1, 1)
+  if phase then elapsed(self, "hp.draw." .. id, phase) end
   return drew
 end
 
@@ -964,6 +1018,51 @@ function BattleCards:release()
   end
   self.battlerSize = nil
   self.quads = {}
+end
+
+-- Preparation-only: submit each retained program to a tiny offscreen target.
+-- Compile alone can leave a driver pipeline stall for the first actual draw.
+local preparedShaderIndex = 0
+function BattleCards.prepareShaders()
+  if preparedShaderIndex >= 3 then return true end
+  local g = love and love.graphics
+  if not g then return false, 'graphics unavailable' end
+  local index = preparedShaderIndex + 1
+  local target, texture, pushed
+  local ok, why = pcall(function()
+    g.push('all'); pushed=true
+    target=g.newCanvas(4,4); texture=g.newCanvas(4,4)
+    g.setCanvas(texture); g.origin(); g.setScissor(); g.setShader()
+    g.setColor(1,1,1,1); g.clear(1,1,1,1)
+    g.setCanvas(target); g.clear(0,0,0,0); g.setBlendMode('alpha')
+    g.setDepthMode('always',false); g.setMeshCullMode('none')
+    local sh
+    if index==1 then
+      sh=assert(tintShaderGet(), 'tint shader unavailable')
+      sh:send('u_texSize',{4,4}); sh:send('u_block',1)
+      sh:send('u_blend',{0,0,0,0}); sh:send('u_affine',{1,0,0,0})
+      g.setShader(sh)
+      for mode=1,4 do sh:send('u_mode',mode); g.draw(texture) end
+    elseif index==2 then
+      sh=assert(extraShader('stat',BattleCards.STAT_SHADER),'stat shader unavailable')
+      sh:send('u_mask',texture); sh:send('u_origin',{0,0}); sh:send('u_size',{4,4})
+      sh:send('u_scroll',{0,0}); sh:send('u_flip',0); sh:send('u_eva',1)
+      g.setShader(sh)
+      for mode=0,1 do sh:send('u_darken',mode); g.draw(texture) end
+    else
+      sh=assert(extraShader('screen',BattleCards.SCREEN_SHADER),'screen shader unavailable')
+      sh:send('u_coeff',.5); sh:send('u_target',{1,1,1})
+      g.setShader(sh)
+      for mode=1,5 do sh:send('u_type',mode); g.draw(texture) end
+    end
+    if g.flushBatch then g.flushBatch() end
+  end)
+  local restored, restoreError=true,nil
+  if pushed then restored,restoreError=pcall(g.pop) end
+  for _,resource in pairs({target=target,texture=texture}) do pcall(resource.release,resource) end
+  if not ok or not restored then return false,tostring(why or restoreError) end
+  preparedShaderIndex=index
+  return preparedShaderIndex>=3
 end
 
 return BattleCards

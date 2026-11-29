@@ -355,9 +355,31 @@ function M.install(ctx)
   -- answers the override first; nothing else sees it. No allocation per tick.
   local realCompanion
   local stand = {}
+  -- A faint can remove the native renderer before its action/role finishes.
+  -- Retire that action once, otherwise its busy flag rejects every later throw.
+  -- Keep the fainted selection recalled rather than silently showing a new mon.
+  local function fainted(mon)
+    return type(mon) == "table" and (tonumber(mon.hp) or tonumber(mon.currentHp) or 1) <= 0
+  end
+  local function settleFaintedFollower()
+    local ov, disp = st.override, rawget(fa, "disp")
+    local shown = disp and disp.mon
+    local deadOverride = ov and ov.role ~= "recall" and fainted(ov.mon)
+    local deadShown = shown and disp.role ~= "recall" and fainted(shown)
+    if not (deadOverride or deadShown) then return end
+    local mon = deadOverride and ov.mon or shown
+    if deadOverride then
+      st.override = partyIndexOf(mon) and { mon = mon, role = "recall" } or nil
+      fa.override = st.override
+    end
+    if rawget(fi, "mon") == mon and type(fi.abort) == "function" then fi:abort() end
+    if type(fa.cancelAction) == "function" then fa:cancelAction() end
+    fa:resetBehaviors()
+    fa:resetDisplay() -- ends the swap and releases its field lock, even without a renderer
+  end
   function stand.resolve(_, party)
     local ov = st.override
-    if ov and monHealthy(ov.mon) then
+    if ov and (ov.role == "recall" or monHealthy(ov.mon)) then
       -- `party` is the list the stock tick just built (EnginePatch.partyMons()): look in it instead of building another
       local inParty = false
       if type(party) == "table" then
@@ -373,6 +395,7 @@ function M.install(ctx)
     return function(self)
       if S ~= rec then return orig(self) end
       if not st.enabled then return end
+      settleFaintedFollower()
       local c = rawget(self, "companion")
       -- an earlier tick that threw left the stand-in installed: put the real companion back first
       if c == stand then c = realCompanion; self.companion = c end
@@ -393,12 +416,31 @@ function M.install(ctx)
     end
   end)
 
+  -- A terminal exhausted Battler is already inside its ball, not an active
+  -- movement/interaction transaction. Native isBusy intentionally stays true
+  -- until healing; explicit VR replacement must still be possible.
+  local function restingBattlerReplaceable()
+    if fi:isActive() == true then return false end
+    local behaviors = rawget(fa, "behaviors")
+    local role = rawget(fa, "role")
+    local b = type(behaviors) == "table" and behaviors[role]
+    return role == "battle" and type(b) == "table" and b.mode == "rest"
+      and b.away == true and rawget(fa, "action") == nil
+      and rawget(fa, "swap") == nil and rawget(fa, "homeRun") == nil
+  end
+
   setField(rec, fa, "setOverride", function(self, mon, role)
     if mon == nil then st.override = nil; self.override = nil; return true end
     if role ~= nil and role ~= "follow" and role ~= "recall" then return false, "bad role" end
     if type(mon) ~= "table" then return false, "bad mon" end
     if not partyIndexOf(mon) then return false, "not in party" end
-    if not monHealthy(mon) then return false, "not healthy" end
+    if role ~= "recall" and not monHealthy(mon) then return false, "not healthy" end
+    settleFaintedFollower()
+    if restingBattlerReplaceable() then
+      local previous = rawget(fa, "mon")
+      log(("resting follower replacement accepted: role=battle mode=rest hp=%s nextSpecies=%s role=%s")
+        :format(tostring(previous and previous.hp), tostring(mon.species), tostring(role or "follow")))
+    end
     st.override = { mon = mon, role = role == "recall" and "recall" or "follow" }
     self.override = st.override
     return true
@@ -407,10 +449,36 @@ function M.install(ctx)
   setField(rec, fa, "_resolveOverride", function(_)
     local ov = st.override
     if not ov then return nil end
-    if partyIndexOf(ov.mon) and monHealthy(ov.mon) then return ov.mon, ov.role end
+    if partyIndexOf(ov.mon) and (ov.role == "recall" or monHealthy(ov.mon)) then return ov.mon, ov.role end
     return nil
   end)
   rec.clearsOverrideField = true
+
+  -- The native interaction menu compares savedRole before calling set.
+  -- Report the active session role there, so rethrowing a previously recalled
+  -- companion does not make the menu incorrectly say "already doing that".
+  wrap(rec, comp, "savedRole", function(orig)
+    return function(self, mon)
+      local ov = S == rec and st.override or nil
+      if ov and ov.mon == mon then return ov.role end
+      return orig(self, mon)
+    end
+  end)
+
+  -- An explicit native menu choice supersedes an earlier belt send-out.
+  -- Otherwise stand.resolve keeps answering the stale VR "follow" override
+  -- even after Companion:set successfully saves Recall / Forage / Fight.
+  -- Failed requests retain the current override; a later belt throw may set
+  -- a fresh one through setOverride as usual. Persisting remains Wilds-owned.
+  wrap(rec, comp, "set", function(orig)
+    local function finish(accepted, ...)
+      if S == rec and accepted then fa:clearOverride() end
+      return accepted, ...
+    end
+    return function(self, mon, role)
+      return finish(orig(self, mon, role))
+    end
+  end)
 
   -- ------------------------------------------------------------ battle trigger (battle_trigger.lua)
   if constantsOk then setField(rec, bt, "startForVR", function(self, entity, preparedMon)
@@ -678,7 +746,11 @@ function M.install(ctx)
   end)
 
   setExport("vrFollowerBusy", function()
-    return fa:isBusy() == true or fi:isActive() == true
+    if st.enabled then settleFaintedFollower() end
+    if fi:isActive() == true then return true end
+    -- Preserve all live action/scene gates; only terminal rest is replaceable.
+    if restingBattlerReplaceable() then return false end
+    return fa:isBusy() == true
   end)
 
   if constantsOk then
@@ -749,6 +821,36 @@ function M.install(ctx)
     return sm:setDecorator(fn)
   end)
 
+  -- Pause only wild field work during native battles/transitions. Keep entities
+  -- intact: native encounter cleanup still owns the selected target, and the
+  -- ordinary population resumes without a clear/refill burst after battle.
+  -- Installed last so reachability/water-slot wrappers do no background work.
+  local battleWraps = { wraps = {} }
+  rec.battleWraps = battleWraps.wraps
+  local function wildBattlePaused()
+    if st.battle then return true end
+    local ep = ex.enginePatch
+    if ep and type(ep.battleActive) == "function" and ep.battleActive() == true then return true end
+    return ep and type(ep.battleTransitionActive) == "function" and ep.battleTransitionActive() == true
+  end
+  local function pauseWild(obj, methods)
+    if type(obj) ~= "table" then return end
+    for _, name in ipairs(methods) do
+      wrap(battleWraps, obj, name, function(orig)
+        return function(self, ...)
+          if S == rec and wildBattlePaused() then return end
+          return orig(self, ...)
+        end
+      end)
+    end
+  end
+  pauseWild(sm, { "tick", "refill", "_spawnOne", "_place", "sweetScent", "collectActors", "reflections" })
+  -- Ambient arrivals share the same rule; map lifecycle/cleanup and the party
+  -- follower are deliberately not paused by this wild-only gate.
+  pauseWild(ex.skyFlyers, { "tick", "collectActors" })
+  pauseWild(ex.waterLife, { "tick", "collectActors" })
+  pauseWild(ex.localScenes, { "tick", "collectActors" })
+
   -- ------------------------------------------------------------ events (VRITK's own subscriptions)
   local events = ctx.events
   if events and type(events.on) == "function" then
@@ -779,6 +881,11 @@ function M.uninstall()
   S = nil
   for _, unsub in ipairs(rec.unsub) do pcall(unsub) end
   if rec.lookWater and type(rec.ex.setOption) == "function" then pcall(rec.ex.setOption, "look_water", nil) end
+  -- Remove the last-installed battle gates before their wrapped sublayers.
+  for i = #(rec.battleWraps or {}), 1, -1 do
+    local wr = rec.battleWraps[i]
+    if rawget(wr.obj, wr.name) == wr.fn then wr.obj[wr.name] = wr.prev end
+  end
   -- reverse install order: slots (outermost refill wrapper), reach, snapshot
   for _, name in ipairs({ "slots", "reach", "snapshot" }) do
     local p = rec.parts[name]

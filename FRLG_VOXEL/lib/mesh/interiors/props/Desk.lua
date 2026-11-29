@@ -174,6 +174,12 @@ local function rowMajor(cells)
   return l
 end
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/CinnabarLabFixtures").admitted(ctx)then return{}end
+  if V.require("mesh/interiors/props/WardensFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariSecretFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SeaCottageFixtures").admitted(ctx) then return {} end
   local want = {}
   for _, d in ipairs(desks(ctx, idx)) do
     for _, c in ipairs(rowMajor(d.cells)) do want[#want + 1] = c end
@@ -342,11 +348,181 @@ local function underside(ctx, list, x0, x1, z0, z1, y)
   end
 end
 
+-- Use the complete source rectangle for the six desks on the second office floor.
+-- The front band continues into the row below the collision footprint.
+-- Silph office desks. The foot tile holds the rim, two feet and a painted
+-- shadow in the same eight rows. Only the narrow corner strips belong to legs.
+local function upperDesk(ctx, cleaned, d, under, over)
+  if ctx.pair~="building__rom_082d4ecc" then return end
+  local seed=d.cells[1]
+  local x,y=seed.x,seed.y
+  local f=ctx.mapId
+  local width,rows,grey
+  if f=="FR_SILPH_CO_10F" and ((x==11 and y==15) or (x==13 and y==14)) then width,rows,grey=2,2,true
+  elseif f=="FR_SILPH_CO_6F" and x==17 and y==10 then width,rows=8,3
+  elseif f=="FR_SILPH_CO_7F" then
+    if (x==9 or x==12) and y==11 then width,rows,grey=2,2,true
+    elseif x==28 and y==10 then width,rows=2,1
+    elseif x==3 and y==6 then width,rows=3,1 end
+  end
+  if not width or #d.cells~=width*rows then return end
+  local foot=y+rows
+  local footMid=grey and 885 or 896
+  if ctx:at(x,foot).mid~=footMid then return end
+  local first=grey and y or y-1
+  local start=grey and 3 or 12
+  local rim=grey and 1 or 0
+  local back,front=first+start/16,foot+rim/16
+  local top=d.g+T.DESK_H
+  local bottom=top-3/16
+  local function uv(rect,u,v,w,b)
+    local du,dv=(rect[3]-rect[1])/16,(rect[4]-rect[2])/16
+    return {rect[1]+u*du,rect[2]+v*dv,rect[1]+w*du,rect[2]+b*dv}
+  end
+  local r=ctx.env.underRect(footMid)
+  local function material(u,v) return uv(r,u+.5,v+.5,u+.5,v+.5) end
+  local edge,metal,dark=material(7,1),material(7,0),material(7,grey and 3 or 2)
+  local function face(ax,az,bx,bz,lo,hi,tex,nx,nz)
+    ctx:quadV(under,ax,lo,az,tex[1],tex[4],bx,lo,bz,tex[3],tex[4],
+      bx,hi,bz,tex[3],tex[2],ax,hi,az,tex[1],tex[2],nx,0,nz)
+  end
+  local function band(a,b,c,e,lo,hi,tex)
+    face(a,e,c,e,lo,hi,tex,0,1)
+    face(c,b,a,b,lo,hi,tex,0,-1)
+    face(a,b,a,e,lo,hi,tex,-1,0)
+    face(c,e,c,b,lo,hi,tex,1,0)
+  end
+  for col=0,width-1 do
+    local a=x+col
+    for row=first,foot do
+      -- Clean the projected footprint with matching floor; leave the
+      -- neighboring divider shadow and untouched floor outside the crop.
+      local cleanStart=row==first and start or 0
+      local floorTex=ctx.env.underRect(820)
+      ctx:hquad(under,a,row+cleanStart/16,a+1,row+1,d.g+.011,uv(floorTex,0,cleanStart,16,16))
+      local begin=row==first and start or 0
+      local finish=row==foot and rim or 16
+      if finish>begin then
+        local mid=(cleaned or ctx):at(a,row).mid
+        local function surface(list,rect)
+          if rect then ctx:hquad(list,a,row+begin/16,a+1,row+finish/16,top,uv(rect,0,begin,16,finish)) end
+        end
+        surface(under,ctx.env.underRect(mid))
+        if ctx.env.atlas.texels(mid,"over") then surface(over,ctx.env.overRect(mid)) end
+      end
+    end
+  end
+  band(x,back,x+width,front,bottom+2/16,top,metal)
+  band(x,back,x+width,front,bottom+1/16,bottom+2/16,edge)
+  band(x,back,x+width,front,bottom,bottom+1/16,dark)
+  ctx:hquad(under,x,back,x+width,front,bottom,edge,0,-1,0)
+  -- The long conference top has a recessed rail between its corner posts.
+  if width==8 then
+    for _,z in ipairs({back+1/16,front-3/16}) do
+      band(x+2/16,z,x+width-2/16,z+2/16,bottom-.085,bottom,edge)
+      ctx:hquad(under,x+2/16,z,x+width-2/16,z+2/16,bottom-.085,edge,0,-1,0)
+    end
+  end
+  local leg=(grey and 5 or 3)/16
+  local inset=(grey and 1 or 0)/16
+  for _,a in ipairs({x+inset,x+width-inset-leg}) do
+    for _,b in ipairs({back+1/16,front-leg-1/16}) do
+      band(a,b,a+leg,b+leg,d.g,bottom,dark)
+      -- A narrow metal highlight inside the outline, from the native foot.
+      local tex=material(grey and 3 or 1,5)
+      face(a+1/16,b+leg+.0005,a+leg-1/16,b+leg+.0005,d.g+.07,bottom-.035,tex,0,1)
+      face(a+leg-1/16,b-.0005,a+1/16,b-.0005,d.g+.07,bottom-.035,tex,0,-1)
+    end
+  end
+  return true
+end
+
+local function silphDesk(ctx, cleaned, d, under, over)
+  if ctx.mapId=="FR_SILPH_CO_10F" and #d.cells==8 then
+    local sections={{cells={},g=d.g},{cells={},g=d.g}}
+    for _,c in ipairs(d.cells) do
+      local part=sections[c.x<13 and 1 or 2]
+      part.cells[#part.cells+1]=c
+    end
+    if #sections[1].cells==4 and #sections[2].cells==4 then
+      for _,part in ipairs(sections) do
+        table.sort(part.cells,function(a,b) return a.y<b.y or (a.y==b.y and a.x<b.x) end)
+        upperDesk(ctx,cleaned,part,under,over)
+      end
+      return true
+    end
+  end
+  if upperDesk(ctx,cleaned,d,under,over) then return true end
+  if not (ctx.mapId:match("^FR_SILPH_CO_[2-9]F$") or ctx.mapId=="FR_SILPH_CO_10F" or ctx.mapId=="FR_SILPH_CO_11F") or ctx.pair~="building__rom_082d4ecc" then return end
+  local seed=d.cells[1]
+  local x,y=seed.x,seed.y
+  local grey=seed.mid==877 and (x==16 or x==21) and (y==14 or y==18)
+  local pc=seed.mid==696 and ((x==2 and y==19) or (x==29 and y==18))
+  local width,rows=3,nil
+  if ctx.mapId~="FR_SILPH_CO_2F" then
+    grey,pc=seed.mid==877,seed.mid==699
+    rows=grey and 3 or 2
+    -- Compute the complete desk span across segments with separate computer art.
+    local last=x
+    for _,cell in ipairs(d.cells) do last=math.max(last,cell.x) end
+    width=last-x+1
+    if width<3 or width>4 or #d.cells~=width*rows then return end
+    local foot=ctx:at(x,y+rows)
+    if not foot or foot.mid~=(grey and 885 or 896) then return end
+  end
+  if not (grey or pc) then return end
+  local first=grey and y or y-1
+  local start=grey and 3 or 12
+  local split=grey and 33 or ((x==29 and 3 or 2)*16)
+  if rows then split=grey and (rows*16+1) or ((rows+1)*16) end
+  local back,front=first+start/16,first+split/16
+  local top=d.g+T.DESK_H
+  local function crop(r,u,v,w,b)
+    local du,dv=r[3]-r[1],r[4]-r[2]
+    return {r[1]+u*du,r[2]+v*dv,r[1]+w*du,r[2]+b*dv}
+  end
+  local function panel(ax,az,bx,bz,r,nx,nz)
+    ctx:quadV(under,ax,d.g,az,r[1],r[4],bx,d.g,bz,r[3],r[4],
+      bx,top,bz,r[3],r[2],ax,top,az,r[1],r[2],nx,0,nz)
+  end
+  for col=0,width-1 do
+    local a=x+col
+    for row=0,math.floor(split/16) do
+      local v0,v1=math.max(start-row*16,0),math.min(split-row*16,16)
+      ctx:hquad(under,a,first+row,a+1,first+row+1,d.g+.006,ctx.env.underRect(820))
+      if v1>v0 then
+        local mid=(cleaned or ctx):at(a,first+row).mid
+        local function layer(list,r)
+          if r then ctx:hquad(list,a,first+row+v0/16,a+1,first+row+v1/16,top,
+              crop(r,0,v0/16,1,v1/16)) end
+        end
+        layer(under,ctx.env.underRect(mid))
+        if ctx.env.atlas.texels(mid,"over") then layer(over,ctx.env.overRect(mid)) end
+      end
+    end
+    local mid=ctx:at(a,first+math.floor(split/16)).mid
+    local r=ctx.env.underRect(mid)
+    local face=crop(r,0,(split%16)/16,1,8/16)
+    panel(a,front,a+1,front,face,0,1)
+    panel(a+1,back,a,back,face,0,-1)
+    if col==0 or col==width-1 then
+      local edge=col==0 and x or x+width
+      local side=crop(r,.5,(split%16)/16,.5,8/16)
+      panel(edge,col==0 and back or front,edge,col==0 and front or back,side,col==0 and -1 or 1,0)
+    end
+  end
+  return true
+end
+
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "Desk")
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
+  if V.require("mesh/interiors/props/InteriorApplianceProfile").oakDesk(ctx,under,over)then return end
+  local rocket=V.require("mesh/interiors/props/RocketComputers")
+  local desktopCtx=rocket.deskContext(ctx)
   local H, I = T.DESK_H, T.INSET
   for _, d in ipairs(ts.desks or {}) do
+    local custom=silphDesk(ctx,desktopCtx,d,under,over)
     local at = d.at
     local shift = {}
     for _, b in ipairs(d.segs) do
@@ -368,12 +544,12 @@ function T.props(ctx, ts)
       if wIn then x0 = x0 + I end
       if eIn then x1 = x1 - I end
       if nIn then z0 = z0 + I end
-      R.piece(ctx, {
+      if not custom then R.piece(desktopCtx or ctx, {
         x0 = x0, x1 = x1, z0 = z0 + s, z1 = z1 + s, h = H, g = d.g + s, lift = -s,
         first = z0, -- the top shows the art from the segment's first row (s = H: as drawn, no depth fill)
         back = (nK == "open"), flanks = { w = (wK == "open"), e = (eK == "open") },
         under = under, over = over, tag = "desk",
-      })
+      }) end
       b.s = s
     end
     -- the machines on the desk top (only where the top is drawn as the art
@@ -391,7 +567,9 @@ function T.props(ctx, ts)
         local top = m and m.top or 0
         local sg = m and segOf(c.x, c.y)
         local up = (top >= 0) or segOf(c.x, c.y - 1)
-        if m and sg and sg.s == H and up and (up == true or up.s == H) then
+        if desktopCtx and (c.mid==707 or c.mid==708 or c.mid==913) then
+          rocket.emit(ctx,under,c,d.g+H)
+        elseif m and sg and sg.s == H and up and (up == true or up.s == H) then
           local first, foot = c.y + top * px, c.y + m.foot * px
           local mh = T.MON_H
           local x0, x1 = c.x + m.u0 * px, c.x + m.u1 * px

@@ -20,10 +20,34 @@
 -- No globals, no debug / package / io (mod sandbox); per-build state on ts.
 local V = ...
 local _ = V
+-- Generated family configuration is room/art gated; never mutate shared T defaults.
+local function profile(ctx)
+ local req=(ctx.env and ctx.env.require)or(V and V.require)
+ if not req then return nil end
+ local ok,m=pcall(req,"mesh/interiors/props/InteriorFurnitureProfile")
+ if not ok or not m then return nil end
+ return m.get(ctx,"Table")
+end
+local function param(ctx,key,fallback)local p=profile(ctx);if p and p[key]~=nil then return p[key]end;return fallback end
+local function atOrigin(p,x,y)
+ local override=p and p.byOrigin and p.byOrigin[x..','..y]
+ if not override then return p end
+ local q={};for k,v in pairs(p)do q[k]=v end;for k,v in pairs(override)do q[k]=v end;return q
+end
+local function piece(ctx,R,spec)
+ local p=atOrigin(profile(ctx),spec.nativeX,spec.nativeZ)
+ if p then
+  local req=(ctx.env and ctx.env.require)or(V and V.require)
+  local H=req("mesh/interiors/props/FurnitureForm")
+  return H.piece(ctx,R,spec,p)
+ end
+ return R.piece(ctx,spec)
+end
+
 
 local T = {
   id = "Table", version = "table 0.2 (2026-10-02)",
-  walkable = false, maxWalkH = 0.56, walls = false, heightAt = false,
+  walkable = true, maxWalkH = 0.56, walls = true, heightAt = false,
   supersedes = {},       -- (PropFix "table" kind only re-heights groups; it has no tile rule for these)
   budget = 300,          -- triangles per map (3 tables per room at most: about 35 each)
   sourceMids = nil, stretchedAllowed = 0, windingExempt = 0,
@@ -76,6 +100,25 @@ end
 
 -- the table blocks of the room: { { x, y, edge, cells = { 4 cells } } } (pure)
 local function blocks(ctx, idx)
+ local p=profile(ctx)
+ if p and p.nativeBenches then
+  local out={}
+  for _,b in ipairs(p.nativeBenches)do
+   local cells={};for dy=0,b.height-1 do for dx=0,b.width-1 do local c=ctx:at(b.origin[1]+dx,b.origin[2]+dy);if not c or c.mid~=b.mids[dy+1][dx+1]then return{}end;cells[#cells+1]=c end end
+   out[#out+1]={x=b.origin[1],y=b.origin[2],edge=1,cells=cells,w=b.width,h=b.height}
+  end
+  return out
+ end
+ if p and p.nativeBench then
+  local b=p.nativeBench;local cells={}
+  for dy=0,b.height-1 do for dx=0,b.width-1 do local c=ctx:at(b.origin[1]+dx,b.origin[2]+dy)
+   if not c or c.mid~=b.mids[dy+1][dx+1]then return{}end;cells[#cells+1]=c
+  end end
+  -- Fan Club table source crosses projected cap/front heights (1/.75).
+  -- Exact room/art admission owns that reconstruction; gameplay heights stay.
+  if not p.continuousTopOutline and not oneGround(cells)then return{}end
+  return{{x=b.origin[1],y=b.origin[2],edge=1,cells=cells,w=b.width,h=b.height}}
+ end
   local tiles = T.TILES[idx.pair or ctx.pair or ""]
   if not tiles then return {} end
   local out = {}
@@ -97,10 +140,12 @@ end
 T._blocks = blocks -- (tests)
 
 function T.applies(ctx, idx)
+  local p=profile(ctx);if p and (p.nativeBench or p.nativeBenches) then return true end
   return T.TILES[idx.pair or ctx.pair or ""] ~= nil
 end
 
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/CinnabarLabFixtures").admitted(ctx)then return{}end
   local want = {}
   for _, bl in ipairs(blocks(ctx, idx)) do
     for _, c in ipairs(bl.cells) do want[#want + 1] = c end
@@ -117,8 +162,21 @@ function T.classify(ctx, cells, ts)
     local ok = true
     for _, c in ipairs(bl.cells) do if not set[c] then ok = false end end
     if ok then
-      for _, c in ipairs(bl.cells) do ctx:claim(c.x, c.y, nil, T.TABLE_H) end
-      list[#list + 1] = { x = bl.x, y = bl.y, edge = bl.edge, g = bl.cells[3].hgt or 0 }
+      local cfg=atOrigin(profile(ctx),bl.x,bl.y)
+      local visualGround=(bl.cells[3]or bl.cells[1]).hgt or 0
+      local preserved={}
+      if cfg and cfg.preserveNativeGroupHeight then
+        -- The core normally levels this source furniture group after typing.
+        -- Taking visual ownership must not remove that existing height result.
+        for _,c in ipairs(bl.cells)do
+          local h=c.hgt or 0
+          for _,other in ipairs(c.group and c.group.cells or {})do h=math.max(h,other.hgt or 0)end
+          preserved[c]=h
+        end
+      end
+      for _, c in ipairs(bl.cells) do ctx:claim(c.x, c.y, cfg and cfg.groundMid or param(ctx,"groundMid",nil), param(ctx,"height",T.TABLE_H)) end
+      for c,h in pairs(preserved)do c.hgt=h end
+      list[#list + 1] = { x = bl.x, y = bl.y, edge = bl.edge, g = cfg and cfg.preserveNativeGroupHeight and visualGround or((bl.cells[3]or bl.cells[1]).hgt or 0),w=bl.w,h=bl.h }
     end
   end
   ts.tables = list
@@ -139,18 +197,28 @@ function T.props(ctx, ts)
     for dy = 0, 1 do for dx = 0, 1 do mine[(t.x + dx) .. "," .. (t.y + dy)] = true end end
   end
   for _, t in ipairs(ts.tables or {}) do
+    local p=profile(ctx)
+    if p and p.nativeBenches then
+     local q={};for k,v in pairs(p)do q[k]=v end
+     for _,b in ipairs(p.nativeBenches)do if b.origin[1]==t.x and b.origin[2]==t.y then q.nativeBench=b;for k,v in pairs(b.surfaceConfig or{})do q[k]=v end end end;p=q
+    end
+    if p and p.nativeBench then
+      local b=p.nativeBench;local x,y=t.x,t.y
+      piece(ctx,R,{x0=x+(b.leftOffset or 1/16),x1=x+b.width-1/16,z0=y+b.backOffset,z1=y+b.backOffset+b.depth,h=p.height,g=t.g,under=under,over=over,tag='table',furnitureTable=true,nativeX=x,nativeZ=y})
+    else
     local x, y, e = t.x, t.y, (t.edge or 0) / R.PX
     local wW = wallish(ctx, x - 1, y) and wallish(ctx, x - 1, y + 1)
     local wE = wallish(ctx, x + 2, y) and wallish(ctx, x + 2, y + 1)
     -- another table's foot right behind: the back face steps RECESS inside
     local behind = mine[x .. "," .. (y - 1)] or mine[(x + 1) .. "," .. (y - 1)]
     local z0 = y + (behind and T.RECESS or 0)
-    R.piece(ctx, {
+    piece(ctx, R, {
       x0 = x + (wW and 0 or e), x1 = x + 2 - (wE and 0 or e),
-      z0 = z0, z1 = y + 2, h = T.TABLE_H, g = t.g,
+      z0 = z0, z1 = y + 2, h = param(ctx,"height",T.TABLE_H), g = t.g,
       first = math.max(y + e, z0), -- the table's outline row (row 0 is the floor around it)
-      under = under, over = over, tag = "table",
+      under = under, over = over, tag = "table", furnitureTable = true, nativeX=x, nativeZ=y,
     })
+    end
   end
 end
 

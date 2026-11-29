@@ -184,4 +184,101 @@ function T.props(ctx, ts)
   end
 end
 
+-- Native 16px grave: the corners of rows 0..7 are floor. The white top,
+-- inscription face and wide foot have separate footprints. The hidden depth
+-- is reconstructed; every material sample remains in the source marker.
+local originalProps=T.props
+function T.props(ctx,ts)
+ if not ctx.mapId or not ctx.mapId:match('^FR_POKEMON_TOWER_[1-7]F$') then return originalProps(ctx,ts) end
+ local buffer=ctx:buffer('opaque')
+ local vertex=ctx:newVfn()
+ for _,cell in ipairs(ts.cells) do
+  local rect=ctx.env.underRect(cell.mid)
+  -- Native image coordinates are (x, z-height). Keep front and top
+  -- texels on that projection; use stone-only samples on unseen faces.
+  local function face(points,nx,ny,nz,material)
+   for _,i in ipairs{1,3,2,1,4,3} do
+    local v=points[i]
+    local x,y,z=v[1],v[2],v[3]
+    local u,t=x,z-y
+    if material=='back' then u,t=6.5,4.5
+    elseif material=='stoneSide' then u,t=11.5,math.min(12.5,math.max(3.5,15-y))
+    elseif material=='shelf' then u,t=2.5,11.5
+    elseif material=='baseSide' then u,t=2.5,15.9-y end
+    buffer[#buffer+1]=vertex(cell.x+x/16,cell.hgt+y/16,cell.y+z/16,
+     rect[1]+u/16*(rect[3]-rect[1]),rect[2]+t/16*(rect[4]-rect[2]),nx,ny,nz)
+   end
+  end
+  -- One clipped plinth. The front lip is two pixels high. Divide its top
+  -- at the upright footprint so the hidden shelf has plain stone pigment.
+  local xs={.06,1.55,2,14,14.45,15.94}
+  local rear={10.55,9,9,9,9,10.55}
+  local front={14.45,15.99,15.99,15.99,15.99,14.45}
+  for i=1,#xs-1 do
+   local l,r=xs[i],xs[i+1]
+   local bl,br,fl,fr=rear[i],rear[i+1],front[i],front[i+1]
+   local function shelf(z0,z1,z2,z3,mat)
+    face({{l,2,z0},{r,2,z1},{r,2,z2},{l,2,z3}},0,1,0,mat)
+   end
+   if i==3 then shelf(bl,br,15,15,'shelf');shelf(15,15,fr,fl)
+   else shelf(bl,br,fr,fl) end
+   local dx,dz=r-l,fr-fl
+   local len=math.sqrt(dx*dx+dz*dz)
+   face({{l,2,fl},{r,2,fr},{r,0,fr},{l,0,fl}},-dz/len,0,dx/len)
+   face({{r,2,br},{l,2,bl},{l,0,bl},{r,0,br}},0,0,-1,'baseSide')
+  end
+  for _,i in ipairs{1,#xs} do
+   local x,z0,z1=xs[i],rear[i],front[i]
+   if i==1 then z0,z1=z1,z0 end
+   face({{x,2,z1},{x,2,z0},{x,0,z0},{x,0,z1}},i==1 and -1 or 1,0,0,'baseSide')
+  end
+  -- At z=15 the front of the upright meets the plinth at sprite row 13.
+  -- The rear lip sits three projected rows back. The crown shoulders slope
+  -- down three pixels on either side of the central six-pixel flat.
+  local edges={2,5,11,14}
+  local heights={9,12,12,9}
+  local back,near=12.08,15
+  for i=1,3 do
+   local l,r,hl,hr=edges[i],edges[i+1],heights[i],heights[i+1]
+   face({{l,hl,near},{r,hr,near},{r,2,near},{l,2,near}},0,0,1)
+   local slope=(hr-hl)/(r-l)
+   local len=math.sqrt(1+slope*slope)
+   face({{l,hl,back},{r,hr,back},{r,hr,near},{l,hl,near}},-slope/len,1/len,0)
+   face({{r,hr,back},{l,hl,back},{l,2,back},{r,2,back}},0,0,-1,'back')
+  end
+  face({{2,9,back},{2,9,near},{2,2,near},{2,2,back}},-1,0,0,'stoneSide')
+  face({{14,9,near},{14,9,back},{14,2,back},{14,2,near}},1,0,0,'stoneSide')
+ end
+end
+
+-- Full headstones whose native floor differs near the stepped perimeter.
+-- Each donor matches the visible green pixels of its marker tile.
+local towerFloor = {[657]=642,[659]=654,[728]=644,[729]=658,[739]=642,[740]=642}
+function T.claimRemaining(ctx)
+ if ctx.pair~=T.PAIR or not ctx.mapId:match('^FR_POKEMON_TOWER_[1-7]F$') then return end
+ local cells={}
+ for y=0,ctx.H-1 do for x=0,ctx.W-1 do
+  local p=ctx:at(x,y)
+  local ground=p and towerFloor[p.mid]
+  if ground and not p.typeOwner and not p.claimOwner and not p.walkable and not p.isDoor then
+   if p.role=='wall' then
+    ctx:unwall(x,y,y,{as='claim',groundMid=ground,h=T.STONE_H,allowInWall=true})
+   else
+    ctx:claim(x,y,ground,T.STONE_H)
+   end
+   ctx:set(p,'suppressDecal',true)
+   cells[#cells+1]=p
+  end
+ end end
+ local stairs=ctx.env.require('mesh/interiors/PokemonTowerStairs')
+ for _,flight in ipairs(stairs.find(ctx.env,ctx.W,ctx.H,function(x,y)return ctx:at(x,y)end)) do
+  for _,p in ipairs(flight.cells) do
+   if stairs.partial[p.mid] then
+    cells[#cells+1]={x=p.x,y=p.y,hgt=p.hgt,mid=657}
+   end
+  end
+ end
+ return {cells=cells}
+end
+
 return T

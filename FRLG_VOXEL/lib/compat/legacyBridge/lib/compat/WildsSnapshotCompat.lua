@@ -86,7 +86,7 @@ end
 
 local function newStats()
   return {
-    snapshots = 0, noDraw = 0, recorderSwaps = 0, errors = 0, reentrant = 0, extraDraws = 0,
+    snapshots = 0, reused = 0, noDraw = 0, recorderSwaps = 0, errors = 0, reentrant = 0, extraDraws = 0,
     adopted = 0, groundCalibrations = 0, groundUnfit = 0,
     opaqueScans = 0, shardDecodes = 0, shardDecodeMs = 0, shardDecodeMaxMs = 0, shardReleases = 0,
     lastError = nil,
@@ -640,6 +640,22 @@ local function kindOf(cls)
   return nil
 end
 
+-- Stock Wilds 1.10.1 source contract from the exact signed 3279 package.
+-- Checked once when its renderer class is adopted, never on an eye path.
+-- The sandbox intentionally has no debug library.
+local function stockPmdSource(mod)
+  if not (mod and type(mod.read) == "function") then return false end
+  local ok, source = pcall(mod.read, mod, "lib/pmd_renderer.lua")
+  if not ok or type(source) ~= "string" or #source ~= 26228 then return false end
+  local a, b = 0, 0
+  for i = 1, #source do
+    local c = source:byte(i)
+    a = (a * 131 + c) % 4294967296
+    b = (b * 65599 + c) % 4294967296
+  end
+  return a == 2359914929 and b == 2461489365
+end
+
 --- Call once at VRITK startup. ctx = { log = fn(fmt, ...), now = optional clock fn }. Returns true or false + why.
 function M.install(ctx)
   if S then return true, "already installed" end
@@ -671,6 +687,52 @@ function M.adopt(renderer)
   local kind = kindOf(cls)
   if not kind then known[cls] = false; return false end
   local rec = { kind = kind }
+  -- Only the stock class draw method can participate in the adapter's
+  -- same-frame memo. A later override falls back to recording every time.
+  rec.stockDraw = cls.draw
+  rec.stockVerified = kind == "pmd" and S.version == "1.10.1" and stockPmdSource(renderer.mod)
+  rec.stockHelpers = { cls.rowFor, cls.frameAt, cls.placement, cls.scaleOf,
+    cls.groundOf, cls.restOffset, cls.cropHeight }
+  rec.reuse = function(self, snap)
+    if not S or not rec.stockVerified or self.draw ~= rec.stockDraw
+        or not rec.into or self.vrSnapshotInto ~= rec.into
+        or not snap or self._img ~= snap.image
+        or not snap.image or not snap.quad then return nil end
+    local helpers = rec.stockHelpers
+    if self.rowFor ~= helpers[1] or self.frameAt ~= helpers[2] or self.placement ~= helpers[3]
+        or self.scaleOf ~= helpers[4] or self.groundOf ~= helpers[5]
+        or self.restOffset ~= helpers[6] or self.cropHeight ~= helpers[7] then return nil end
+    local imageOK = pcall(snap.image.getDimensions, snap.image)
+    local quadOK = pcall(snap.quad.getViewport, snap.quad)
+    if not (imageOK and quadOK) then return nil end
+    local st = S.st
+    st.snapshots, st.reused = st.snapshots + 1, st.reused + 1
+    if S.memo then expireMemo() end
+    return snap
+  end
+  cls.vrSnapshotReuse = rec.reuse
+  rec.hd = function(self)
+    if not S then return nil end
+    local path
+    if kind == "pmd" then
+      local entry = self.info and self.info[self.anim]
+      if not entry then return nil end
+      path = pmdPathOf(self, entry)
+    else
+      path = self.imagePath and self:imagePath() or nil
+    end
+    local hd = S.hdField
+    local sizes = hd and hd.speciesSizes ~= false or false
+    local value = 1
+    if sizes and path and type(hd.speciesFactor) == "function" then
+      local ok, raw = pcall(hd.speciesFactor, path)
+      if not ok then return nil end
+      value = tonumber(raw) or 1
+    end
+    local scale = kind == "pmd" and self.scaleOf and self.scaleOf(self.info) or 1
+    return path, sizes, value, scale
+  end
+  cls.vrSnapshotHD = rec.hd
   if rawget(cls, "vrSnapshotInto") == nil then
     rec.into = kind == "pmd" and pmdSnapshotInto or actorSnapshotInto
     cls.vrSnapshotInto = rec.into
@@ -721,6 +783,8 @@ function M.uninstall()
     if rec.into and rawget(cls, "vrSnapshotInto") == rec.into then cls.vrSnapshotInto = nil end
     if rec.alloc and rawget(cls, "vrSnapshot") == rec.alloc then cls.vrSnapshot = nil end
     if rec.sizeKey and rawget(cls, rec.sizeKey) == rec.sizeMethod then cls[rec.sizeKey] = rec.sizeOriginal end
+    if rec.reuse and rawget(cls, "vrSnapshotReuse") == rec.reuse then cls.vrSnapshotReuse = nil end
+    if rec.hd and rawget(cls, "vrSnapshotHD") == rec.hd then cls.vrSnapshotHD = nil end
   end
   dropMemo()
   patched, known, factorCache = {}, {}, {}

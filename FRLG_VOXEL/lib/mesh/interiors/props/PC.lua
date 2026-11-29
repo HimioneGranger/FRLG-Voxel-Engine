@@ -1,3 +1,4 @@
+-- Freestanding Silph storage PC placement.
 -- FRLG_VOXEL / interiors team: props/PC.lua -- the PC terminal (behaviour 0x83,
 -- MB_PC) as a relief piece (wave 1, 2026-10-01; scout INVENTORY "PC terminal").
 --
@@ -61,6 +62,14 @@ end
 
 -- PURE: the lone PC cells, row-major (the index order)
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/CinnabarLabFixtures").admitted(ctx)then return{}end
+  if V.require("mesh/interiors/props/SafariSecretFixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo3Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo1Fixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/DayCareFixtures").admitted(ctx) then return {} end
   local out = {}
   for _, c in ipairs(idx.byBeh[BEH_PC] or {}) do
     if lone(c) then out[#out + 1] = c end
@@ -73,14 +82,24 @@ function T.classify(ctx, cells, ts)
 end
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "PC")
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   local H = T.PC_H
   for _, p in ipairs(ts.cells) do
     -- footprint = the cell; back and flanks auto-skip against the wall runs
+    local replacement=ctx.env.require("mesh/interiors/StandardPCReplacement").at(ctx,p.x,p.y)
+    local cfg=V.require("mesh/interiors/props/InteriorApplianceProfile").get(ctx,"PC")
+    -- centerTerminal also owns the nurse assembly; keep its entry point.
+    if not replacement or (cfg and cfg.centerNative) then
     R.piece(ctx, { x0 = p.x + 0.0, x1 = p.x + 1.0, z0 = p.y + 0.0, z1 = p.y + 1.0, h = H, g = p.hgt or 0,
       under = under, over = over, tag = "pc" })
+    end
   end
 end
 
+local originalMatch=T.match
+function T.match(ctx,idx)
+ if ctx.mapId=='FR_TWO_ISLAND_JOYFUL_GAME_CORNER'and ctx.env.require('data/InteriorWallProfile').forEnv(ctx.env)then return{}end
+ return originalMatch(ctx,idx)
+end
 return T

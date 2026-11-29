@@ -2,6 +2,24 @@
 -- presentation modules are not read by Scene's capture producer.
 local M={}
 local excluded={
+ -- Live battle cutaway selection reads static records; it never produces them.
+ ['lib/battle/BattleOccluders.lua']=true,
+ -- Pure live battle observers/search and XR layer dispatch never produce static Scene records.
+ ['lib/battle/BattleSource.lua']=true,
+ ['lib/battle/BattleStage.lua']=true,
+ ['lib/quest/HostLayers.lua']=true,
+ ['lib/compat/legacyBridge/lib/QuestStereoLayers.lua']=true,
+
+ -- BattleCut owns only live battle presentation programs, never Scene records.
+ ['lib/battle/BattleCut.lua']=true,
+ -- Runtime battle presentation and painted preparation only; Scene records
+ -- never read these modules. Their warmup changes no static producer inputs.
+ ['lib/battle/BattleCards.lua']=true,
+ ['lib/battle/BattlePass.lua']=true,
+ ['lib/perf/BootPrepare.lua']=true,
+ ['lib/perf/RuntimeResources.lua']=true,
+ -- Live XR session/display lifecycle only; Scene capture never reads this.
+ ['lib/quest/XRSession.lua']=true,
  -- Live encounter placement and reach scheduling; not a Scene record producer.
  ['lib/compat/legacyBridge/lib/compat/WildsReachCompat.lua']=true,
  ['manifest.json']=true,
@@ -37,6 +55,13 @@ function M.include(path)
  return true
 end
 function M.content(path,source)
+ if path=='main.lua' then
+  -- Only the literal help text in this exact display-option stanza is UI.
+  -- Keep its key, choices, default and all surrounding main code hashed.
+  -- Unknown formatting/quoted expressions remain conservative cache inputs.
+  return (source:gsub('(key = "refresh_rate", type = "choice", label = "VOXEL REFRESH RATE",\r?\n    choices = [^\r\n]+\r?\n    help = )"[^"\r\n]*"(,)',
+   '%1"<refresh-help-presentation-v1>"%2',1))
+ end
  if path~='lib/perf/FrPrecacheKey.lua' then return source end
  -- Only code-policy orchestration is omitted. Preserve every key-producing
  -- engine/input/atlas/edge function and their shared prefix helpers.

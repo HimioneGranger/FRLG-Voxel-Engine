@@ -50,9 +50,19 @@ local function guarded(body, ...)
   return a, b
 end
 
-local function composeBody(flat, ctx)
+local function composeBody(flat, ctx, deferred)
   local g = love.graphics
   g.setCanvas(flat)
+  if deferred then
+    -- A late PANEL fallback can follow an interrupted stereo draw. Its clip,
+    -- depth, stencil and write-mask state must not cut the 2D fallback copy.
+    g.setScissor()
+    g.setStencilTest()
+    g.setDepthMode()
+    g.setWireframe(false)
+    g.setMeshCullMode("none")
+    g.setColorMask(true, true, true, true)
+  end
   g.origin()
   g.setShader()
   g.setBlendMode("alpha")
@@ -67,11 +77,36 @@ local function composeBody(flat, ctx)
   return true
 end
 
-function Panel:composeFlat(ctx, frame)
+-- Defer only the normal 2D capture state. Preserve original eager semantics
+-- for any foreign hook using clipping, masks or debug raster state.
+local function ordinaryCaptureState()
+  local g=love.graphics
+  local depth,write=g.getDepthMode()
+  local stencil=g.getStencilTest()
+  if g.getScissor()~=nil or (depth~=nil and depth~="always") or write
+      or (stencil~=nil and stencil~="always") or g.isWireframe()
+      or g.getMeshCullMode()~="none" then return false end
+  local r,gc,b,a=g.getColorMask()
+  return r and gc and b and a
+end
+
+function Panel:composeFlat(ctx, frame, defer, deferred)
+  -- Only a verified ordinary field frame may defer this copy. Its native
+  -- field/UI sources still render normally; panels, previews and menus use
+  -- the original eager capture. Snapshot fields, not the mutable hook ctx.
+  if defer == true and type(frame) == "number" and ctx.worldActive == true
+      and ctx.worldCanvas and ctx.uiCanvas and ordinaryCaptureState() then
+    local pending=self.pendingFlat or {};self.pendingFlat=pending
+    pending.worldActive,pending.worldCanvas,pending.uiCanvas=ctx.worldActive,ctx.worldCanvas,ctx.uiCanvas
+    self.pendingFrame=frame
+    self.composedFrame=-1
+    return true
+  end
+  self.pendingFrame,self.pendingFlat=nil,nil
   if not self.flat then self.flat = newCanvas(Panel.W, Panel.H) end
   local flat = self.flat
   if not flat then return false end
-  local ok, err = guarded(composeBody, flat, ctx)
+  local ok, err = guarded(composeBody, flat, ctx, deferred)
   if not ok then return false, err end
   self.composedFrame = frame
   return true
@@ -79,6 +114,13 @@ end
 
 -- Source for the panel quad this frame.
 function Panel:flatCanvas(frame)
+  if self.pendingFrame==frame and self.pendingFlat then
+    -- A same-frame fallback to PANEL must receive a current copy. Materialize
+    -- at first use only; do not let an older composedFrame win this request.
+    self:composeFlat(self.pendingFlat,frame,false,true)
+  elseif self.pendingFrame~=nil then
+    self.pendingFrame,self.pendingFlat=nil,nil
+  end
   if self.flat and self.composedFrame == frame then return self.flat end
   local memo = Speed58 and Speed58.on("requirememo")
   local Display = memo and engineMemo["src.core.game3.display"] or nil
@@ -243,6 +285,7 @@ function Panel.maskPreview(ui)
 end
 
 function Panel:release()
+  self.pendingFrame,self.pendingFlat=nil,nil
   for _, k in ipairs({ "flat", "quad", "card" }) do
     local c = self[k]
     if c and c.release then pcall(c.release, c) end

@@ -378,7 +378,7 @@ local function walk(ctx, A)
     for x = 0, W - 1 do
       k = k + 1
       local c = row[x]
-      if c and c.role ~= "wall" and not c.exitFrame then
+      if c and not(ctx.profilePlanes and ctx.profilePlanes.behindNorth(ctx,x,y)) and (c.role ~= "wall" or (ctx.profilePlanes and ctx.profilePlanes.ceilingCell(ctx,c,x,y))) and not c.exitFrame then
         local m = 0
         local q = rowU and rowU[x]
         if (not q) or q.exitFrame then m = 1 end
@@ -713,7 +713,9 @@ function Ceiling.build(ctx)
   local darkUv = ctx.darkUv
   if not base then base = darkUv and { uv = darkUv, from = "dark" } or nil end
   if not base then error("no ceiling colour (no rim, palette or dark texel)") end
-  lampC = lampC or base
+  lampC = (ctx.profilePlanes and ctx.profilePlanes.lamp(ctx)) or lampC or base
+  local originalBase = base
+  base = (ctx.profilePlanes and ctx.profilePlanes.ceiling(ctx)) or base
   if PROF then PROF("look") end
 
   -- ---- cells ----
@@ -806,6 +808,18 @@ function Ceiling.build(ctx)
   local hset, nH, nOpen, nCells = {}, 0, 0, 0
   local ceilY = CH
   local cand, nc, candS = {}, 0, {}
+  local coveredStairCells
+  local ceilingHeightForMuseumFlight
+  local entrance = ctx:at(8,8)
+  if ctx.mapId == "FR_PEWTER_CITY_MUSEUM_1F" and entrance and entrance.museumStairWarp then
+    local divider = ctx:at(11,8)
+    if divider and divider.typeOwner == "type:MuseumStairDivider" and divider.claimH then
+      local rise = divider.hgt + divider.claimH - entrance.hgt
+      -- Treads in x9 rise through half the flight; x10 and the x11 landing
+      -- attain its full height. Preserve the room's normal head clearance.
+      ceilingHeightForMuseumFlight = {[9]=baseH+rise*.5,[10]=baseH+rise,[11]=baseH+rise}
+    end
+  end
   for i = 1, #list do
     local k = list[i]
     local c = CC[k]
@@ -816,10 +830,18 @@ function Ceiling.build(ctx)
       kind = 1
       if hint and hint.skip then kind = 0
       elseif (OPEN[k] and not (hint and hint.shaft == false)) or (hint and hint.shaft) then kind = 2 end
+      if kind == 2 and not (hint and hint.shaft) and (c.museumStairWarp or c.museumStairArt or (ctx.profilePlanes and ctx.profilePlanes.closedDownstairs(ctx,c,c.x,c.y))) then
+        kind = 1
+        coveredStairCells = coveredStairCells or {}
+        coveredStairCells[k] = true
+      end
       if kind > 0 then
         local g = c.hgt or 0
         local dg = g - modal
         if flat and dg <= tol and dg >= -tol then h = baseH else h = g + WH end
+        if kind == 1 and ceilingHeightForMuseumFlight and c.y >= 8 and c.y <= 9 then
+          h = ceilingHeightForMuseumFlight[c.x] or h
+        end
         if not hset[h] then hset[h] = true; nH = nH + 1 end
         nCells = nCells + 1
         if kind == 2 then nOpen = nOpen + 1 end
@@ -835,6 +857,34 @@ function Ceiling.build(ctx)
       end
     end
     if kind > 0 then CH[k] = h; if kind == 2 then OK[k] = true end end
+  end
+  if W==13 and H==13 and ctx.pair=="building__rom_082d50c4" then
+    local arena=ctx.env.require("mesh/interiors/LeagueArena")[ctx.mapId]
+    if arena then
+      local match=true
+      for i,mid in ipairs(arena.grid) do
+        local c=ctx:at((i-1)%W,math.floor((i-1)/W))
+        if not c or c.mid~=mid then match=false;break end
+      end
+      if match then
+        for y=3,12 do
+          for x=0,12 do
+            if y<10 or (x>=5 and x<=7) then
+              local k=y*W+x+1
+              CH[k],TM[k],OK[k]=baseH,0,nil
+            end
+          end
+        end
+      end
+    end
+  end
+  if W==28 and H==24 and ctx.mapId=="FR_POKEMON_LEAGUE_LANCES_ROOM" and ctx.pair=="building__rom_082d50c4" then
+    for _,span in ipairs({{6,0,12},{7,0,12},{8,0,12},{9,0,12},{9,15,26},{10,0,12},{10,15,26},{11,0,12},{11,15,26},{12,0,12},{12,15,26},{13,0,12},{13,15,26},{14,0,12},{14,15,19},{15,0,19},{16,0,19},{17,0,19},{18,0,19},{19,0,19},{20,0,19}}) do
+      for x=span[2],span[3] do
+        local k=span[1]*W+x+1
+        CC[k]=ctx:at(x,span[1]); CH[k],TM[k],OK[k]=baseH,0,nil
+      end
+    end
   end
   -- (a section's skip leaves a cell uncovered: its neighbours close
   -- nothing toward it)
@@ -1013,6 +1063,7 @@ function Ceiling.build(ctx)
     end
   end
   -- ---- emit rects and polygons, T-junction free per height (repair1) ----
+  if ctx.profilePlanes then ctx.profilePlanes.extendCeilingBoundary(ctx,rects,nr)end
   local stitched = Ceiling.emitPieces(ctx, grp, rects, nr, polys, colours, base.uv, ceilN, drop, stitch, hq)
   if PROF then PROF("polys") end
 
@@ -1106,7 +1157,7 @@ function Ceiling.build(ctx)
     end
     if kind == 2 then
       -- (repair1) the dark cap DROP below the shaft walls' tops
-      solidHQuad(ctx, grp("shaft", h - ceilDrop), X0, Z0, X1, Z1, T - ceilDrop, darkUv or base.uv, ceilN)
+      solidHQuad(ctx, grp("shaft", h - ceilDrop), X0, Z0, X1, Z1, T - ceilDrop, darkUv or originalBase.uv, ceilN)
       nCaps = nCaps + 1
     end
   end
@@ -1162,11 +1213,11 @@ function Ceiling.build(ctx)
       if not trimOk and TM[k] ~= 0 then return nil end
       local hint = HINT and HINT[k]
       if hint and hint.lamp == false then return nil end
-      if nOpen > 0 then
+      if nOpen > 0 or coveredStairCells then
         for dy = -1, 1 do
           for dx = -1, 1 do
             local xx, yy = x + dx, y + dy
-            if xx >= 0 and xx < W and yy >= 0 and yy < H and OK[yy * W + xx + 1] then return nil end
+            if xx >= 0 and xx < W and yy >= 0 and yy < H and (OK[yy * W + xx + 1] or (coveredStairCells and coveredStairCells[yy * W + xx + 1])) then return nil end
           end
         end
       end
@@ -1176,8 +1227,8 @@ function Ceiling.build(ctx)
     -- unlit ceilings: a lamp that does not stand out from the ceiling gets
     -- a 1-texel frame in the ceiling's own colour shaded like a lit ceiling
     -- (normal down: 0.58) -- a grey rim, no new colour
-    local frameUv
-    if unlit and mabs(luma(lampC.rgb) - luma(base.rgb)) < 24 then frameUv = base.uv end
+    local frameUv=lampC.frameUv
+    if unlit and mabs(luma(lampC.rgb) - luma(originalBase.rgb)) < 24 then frameUv = originalBase.uv end
     local placed = {}
     local function lamp(k)
       local c = CC[k]

@@ -36,6 +36,25 @@
 -- Mod sandbox: no globals, no debug / package / io; `...` is V (nil in tests).
 local V = ...
 local _ = V
+-- Generated family configuration is room/art gated; never mutate shared T defaults.
+local function profile(ctx)
+ local req=(ctx.env and ctx.env.require)or(V and V.require)
+ if not req then return nil end
+ local ok,m=pcall(req,"mesh/interiors/props/InteriorFurnitureProfile")
+ if not ok or not m then return nil end
+ return m.get(ctx,"Bookshelf")
+end
+local function param(ctx,key,fallback)local p=profile(ctx);if p and p[key]~=nil then return p[key]end;return fallback end
+local function piece(ctx,R,spec)
+ local p=profile(ctx)
+ if p then
+  local req=(ctx.env and ctx.env.require)or(V and V.require)
+  local H=req("mesh/interiors/props/FurnitureForm")
+  return H.piece(ctx,R,spec,p)
+ end
+ return R.piece(ctx,spec)
+end
+
 
 local T = {
   id = "Bookshelf", version = "bookshelf 0.1 (2026-10-02)",
@@ -77,7 +96,10 @@ T.BACK_W = 1
 local BEH = 0x81
 local mabs = math.abs
 
-function T.applies(ctx, idx) return idx.byBeh[BEH] ~= nil end
+function T.applies(ctx, idx)
+ local p=profile(ctx);if p and p.nativeOwnedCells then return true end
+ return idx.byBeh[BEH] ~= nil
+end
 
 -- a group cell that is the same drawing: a shelf cell, or a solid
 -- behaviour-less non-wall cell directly north of a shelf cell of the group
@@ -111,6 +133,18 @@ end
 
 -- PURE: the cells of every all-bookshelf furniture group, row-major (idx.all order)
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/CinnabarLabFixtures").admitted(ctx)then return{}end
+  local p=profile(ctx)
+  if p and p.nativeOwnedCells then
+    local out,ground={},nil
+    for _,xy in ipairs(p.nativeOwnedCells)do
+      local c=ctx:at(xy[1],xy[2])
+      if not c or c.mid~=xy[3] or c.walkable then return{}end
+      if ground~=nil and math.abs((c.hgt or 0)-ground)>1e-9 then return{}end
+      ground=c.hgt or 0;out[#out+1]=c
+    end
+    return out
+  end
   local want, okG = {}, {}
   for _, c in ipairs(idx.byBeh[BEH] or {}) do
     local g = c.group
@@ -167,7 +201,7 @@ end
 -- in front unless that tile is the room's plain floor
 local function overhang(ctx, c)
   local s = ctx:at(c.x, c.y + 1)
-  if s and s.walkable and s.mid and s.mid ~= ctx.floorMid then return T.FOOT end
+  if s and s.walkable and s.mid and s.mid ~= ctx.floorMid then return param(ctx,"footOverhang",T.FOOT) end
   return 0
 end
 
@@ -204,8 +238,21 @@ end
 T._pieces = pieces -- (tests)
 
 function T.classify(ctx, cells, ts)
+  local p=profile(ctx)
+  if p and p.nativeOwnedCells then
+    if #cells~=#p.nativeOwnedCells then return end
+    ts.nativeOwned=true
+    for _,c in ipairs(cells)do
+      local h=p.height
+      -- Robbed-house scattered paper/books share the shelf behaviour, but
+      -- are native floor artwork rather than another upright bookcase.
+      for _,xy in ipairs(p.nativeFloorArtCells or{})do if c.x==xy[1]and c.y==xy[2]then h=.002 end end
+      ctx:claim(c.x,c.y,p.groundMid,h)
+    end
+    return
+  end
   ts.pieces = pieces(ctx, cells)
-  for _, p in ipairs(cells) do ctx:claim(p.x, p.y, nil, T.SHELF_H) end
+  for _, p in ipairs(cells) do ctx:claim(p.x, p.y, nil, param(ctx,"height",T.SHELF_H)) end
 end
 
 -- ------------------------------------------------------------ props
@@ -253,7 +300,33 @@ end
 function T.props(ctx, ts)
   local R = ts.lib.Relief
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
-  local H = T.SHELF_H
+  local H = param(ctx,"height",T.SHELF_H)
+  local p=profile(ctx)
+  if p and p.nativeOwnedCells then
+    if not ts.nativeOwned then return end
+    local ground=(ts.cells[1] and ts.cells[1].hgt)or 0
+    for _,run in ipairs(p.nativeShelfRuns)do
+      local b=run.physical
+      piece(ctx,R,{x0=b[1],x1=b[2],z0=b[3],z1=b[4],g=ground,h=H,under=under,over=over,tag='bookshelf'})
+    end
+    -- Keep spilled native books below the cleaned shelf foot, plus explicitly
+    -- admitted loose-paper cells. Preserve the real UNDER/OVER composition.
+    for _,row in ipairs(p.preservedGroundRows or{})do
+      local c=ctx:at(row[1],row[2]);local r=ctx.env.underRect(c.mid);local f=ctx:newVfn();local vs={}
+      for k,q in ipairs{{0,row[3]},{0,row[4]},{16,row[4]},{16,row[3]}}do
+        vs[k]=f(row[1]+q[1]/16,ground+.002,row[2]+q[2]/16,r[1]+(r[3]-r[1])*q[1]/16,r[2]+(r[4]-r[2])*q[2]/16,0,1,0)
+      end
+      for _,k in ipairs{1,2,3,1,3,4}do under[#under+1]=vs[k]end
+      local texels=ctx.env.atlas.texels(c.mid,'over');local hasOver=false
+      for sy=row[3],row[4]-1 do for sx=0,15 do if texels and texels[sy*16+sx+1]and texels[sy*16+sx+1]>=0 then hasOver=true end end end
+      if hasOver then
+        local r=ctx.env.overRect(c.mid);local vs={}
+        for k,q in ipairs{{0,row[3]},{0,row[4]},{16,row[4]},{16,row[3]}}do vs[k]=f(row[1]+q[1]/16,ground+.0022,row[2]+q[2]/16,r[1]+(r[3]-r[1])*q[1]/16,r[2]+(r[4]-r[2])*q[2]/16,0,1,0)end
+        for _,k in ipairs{1,2,3,1,3,4}do over[#over+1]=vs[k]end
+      end
+    end
+    return
+  end
   for _, pc in ipairs(ts.pieces or pieces(ctx, ts.cells)) do
     local ov = pc.ov
     local wl, el, bl = {}, {}, {}
@@ -267,10 +340,10 @@ function T.props(ctx, ts)
     -- picture coordinates: the piece as the art draws it (foot at y + 1 + ov),
     -- moved north by ov onto its cell (lift -ov: up AND south by -ov; the ground
     -- raised by ov to keep it on the floor)
-    R.piece(ctx, {
+    piece(ctx, R, {
       x0 = x0, x1 = x1, z0 = zb + ov, z1 = pc.y + 1 + ov, h = H, g = pc.g + ov, lift = -ov,
       first = pc.y + ov - T.TOP_BAND,  -- the shelf's top outline row (the art's top band)
-      sides = "front", sideW = (b == "open" or b == "solid") and T.BACK_W or T.SIDE_W,
+      sides = "front", sideW = (b == "open" or b == "solid") and T.BACK_W or param(ctx,"sideWidth",T.SIDE_W),
       back = (b == "open" or b == "solid"),
       flanks = { w = (w == "open" or w == "solid"), e = (e == "open" or e == "solid") },
       under = under, over = over, tag = "bookshelf",

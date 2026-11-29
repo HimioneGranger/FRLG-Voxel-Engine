@@ -116,6 +116,7 @@ end
 -- Rectangle UV is kept 1:1. Larger hidden casing faces repeat a bounded strip
 -- from this machine's own grey/white flank, without repeating pads or monitors.
 local function tiled(R,job,k,S,T,source,xyz,normal)
+  if job.centerCasing and V.require("mesh/interiors/props/InteriorApplianceProfile").centerHealerCasing(job,k,S,T,xyz,normal) then return end
   local sw,sh=source[3]-source[1],source[4]-source[2]
   local s=0
   while s<S-1e-9 do
@@ -205,13 +206,26 @@ function T.props(ctx, ts)
   for _,k in ipairs(ts.blocks or {}) do
     local foot=ctx:at(k.x,k.y+1);local g=foot.hgt or 0
     local job=jobFor(ctx,g,under,over)
+    local depth=V.require("mesh/interiors/props/InteriorApplianceProfile").centerHealerDepth(ctx,k)
+    job.centerCasing=depth~=nil
+    if ctx.mapId=="FR_INDIGO_PLATEAU_POKEMON_CENTER_1F" and ctx.pair=="network" and ctx.W==26 and ctx.H==18 and k.x==11 and k.y==9 then
+      -- Rear casing at 9 + 9/16; place it just ahead of the wall at z=10.
+      depth=function(z) return z+7.25/16 end
+    end
+    if ctx.mapId=="SEVII_ONE_ISLAND_POKECENTER" and ctx.pair=="network" and ctx.W==20 and ctx.H==12 and k.x==3 and k.y==1 then
+      depth=function(z) return z+7.25/16 end
+    end
+    if depth then
+      local vertex=job.newV
+      job.newV=function(x,y,z,...)return vertex(x,y,depth(z),...)end
+    end
     machine(R,job,k)
     assert(job.stats.skippedVoid==0,"native healer missing atlas art")
     assert(job.stats.tris<=T.budget,"native healer exceeds triangle budget")
     for _,v in ipairs({{13,12},{19,12},{13,16},{19,16},{13,20},{19,20}}) do
       local radius=2/16
       anchors[#anchors+1]={k.x+v[1]/16,g+14/16+radius+.002,
-        k.y+(12+v[2]-9)/16,radius}
+        depth and depth(k.y+(12+v[2]-9)/16) or k.y+(12+v[2]-9)/16,radius}
     end
   end
   -- One supported machine per native center. Multiple blocks fail closed for

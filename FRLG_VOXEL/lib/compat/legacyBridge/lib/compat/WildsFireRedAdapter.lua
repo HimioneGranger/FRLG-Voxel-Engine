@@ -217,6 +217,100 @@ function M.new(deps)
     return e.state == AVAILABLE or (e.state == "vr_capture" and e._vrCapture ~= nil)
   end
 
+  -- The collect snapshot is authoritative. Reuse it only for a plain land
+  -- renderer in this collect frame, after checking every stock draw input that
+  -- can change between eye passes. The arrays are retained on the card.
+  local memoFields = { "mod", "dex", "shiny", "style", "presentation", "info", "anim",
+    "clock", "frameCount", "poseOverride", "act", "shade", "silhouette",
+    "swimming", "recall", "recallX", "recallY", "alpha", "pushX", "pushY",
+    "largePushback", "duck", "duckDy", "bobDy", "restEase" }
+  local entryFields = { "cw", "ch", "cols", "ax", "ay", "foot", "top", "shiny",
+    "waterline", "bowl", "durations", "scale", "rest", "restFrame" }
+  local function plainLand(e, r)
+    return r.isPmd == true and e.state == AVAILABLE and e.terrain ~= "water" and not e.fx and not e.vrGhost
+      and not e._vrCapture
+      and not r.act and not r.shade and not r.silhouette and not r.swimming
+      and (r.recall == nil or r.recall == 1) and (r.alpha == nil or r.alpha == 1)
+      and not r.poseOverride and (r.duck or 0) == 0 and (r.duckDy or 0) == 0
+      and (r.bobDy or 0) == 0 and (r.restEase or 0) == 0
+      and (r.pushX == nil or r.pushX == 0) and (r.pushY == nil or r.pushY == 0)
+      and (r.largePushback == nil or r.largePushback == 0)
+      and type(r.vrSnapshotReuse) == "function"
+      and type(r.vrSnapshotHD) == "function"
+  end
+  local function memoMatches(rec, e, r, facing)
+    local m = rec._memo
+    if not m or not m.valid or m.frame ~= A.frames or m.renderer ~= r or m.snapshot ~= rec._snap
+        or m.x ~= (e.px or 0) or m.y ~= (e.py or 0) or m.facing ~= facing
+        or m.walk ~= rec._walk or not plainLand(e, r) then return false end
+    local values = m.values
+    for i = 1, #memoFields do
+      if values[i] ~= r[memoFields[i]] then return false end
+    end
+    local info = r.info
+    local entry = info and info[r.anim]
+    if r.isPmd and type(entry) ~= "table" then return false end
+    if entry ~= m.entry or (info and info.scale) ~= m.infoScale then return false end
+    if entry then
+      local ev = m.entryValues
+      for i = 1, #entryFields do
+        if ev[i] ~= entry[entryFields[i]] then return false end
+      end
+      if type(r.frameAt) ~= "function" then return false end
+      local frameOK, frame = pcall(r.frameAt, entry.durations, r.clock)
+      if not frameOK or frame ~= m.frameIndex then return false end
+    end
+    local hdOK, path, sized, factor, scale = pcall(r.vrSnapshotHD, r)
+    return hdOK and path ~= nil and path == m.path and sized == m.sized
+      and factor == m.factor and scale == m.scale
+  end
+  local function memoStore(rec, e, r, facing)
+    local m = rec._memo or { values = {}, entryValues = {} }
+    rec._memo = m
+    m.valid = false
+    if not plainLand(e, r) or not rec._snap.image or not rec._snap.quad then return end
+    local info = r.info
+    local entry = info and info[r.anim]
+    if r.isPmd and (type(entry) ~= "table" or type(r.frameAt) ~= "function") then return end
+    local hdOK, path, sized, factor, scale = pcall(r.vrSnapshotHD, r)
+    if not hdOK or not path then return end
+    m.frame, m.renderer, m.snapshot = A.frames, r, rec._snap
+    m.x, m.y, m.facing, m.walk = e.px or 0, e.py or 0, facing, rec._walk
+    m.entry, m.infoScale = entry, info and info.scale
+    m.path, m.sized, m.factor, m.scale = path, sized, factor, scale
+    for i = 1, #memoFields do m.values[i] = r[memoFields[i]] end
+    if entry then
+      for i = 1, #entryFields do m.entryValues[i] = entry[entryFields[i]] end
+      local frameOK, frame = pcall(r.frameAt, entry.durations, r.clock)
+      if not frameOK then return end
+      m.frameIndex = frame
+    else m.frameIndex = nil end
+    m.valid = true
+  end
+
+  local function memoWildPose(rec, relFacing)
+    local e = rec._e
+    if A.selected ~= M.ID or not e or not drawable(e) or A.hidden[rec.key] then return nil end
+    local r = e.renderer
+    if not (r and r.vrSnapshotInto) then return nil end
+    local facing = relFacing or e.facing
+    local p = r.isPmd == true and memoMatches(rec, e, r, facing)
+      and r:vrSnapshotReuse(rec._snap) or nil
+    if not p then
+      if rec._memo then rec._memo.valid = false end
+      p = r:vrSnapshotInto(rec._snap, e.px or 0, e.py or 0, 0, 0, facing, rec._walk, false)
+      if p and r.isPmd == true then memoStore(rec, e, r, facing) end
+    end
+    local img, u0, v0, u1, v1, w, h, ab, xs, c = finish(rec, p, e)
+    local GI = M.GrowIn -- Lab 60 (item 4): grow-in about the feet; the lift shrinks with the card so the feet stay planted
+    if img and GI then
+      local sc = GI.scale(e)
+      if sc < 1 then rec.liftPx = rec.liftPx * sc; w, h = w * sc, h * sc; ab = h - 1 end
+    end
+    return img, u0, v0, u1, v1, w, h, ab, xs, c
+  end
+
+  -- Actor sheets and all non-PMD renderers retain the original direct path.
   local function wildPose(rec, relFacing)
     local e = rec._e
     if A.selected ~= M.ID or not e or not drawable(e) or A.hidden[rec.key] then return nil end
@@ -224,7 +318,7 @@ function M.new(deps)
     if not (r and r.vrSnapshotInto) then return nil end
     local p = r:vrSnapshotInto(rec._snap, e.px or 0, e.py or 0, 0, 0, relFacing or e.facing, rec._walk, false)
     local img, u0, v0, u1, v1, w, h, ab, xs, c = finish(rec, p, e)
-    local GI = M.GrowIn -- Lab 60 (item 4): grow-in about the feet; the lift shrinks with the card so the feet stay planted
+    local GI = M.GrowIn
     if img and GI then
       local sc = GI.scale(e)
       if sc < 1 then rec.liftPx = rec.liftPx * sc; w, h = w * sc, h * sc; ab = h - 1 end
@@ -285,10 +379,17 @@ function M.new(deps)
           local r = e.renderer
           if r and r.vrSnapshotInto then
             local rec = cardRec(e)
+            if r.isPmd == true then
+              rec.pose = memoWildPose
+            elseif rec.pose ~= wildPose then
+              rec.pose = wildPose
+            end
             rec.key = key
             rec._walk = walkOf(ex, e)
+            if r.isPmd == true and rec._memo then rec._memo.valid = false end
             local p = r:vrSnapshotInto(rec._snap, e.px or 0, e.py or 0, 0, 0, e.facing, rec._walk, false)
             if p then
+              if r.isPmd == true then memoStore(rec, e, r, e.facing) end
               rec.x, rec.z = (p.groundX or ((e.px or 0) + 8)) / CELL, (p.groundZ or ((e.py or 0) + 8)) / CELL
               rec.facing = e.facing
               rec.catchable = catchReady and not e.engaged and e.state == AVAILABLE

@@ -35,6 +35,29 @@
 local V = ...
 local _ = V
 
+-- Diagnostic only; elapsed spans also include driver/scheduler waits.
+-- Reports are bounded per entry and never participate in failure accounting.
+local function drawClock()
+  local timer = love and love.timer
+  if timer and type(timer.getTime) == "function" then
+    local ok, t = pcall(timer.getTime)
+    if ok and type(t) == "number" then return t end
+  end
+end
+local function drawMeasured(entry, id, started, ok)
+  if not started then return end
+  local ended = drawClock()
+  if not ended or ended < started then return end
+  local ms = (ended - started) * 1000
+  entry.drawMaxMs = math.max(entry.drawMaxMs or 0, ms)
+  if ms <= 8 then return end
+  entry.slowDraws = (entry.slowDraws or 0) + 1
+  if ended < (entry.nextSlowDrawReport or 0) then return end
+  entry.nextSlowDrawReport = ended + 1
+  print(string.format("[HostLayerDraw] t=%.6f id=%s elapsed=%.3fms ok=%s slow=%d max=%.3fms",
+    ended, id, ms, tostring(ok), entry.slowDraws, entry.drawMaxMs))
+end
+
 local HostLayers = {}
 HostLayers.__index = HostLayers
 
@@ -183,7 +206,9 @@ function HostLayers:draw(eye)
     if not e.failed and record ~= nil then
       local okDepth, before = pcall(g.getStackDepth)
       pcall(g.push, "all")
+      local started = drawClock()
       local ok, err = pcall(e.layer.draw, record, eye)
+      pcall(drawMeasured, e, id, started, ok)
       pcall(g.pop)
       if okDepth then
         local okAfter, after = pcall(g.getStackDepth)

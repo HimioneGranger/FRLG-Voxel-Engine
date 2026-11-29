@@ -59,6 +59,10 @@ local function tile(pair, px, frame)
     pcall(data.paste, data, src, 0, 0, px[1], px[2], 16, 16)
     pcall(img.replacePixels, img, data)
   end
+  if img then
+    local desired=Sea.coastalActive and math.min(4,love.graphics.getSystemLimits().textureanisotropy or 1) or 1
+    pcall(img.setFilter,img,Sea.coastalActive and "linear" or "nearest","nearest",desired)
+  end
   return img
 end
 Sea._tile = tile
@@ -146,6 +150,7 @@ function Sea.draw(env, view, eye, m, frame, seg)
   local g = love.graphics
   g.setShader(shader)
   Shaders.frame(shader, env)
+  Shaders.dark(shader, env, nil) -- Sea vertices are already in root-world coordinates.
   Shaders.shadow(shader, nil)
   Shaders.texSize(shader, nil)   -- repeating tile, not an atlas slot
   Shaders.send(shader, "u_mvp", "row", env.vp)
@@ -193,6 +198,7 @@ function Sea._drawOnce(env, view, eye, m, frame, seg)
   local g = love.graphics
   g.setShader(shader)
   Shaders.frame(shader, env)
+  Shaders.dark(shader, env, nil) -- Sea vertices are already in root-world coordinates.
   Shaders.shadow(shader, nil)
   Shaders.texSize(shader, nil)   -- repeating tile, not an atlas slot
   Shaders.send(shader, "u_mvp", "row", env.vp)
@@ -209,4 +215,75 @@ function Sea.release()
   fanKey.frame, fanKey.view = nil, nil -- Lab 55
 end
 
+
+-- Horizon-enabled coasts retain a faint sea tone through distance mist.
+-- Only the existing background sea fan uses this copy. Terrain fog, native
+-- water geometry and sector selection are unchanged. Offshore sea height and
+-- palette share one regional reference, matching the island card grounding.
+local coastalReferences={
+ ['six-woodland']={pair='general__rom_082d507c',px={160,208},seaY=0.6},
+ ['four-coast']={pair='general__rom_082d5064',px={0,272}},
+ -- Match the native regional border donor, not a differently colored inner tile.
+ ['five-islets']={pair='general__rom_082d5064',px={0,224}},
+ ['seven-islets']={pair='general__rom_082d507c',px={160,208}}
+}
+local nativeDraw=Sea.draw
+-- These connected coastlines have an open ocean backdrop. The visible-map
+-- water-share heuristic can classify a shore-facing sector as land, leaving
+-- a sky-filled wedge beyond the native water mesh. Keep the backdrop closed
+-- beneath the native scene; depth testing still gives native land/water
+-- ownership. This changes coverage only, never height, radius, art or fog.
+local continuousOceanMaps={
+ FR_SEVEN_ISLAND=true,FR_SEVEN_ISLAND_SEVAULT_CANYON_ENTRANCE=true,
+ FR_SIX_ISLAND_GREEN_PATH=true,FR_THREE_ISLAND_PORT=true,
+ FR_ROUTE_16=true,FR_ROUTE_17=true,FR_ROUTE_18=true,FR_ROUTE_19=true,
+ SEVII_ONE_ISLAND=true,SEVII_ONE_ISLAND_TREASURE_BEACH=true,
+ SEVII_ONE_ISLAND_KINDLE_ROAD=true,
+}
+function Sea.continuousView(view,map,active,seg)
+ if not(active and continuousOceanMaps[map] and view)then return view end
+ local closed={};for k,v in pairs(view)do closed[k]=v end
+ closed.frac={};for i=1,seg do closed.frac[i]=1 end
+ return closed
+end
+function Sea.draw(env,view,eye,m,frame,seg)
+ local H=V.require('render/Horizons')
+ local map=env.horizonMap or H.stats.map
+ local active
+ if env.horizonMap then active=H.active(map,env.horizonOutdoor)
+ else active=H.stats.active end
+ view=Sea.continuousView(view,map,active,seg)
+ local coast=active and H.coastal(map)
+ if coast then
+  local seaEnv={};for k,v in pairs(env)do seaEnv[k]=v end
+  -- Retain a little more native sea colour past the terrain cutoff, then
+  -- converge to the directional sky across the offshore span. This changes
+  -- only the sea backdrop; terrain and horizon fog keep their live settings.
+  seaEnv.fog={env.fog[1],env.fog[2],0.8};seaEnv.fogFar=380
+  -- Native water and the backdrop use the same cull centre for both eyes,
+  -- including the overview camera's distance offset.
+  seaEnv.radialFog=env.radialFog or {eye[1],eye[2],m,0}
+  seaEnv.coastalSea=env.fog[2]>env.fog[1] and env.fog[2]<380
+  -- The former 140 m fan stopped before the authored offshore land. Extend
+  -- only this inexpensive native-sea background, inside the 400 m projection.
+  -- Its polygon edges, not just vertices, reach the existing 380m full-fog radius.
+  local seaView={};for k,v in pairs(view or {})do seaView[k]=v end
+  local reference=coastalReferences[coast.key]
+  if reference then seaView.pair=reference.pair;seaView.px=reference.px;seaView.seaY=reference.seaY or coast.base end
+  -- The Kanto ocean pair's border uses this native donor. Its brighter
+  -- inner-water variant made the extension a different material at the join.
+  if not reference and seaView.pair=='general__rom_082d4b6c' then seaView.px={80,144} end
+  -- One Island's native ocean border uses this donor; the largest inner-water
+  -- contributor can select a brighter tile. Keep the incoming native sea height.
+  if not reference and coast.key=='one-volcanic' and seaView.pair=='sevii_outdoor' then seaView.px={96,224} end
+  local previousRadius,previousActive=Sea.RADIUS_M,Sea.coastalActive;Sea.RADIUS_M=380/math.cos(math.pi/seg);Sea.coastalActive=true
+  local ok,result=pcall(nativeDraw,seaEnv,seaView,eye,m,frame,seg)
+  Sea.RADIUS_M,Sea.coastalActive=previousRadius,previousActive
+  Sea.diagnostic={ok=ok,result=tostring(result),radius=380/math.cos(math.pi/seg),seaY=seaView.seaY,pair=seaView.pair,px=seaView.px,fog=seaEnv.fog,backdropPass=seaEnv.fogBackdrop and seaEnv.fogBackdrop.pass,eye=eye,m=m}
+  if not ok then error(result)end
+  return result
+ end
+ return nativeDraw(env,view,eye,m,frame,seg)
+end
 return Sea
+

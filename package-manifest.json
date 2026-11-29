@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0-beta.8",
+  "version": "0.1.0-beta.9",
   "files": [
     {
       "path": ".gitignore",
@@ -13,13 +13,18 @@
     },
     {
       "path": "FRLG_VOXEL/assets/horizons/coastal.png",
-      "bytes": 819699,
-      "sha256": "afb09c424c9197ef488b5114a3e6952d0f5ad60f20d83e3c5661b0e24c76ea4c"
+      "bytes": 1171617,
+      "sha256": "ba16aaa07ec79cb9268adf803fd284e6b32c3f6eebb82559e66636b3d7cb02b8"
+    },
+    {
+      "path": "FRLG_VOXEL/assets/horizons/dry.png",
+      "bytes": 736377,
+      "sha256": "6ddbf778be8c7b78a09c1618525dd622c53e4e1db23cfca57b238480c906af5b"
     },
     {
       "path": "FRLG_VOXEL/assets/horizons/eastern.png",
-      "bytes": 879957,
-      "sha256": "52a920a4c57dd80a2a91b2a4aa1b2d9801b54acb3651e09d53fb8c56b6ab3e01"
+      "bytes": 875807,
+      "sha256": "668aecbb59ffb87e053d0b6a261a31087e3c75cada48d3f7f7749554aadf4130"
     },
     {
       "path": "FRLG_VOXEL/assets/horizons/forest.png",
@@ -42,14 +47,29 @@
       "sha256": "2576dd9194dba87c82de4f2738c6ff1a5b8f3b3dd6134cb04bacdd8adbe9304f"
     },
     {
+      "path": "FRLG_VOXEL/assets/horizons/placements.json",
+      "bytes": 13344,
+      "sha256": "96e11f4114c8736dc2bc807af5a6a47431fba772a033ce720c0bc66430dd0c2a"
+    },
+    {
       "path": "FRLG_VOXEL/assets/horizons/placements.lua",
-      "bytes": 2815,
-      "sha256": "27ce785685431682afa036a84259349fef046e0793331a1739249d17331c7a1a"
+      "bytes": 9583,
+      "sha256": "69c45c21465f1066c08c0116d50e117fe79bef4c1f962dc30a34a2b9897cba6f"
     },
     {
       "path": "FRLG_VOXEL/assets/horizons/preserve2.png",
       "bytes": 907574,
       "sha256": "96e291b28339c458491d11daffcbc49b78cbf2b2e70812d6f4e135b202017fc8"
+    },
+    {
+      "path": "FRLG_VOXEL/assets/horizons/volcanic.png",
+      "bytes": 805145,
+      "sha256": "30f37dbdbe519cffc4fcd73ac47425d1e963953d14aa93f924df6c3bb48120f2"
+    },
+    {
+      "path": "FRLG_VOXEL/assets/horizons/woodland.png",
+      "bytes": 1024121,
+      "sha256": "abb67c919ff6aea52e2b6484f314e6ef3acc1dac2041e8ffe9bfedb7c17f1a82"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/AimMarker.lua",
@@ -58,8 +78,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleCards.lua",
-      "bytes": 41812,
-      "sha256": "2a5d4a0ca7760fb3ed8171364d0926f766555b12c4c61a7b76903c8f76b890e5"
+      "bytes": 46099,
+      "sha256": "8d102c9d5f785091fc77c13d069d8e8116b6cd03cae69c641e163b602260b191"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleCatch.lua",
@@ -68,8 +88,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleCut.lua",
-      "bytes": 11033,
-      "sha256": "6ce36f4a07297d635d123dfcd2ab7ee644370c73c0acf47840c4e23321aa9098"
+      "bytes": 13251,
+      "sha256": "6ca6f64bd2afbfcb95fe26f118365353b67ce31bff69d4079794f9cfaff79103"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleMove.lua",
@@ -78,23 +98,23 @@
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleOccluders.lua",
-      "bytes": 14743,
-      "sha256": "fd34ab34f2ecbcc95c0f4dd893056f6ab20bfd163cfbd7bcd573afe5ea95bf87"
+      "bytes": 15207,
+      "sha256": "8265630cdafef80728d871401aa39bc505366629eaf4f99d8f0b5ba529291023"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattlePass.lua",
-      "bytes": 68726,
-      "sha256": "ee33ef859823841214b12b6339f2ec403c43e68f27b61c186926208af2ee12b3"
+      "bytes": 73481,
+      "sha256": "85cb583ba9b9b75e75f08720a1b7ed2b6370cae096eb4b761cf384ed21afd4a1"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleSource.lua",
-      "bytes": 28964,
-      "sha256": "b7d84de2fd05637ae58b1f80f9e479b8e395964072b66569109e81bcf7d5e791"
+      "bytes": 29437,
+      "sha256": "8a76f15bfabf72b20404234310196dccf06651f0f99aae69271f4afdc2ac9181"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleStage.lua",
-      "bytes": 21623,
-      "sha256": "19c5c1c8217dcc91fba81c71800159cea24dc0fa3cbbcb9c531daff12865483f"
+      "bytes": 23293,
+      "sha256": "2710ab272ee4d76989eea16d39455adfc63863ab9a9656c3f21c97260190aec0"
     },
     {
       "path": "FRLG_VOXEL/lib/battle/BattleThrow.lua",
@@ -103,8 +123,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/battle/ImportedSprites.lua",
-      "bytes": 4411,
-      "sha256": "4d486e7a1dc34e5ab1e5b226a50c9ab0473b553d03903d2f665046662d5cd5b2"
+      "bytes": 6709,
+      "sha256": "2e76d9d088de79b27ba39bc79020b0afa5f771bd9330c133cc32717f8d7af920"
     },
     {
       "path": "FRLG_VOXEL/lib/cave/CaveAnimation.lua",
@@ -413,8 +433,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/QuestHandProps.lua",
-      "bytes": 6286,
-      "sha256": "5c7ec0b96d33b8dc421553ab1d5e312511aa948295a16b0db46a808dd61426b1"
+      "bytes": 6340,
+      "sha256": "ae66e8abb368423e156c1ddb961aaf336c5b40e91126642398da5c1ef75d2e89"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/QuestHandsRenderer.lua",
@@ -428,8 +448,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/QuestStereoLayers.lua",
-      "bytes": 4792,
-      "sha256": "bffadbbc8bd6bbcf7d62f1ae27e72e04fc4a31b1c3eaa7ae4e47ab5933e19526"
+      "bytes": 7229,
+      "sha256": "2ae75007c603574bae6460e1f15e42c6d90c6e7d14366329adf09ffdfe2b652d"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/Stubs.lua",
@@ -468,8 +488,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/ApproachLoader.lua",
-      "bytes": 26630,
-      "sha256": "57b6621cb2b14ffffe5abbef9bc7a09f882d158303315da1d7c3689cd0e869b1"
+      "bytes": 26927,
+      "sha256": "39b0a20f5ee02306ae2faa7c0f4fbce91972e335aa2563997663aa94990289ba"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/EmeraldCaptureCompat.lua",
@@ -513,8 +533,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3ChooseYouCompat.lua",
-      "bytes": 42630,
-      "sha256": "16b9a998814bd2d53bb1563432a4de2c5223ca5138b88951099dce18f91a0d9e"
+      "bytes": 44097,
+      "sha256": "10c2510425c796b687c7c7e92fad16e04a1c215a78bab16de7f1de19eff9d226"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3ContentsCompat.lua",
@@ -538,8 +558,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3FollowerPlacement.lua",
-      "bytes": 9237,
-      "sha256": "0a38d9b2f81933192d6109283113a57bad0769a0575b4c9f970fec34415225ce"
+      "bytes": 10772,
+      "sha256": "63408ddec25b1b3a421e8b23388c22497b868559c4fa137dee9f44cfd7f9591a"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3GearCompat.lua",
@@ -568,8 +588,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3PartyActionFX.lua",
-      "bytes": 21414,
-      "sha256": "d545b232d2280156edc2f5e9384e1807169931db8af2cb3c72c01dd81d2595fe"
+      "bytes": 23195,
+      "sha256": "827eed379f4e04001d5e351e75a37016d3f567258472c671268d88fc05402f13"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3PartyBeltDisplay.lua",
@@ -688,8 +708,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsAtlasCompat.lua",
-      "bytes": 34203,
-      "sha256": "d18e17e68ddea86c2b74787c3cdbf19cc526ac5f77fde71017eea335157edc16"
+      "bytes": 42329,
+      "sha256": "16aa39dfa16b61bf0cb051b87cfd05113c9355de0a0abd7a7e0a8d2cdd853ea8"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsAtlasWorker.lua",
@@ -703,8 +723,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsFireRedAdapter.lua",
-      "bytes": 25219,
-      "sha256": "14251c0a3f745110a0d4f8a8c3bf3c4334096a9999fb233055b132c901e5aec2"
+      "bytes": 30355,
+      "sha256": "9fa062b503e65d4e471967228ee644fc534b728500bf8e953b48c0a7f748bb2a"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsFollowerFixCompat.lua",
@@ -718,8 +738,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsHostCompat.lua",
-      "bytes": 38059,
-      "sha256": "5792f39378efb6d37106458c537396b4ea701711ca22629724b9558dbffd989a"
+      "bytes": 43440,
+      "sha256": "19e67b69cf79045efe96f54b7b3df30ca17da45173b874364232bfbe6f0e0001"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsLayersCompat.lua",
@@ -738,8 +758,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsSnapshotCompat.lua",
-      "bytes": 32317,
-      "sha256": "325debfacb28c9b540a2a8678e70effa828fd467e6bc6ce6172b83a5efd29696"
+      "bytes": 35238,
+      "sha256": "1498702c5cb9632056474a4281f82803a1b096b0b2f9532051ae6ff0f65f5087"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/WildsVisuals.lua",
@@ -788,8 +808,18 @@
     },
     {
       "path": "FRLG_VOXEL/lib/data/Actors.lua",
-      "bytes": 24376,
-      "sha256": "53b46fdf4c7bdf135ef4a30d1c079617bf794c5e00c8b72b1ad87d0e1f2ee895"
+      "bytes": 25670,
+      "sha256": "7e41b9c32ecb46ea95d5263bec3bfac57540216536f862b2ed19894cfc368120"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/data/InteriorWallProfile.lua",
+      "bytes": 31919,
+      "sha256": "473c49eb6550771f6b86fd3dc083d4703f3067c60540a81f2600bb1425f8e9ff"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/data/InteriorWallProfiles.lua",
+      "bytes": 17652282,
+      "sha256": "03fbc0830a30a5470dc41e2688c2fab9aa805267c521a61d89fa8d1c19e52214"
     },
     {
       "path": "FRLG_VOXEL/lib/data/SignLabels.lua",
@@ -808,13 +838,13 @@
     },
     {
       "path": "FRLG_VOXEL/lib/data/WorldSource.lua",
-      "bytes": 67299,
-      "sha256": "f45627bbdd046546fe94490e11bf03cc8d668666294dc15fc7c239e2689fbc57"
+      "bytes": 207557,
+      "sha256": "5ca30ab1f5355593f6b2535b9e89e00a773179d154aca0e60b908ea19238cf89"
     },
     {
       "path": "FRLG_VOXEL/lib/grass/GrassDeform.lua",
-      "bytes": 6462,
-      "sha256": "aeaf53c198e3b67d78cccc6d636bdb65aceeec2e059dcf0b748889887daf1a29"
+      "bytes": 6543,
+      "sha256": "3395d2663ff058a01f10b4735642cf8d1cdd4e22471b0783b08a84649c25de17"
     },
     {
       "path": "FRLG_VOXEL/lib/grass/GrassGround.lua",
@@ -882,9 +912,14 @@
       "sha256": "d359f6d70a3afbddd2bb8de45dc414e9fa446d008010c10f15b86e1b726d8991"
     },
     {
+      "path": "FRLG_VOXEL/lib/mesh/FrlgBuildingAnimationAdmission.lua",
+      "bytes": 1612416,
+      "sha256": "0b0cc143807f32e5c440c0b402d17d249a947730abf853fff1e3ace2084ddb5c"
+    },
+    {
       "path": "FRLG_VOXEL/lib/mesh/FrlgBuildingProfiles.lua",
-      "bytes": 1214,
-      "sha256": "c3808872c4bc77dac157dedc1dc0a55366b6f8ed2883bd3640e912ffd854b051"
+      "bytes": 1565,
+      "sha256": "51d8b5cc0ea914c601f28216942d238bb4cdb36a3b96cb1ceddaa01890c4a92c"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgCompiledShrub.lua",
@@ -928,13 +963,13 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgInteriors.lua",
-      "bytes": 117732,
-      "sha256": "b870dbb74e866ad9390ee6acbf263229a07e440261929897032f9d84f5c5c562"
+      "bytes": 158225,
+      "sha256": "c8eddb32fb15b27cc40bf8d5afed3e5ffd8bfa01cbabdbec1860eedf169e6753"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgMesher.lua",
-      "bytes": 1962923,
-      "sha256": "5271dfdd208165987e87785efda2587d62683de3b47bdd435e48b2e5752c1302"
+      "bytes": 5498981,
+      "sha256": "07b35d694d74c8201c698f7e769224c3599a7bed8884c86ee55878ac523874b6"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgNativeFoliage.lua",
@@ -943,8 +978,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgStairs.lua",
-      "bytes": 12931,
-      "sha256": "b75c2f7f0f5b17e480eb1f2dcfa5979292de89b739d737c8d171464915e039c9"
+      "bytes": 15068,
+      "sha256": "e29cf928f468add17b53e1749c5fb1dfa54123f97a2ebc311efab4d165c42dca"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgTowerNative.lua",
@@ -1008,8 +1043,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/SeviiPurpleProfiles.lua",
-      "bytes": 220068,
-      "sha256": "471ee54d24007f24352c97087945b040099f78673a54870aae3f9b1653dc909c"
+      "bytes": 220157,
+      "sha256": "45bbf11acd69b2ca4d1bb41415a2dd0bfa86b2b9aa53617bfafb0a81c1d4454e"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/SilphProfiles.lua",
@@ -1038,18 +1073,173 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/VermilionHouseProfiles.lua",
-      "bytes": 1984182,
-      "sha256": "f23c77f2853da82518f8e62fa7f325b8988f51905a31bea84cd1a48958007266"
+      "bytes": 2506461,
+      "sha256": "300598fe8aba47f0bdb76960fa51dd5dc4f582ddbfb2fa36a29c8f0fa4034ce2"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/BikeShopWall.lua",
+      "bytes": 1365,
+      "sha256": "ef0f5a5289e40f205479e255d15d126145c2402126bd99596d990b8dee95a100"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/Ceiling.lua",
-      "bytes": 53568,
-      "sha256": "5cb74ac56f133a300419f6e24861c38eabc70de53b0cffd8284f16f76c61d1b8"
+      "bytes": 57521,
+      "sha256": "00456b8d030f1697e9f39120299e282429e25bf6055ded0b3e1ecade9729a921"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CeladonFlowers.lua",
+      "bytes": 23078,
+      "sha256": "a15b321bf2ab0e91a80c6e14009b382882a5740368d12c4807df512e8f49e264"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CeladonGym.lua",
+      "bytes": 385573,
+      "sha256": "77c2b132068a6caf73ecdd0bb935f9c567892318b367eb060bb85cf31f954281"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CeladonStatues.lua",
+      "bytes": 72681,
+      "sha256": "3c81a1d68d69886fb9a16f4778ad8497a730a418ae0f1feb0fa935a8c5de601e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CeladonTrees.lua",
+      "bytes": 47866,
+      "sha256": "628f436231f4967d63774f4fcae040780367cdeb662ad84065fb71bd18b0bbfa"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CeruleanGymWall.lua",
+      "bytes": 1285,
+      "sha256": "6ed1e11971e8e431f872ae27bb8cf559ed076b995c641fcd40d0969b21c5e753"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ChampionArena.lua",
+      "bytes": 1427307,
+      "sha256": "74802fea44d3704899dacb4b20ee0d67ad60e5a50f5d98edb7287b57ae025d52"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CinnabarGym.lua",
+      "bytes": 601677,
+      "sha256": "59e668c9696996f6e924f846b56bc331465de6aa38b513fd361824b89d074aaf"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CinnabarLabWall.lua",
+      "bytes": 3025,
+      "sha256": "3be1914ba25e9d04b7ccd49bd423e97e31d2db7eea866d0c9e604b97f89ca116"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CinnabarStatues.lua",
+      "bytes": 72683,
+      "sha256": "6cd7fe3d4d50482924286c596b61a831abb3021f16efb6656c7924542e3d5d25"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ColosseumWall.lua",
+      "bytes": 956,
+      "sha256": "be88065250670b2c34f5a9a6e8bf07f998b9321519d7e29f0c3faa999bb6de81"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CondoNativePlants.lua",
+      "bytes": 5315,
+      "sha256": "756e3d0df2dbb44805e3b8d93e00e75914fdbc21128cd149fb12d6eb55a1b164"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/CondoWall.lua",
+      "bytes": 2436,
+      "sha256": "33cec8d58f80066cb1bbced03640aaed663bf3807d7ee55b264ebd75a48f48ee"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/DepartmentWall.lua",
+      "bytes": 4480,
+      "sha256": "7feeb7917202e4d313e688c78143cfe4b0ec7fbb2f6961356ecd89f508be2fd1"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/Doors.lua",
-      "bytes": 31300,
-      "sha256": "d91a315f13dca8ca162cb419c43c3768d77caf2ea61df8e98fc2207919acf9fe"
+      "bytes": 34317,
+      "sha256": "e1d9c9bf9a4455ba9f3c994413932336b9679252d4e3dc70d459fea2e8b3c369"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ElevatorWall.lua",
+      "bytes": 2895,
+      "sha256": "670d2ac3182174c6894f24e5fca2318a347d158435ff7a23e4a79633e4c0ed54"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/FightingDojo.lua",
+      "bytes": 517189,
+      "sha256": "227fe09dea5c2f827f72af3ef421db672c3b6b52cf6b8f7501ba2fa6bcc12fd7"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/FourIslandDayCare.lua",
+      "bytes": 421434,
+      "sha256": "9ffa8d28613f69eb4588835f95baa3cde6fbab115885cc44a95a139b56e2a772"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/FuchsiaGym.lua",
+      "bytes": 1299930,
+      "sha256": "870af62ef5af2a20dc50c011553486e1ff1155e1d26cb9c5cb53de8f3b97ea11"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/FuchsiaStatues.lua",
+      "bytes": 72682,
+      "sha256": "94caabcfa02b4a6ebaa043d0e95b6dca0fca04186323ef1cb6a81a2bd5c11e07"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/GameCornerWall.lua",
+      "bytes": 1924,
+      "sha256": "8c4575d87396c3f463623e584da24c9ef8501a69f6a88f1a3199d8d684eaee14"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/GatePassageWall.lua",
+      "bytes": 6477,
+      "sha256": "8187dc465cc6baf2b6eccc116cf3166c4751bd131efb29ea67c513b345fe352b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/HallRecorder.lua",
+      "bytes": 1236319,
+      "sha256": "2777f075119e2af04799ca4e929b7a4767c65272595bbf1cd1be4a62b966a594"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/HospitalityWall.lua",
+      "bytes": 2651,
+      "sha256": "2f88cea72ee10d59edc6116193065c3e9fb8a98bbe37f57db95b8fec2e0604b1"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/HouseDamagedPlants.lua",
+      "bytes": 5777,
+      "sha256": "395873f7b57448fea14a0549f4ac53ec8ac30a714b0c78bb320c6c127fe91788"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/HouseDamagedWall.lua",
+      "bytes": 5625,
+      "sha256": "7cf4eb8b2b925d903e8d3e1646f3ceb48571047d7e248678755f096b813d3967"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/HouseNativePlants.lua",
+      "bytes": 3777,
+      "sha256": "03b37ce1ac3a042b215195066ebcceeb915e896f750e8190c86fe584ef27bbf7"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/HouseRearPassage.lua",
+      "bytes": 4481,
+      "sha256": "7d7a8f227efbea0d533e42cc6abf55bdf7d6a8d239aacce2184044b2ffd2d637"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/IndigoLobby.lua",
+      "bytes": 1390672,
+      "sha256": "56303e3713e737ff3c9bb520be4a50603727c0dafecea817da271068fda4380c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/IndigoRuntime.lua",
+      "bytes": 1850,
+      "sha256": "7904bb39988eca64a7485ce3f54153738afbc4037e9c27fb9e6fbe3e666bfcad"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/IndigoStatues.lua",
+      "bytes": 72744,
+      "sha256": "d4405a9b2ad07991495c4c7b17e4addcbbcc109ea20425c4ef1bdde76c501ea4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/InteriorPlanterPalette.lua",
+      "bytes": 2462,
+      "sha256": "dc3b9fffe348db824f22b1803ab018d5ce33a2c49bcf70ba9b06749d7c6bd53d"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/Kit.lua",
@@ -1057,9 +1247,64 @@
       "sha256": "0819f4420a096bf3a46612dd74a7f56ce74a87b63c2ae6fe59ab239133edee8d"
     },
     {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/LanceArena.lua",
+      "bytes": 413198,
+      "sha256": "5f6ad5ada73c730a0b05672b05d8e231df8b4823be5d2ba7ef4decaa43e4f85e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/LanceStatues.lua",
+      "bytes": 72741,
+      "sha256": "80e37f9a924a5ea840ad9b53a4fa3724d7606336ae6f484208e8f862bada309f"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/LeagueArena.lua",
+      "bytes": 1981107,
+      "sha256": "a602d4c337f7708904191a0c5f442864ce13184daf33f30c4a0f2d5c44fa5d69"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/LinkRoomWall.lua",
+      "bytes": 1635,
+      "sha256": "3c16761c960001ad3ccef2737c5fe466adb25123a090a7d94caef370d123deb2"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/MansionStairs.lua",
+      "bytes": 4515,
+      "sha256": "d159c0eaa98132f2afe3214d2fbfa363b483f753f82fa2ec0be9dbe905ab496a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/OneIslandLobby.lua",
+      "bytes": 1672882,
+      "sha256": "092541021f20701695b91d81aa65b31552fd30066cb62478529ab947028b453d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/OneIslandRuntime.lua",
+      "bytes": 2236,
+      "sha256": "7afe4952c50e04e1b4d7e8318476ff9a3898fdfd9e5efeef7e4d09cf3088fd48"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/PokemonTowerStairs.lua",
+      "bytes": 5003,
+      "sha256": "db72999cf6057536e38af60cf12df43c3491be3d2166dab7c3c4e76bce3f0e9d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/PowerPlant.lua",
+      "bytes": 2337846,
+      "sha256": "522122cb633bf81977555290371ef2da6d7a7e4007d19fdc6fcd81bf9d67249e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/PowerPlantRuntime.lua",
+      "bytes": 2147,
+      "sha256": "dfa44cc06c6bb7dd3cd0d2ac60de32ee2be3afcd552a1c67dff2aadc360502d3"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ProjectedWallpaper.lua",
+      "bytes": 2245,
+      "sha256": "033dd7bc346fd751a09c16bb70eec07d306a262041b5bfc70d7f10351cc8647f"
+    },
+    {
       "path": "FRLG_VOXEL/lib/mesh/interiors/PropFix.lua",
-      "bytes": 48837,
-      "sha256": "67bcf50cf48055e89c5ce2a1c1af7c019fd6746b61362eb545f310023c50af72"
+      "bytes": 58013,
+      "sha256": "c7193ff0521c9dcd9f2ae679a76ade601a388c8a7ddc41df102134062f75be1d"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/PropTypes.lua",
@@ -1067,29 +1312,499 @@
       "sha256": "16752264a330a02cc7354eb0f07f2b852f1f5cb7a5b91c0ea43c680be0e8b510"
     },
     {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketDividerBacks.lua",
+      "bytes": 2058,
+      "sha256": "a7119940b698bbbc3eaadcdbc46a152932b39ff8298210da43dacf523fc3152d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketDividerTops.lua",
+      "bytes": 866,
+      "sha256": "f1663c0f83e80c7dc29550dccf97f3097220daa72c669ad92031c1a5a958e56b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketFixtures.lua",
+      "bytes": 15675,
+      "sha256": "0d5fb403041509c2128de20dbef78130d14f1cc4778164254471643643ceab55"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketFloorEnds.lua",
+      "bytes": 399,
+      "sha256": "1d1f612185e62e1e983ecfa3b9445be95b0e3af7d1acb3187a35059443e5f986"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketPassageSurfaces.lua",
+      "bytes": 4337,
+      "sha256": "92bd7fe4a529679b2110efd19c0ea075d78ece86c40aecbf0909635c25d5bc47"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketWallJoins.lua",
+      "bytes": 432,
+      "sha256": "dd498fb28652e77822d4d97a486bcc6821c079bfd059058a1da4f3dca40e409d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/RocketWarehouse.lua",
+      "bytes": 1298716,
+      "sha256": "1b648c93b6443ae5f215e8090c6732ddfdfbde793af74de2eddfbb3984335724"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route11Doors.lua",
+      "bytes": 2054,
+      "sha256": "e629aea4d5885077ba0130d08b17794499445d2bfb226e5f254c5634076e3989"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route11NativePlants.lua",
+      "bytes": 8378,
+      "sha256": "459a1b99faae80aee81fc367b6c813628661ea662e930f1c72ef8782a35f8537"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route11Stairs.lua",
+      "bytes": 6711,
+      "sha256": "265afa915968ba1b98b7f22691a9b298ca30f10cc3aebbb023c0b416875ba12b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route12Gate.lua",
+      "bytes": 3902,
+      "sha256": "fb29ec74aaca0453dfd57d3a671abc6b307797214f6761fe960e1dbd94344757"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route22Hall.lua",
+      "bytes": 1037724,
+      "sha256": "18a8db79c9dfd3da64ea7680e9a02a5ef410365b96152522d53fc95f56565f3b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route22Runtime.lua",
+      "bytes": 2194,
+      "sha256": "f655c542eecea73dbd9d71e5e59a490a61cb51305b87c12d5a3d19aaa3387975"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route22Statues.lua",
+      "bytes": 72816,
+      "sha256": "109f9f50ea43c7fe0c6ec73b73896abbba784b662096a3e95799d161f67aef2c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/Route2Gate.lua",
+      "bytes": 2307,
+      "sha256": "32a066b9bcf15b5d914e82e26cda50a8b33d6589ae4692f1d88bddde4704730b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SafariNativePlants.lua",
+      "bytes": 11282,
+      "sha256": "5e338828f3069b808e85073357823e5da68fdcd787e6cb9211629fc29f3b9c7c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SafariServiceWall.lua",
+      "bytes": 1395,
+      "sha256": "dd8c4d37bc09c5a4c1948ddd0e98bf9d7eae01afee4ee5872705ace504b52df4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SaffronGym.lua",
+      "bytes": 3708858,
+      "sha256": "45c717c5cfd5d863d38894c64309b022eb108b67dd341564b2a0b8ea3cf79743"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SaffronStatues.lua",
+      "bytes": 72683,
+      "sha256": "bd89e82a748c874cdbb4d90ead1ea00a6ef5e9bb29b7ce7503d24f8316db8d27"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SchoolNativePlants.lua",
+      "bytes": 5383,
+      "sha256": "4ea080d4e38bfe0708d13c78c7f22cee1d14c20fae10b9dd7dce66c3b75d0fd6"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SeaCottageWall.lua",
+      "bytes": 1503,
+      "sha256": "dbd0b38a2183ad7d6bb800e3ad5d40b895f98a403132ba681833e63f3d262d7f"
+    },
+    {
       "path": "FRLG_VOXEL/lib/mesh/interiors/SectionMap.lua",
       "bytes": 12545,
       "sha256": "0314016cd815f81d279e0d0fdcd433412557e2d10d55d1e37d8ca8bf17e4f541"
     },
     {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SevenIslandBackRoom.lua",
+      "bytes": 612708,
+      "sha256": "a2784462484526653ecd0a791e6a7d6011f4fde7d0d2704fd9384ed497bc6cab"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SevenIslandBackRoomRuntime.lua",
+      "bytes": 1997,
+      "sha256": "1a6c9f0d901d3859c603060d238a5738ab65e652c0e0c32b25de3b6badefa0ed"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ShipCabin.lua",
+      "bytes": 2246,
+      "sha256": "a0409dc21d5aac5ee0972011e69e6442a6d46cefcc0e433f074e7661aaa96015"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ShipKitchen.lua",
+      "bytes": 1290,
+      "sha256": "94935ac1059549d8acbf9efc2f789315ff28e8151cf3c08f1ba9223d86dc4b0c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ShipStairs.lua",
+      "bytes": 8466,
+      "sha256": "05f992ac51d5118d7bd6c9cfe2befc1176ce9016a0ab19b37a6122ee882cc90e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphCapFaces.lua",
+      "bytes": 9385,
+      "sha256": "6c8ac0da7f96ab0bb014c514834d6d62ab826c3aec3f086d6e9a47ba8db3d394"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphDividerRims.lua",
+      "bytes": 1527,
+      "sha256": "93070a735cfa4e73d02cc71c67d8d9eb68731fd8a45562de2167876d997c3394"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphDividerWallpaper.lua",
+      "bytes": 4864,
+      "sha256": "6b417046aeefc163324b4978b190bd8df110cce27c64de8813a7c41b63f77e21"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphExecutiveOffice.lua",
+      "bytes": 58874,
+      "sha256": "b693f64e46708f676e8b0ee49043c8a94987e54acac46da18a6af9978660d7c0"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphFourthDivider.lua",
+      "bytes": 17008,
+      "sha256": "b723f17bc0dbecf2caedcbfb84b75b6b1a264a50830481a1640b768f2cd41112"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphFrontPlanes.lua",
+      "bytes": 1599,
+      "sha256": "357a28c2f01877c77841074af4a60e94ef00ea389fd4ffe2a4aa46c43ce36e82"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphLobby.lua",
+      "bytes": 2584297,
+      "sha256": "2385f372d659282154bf9ab565c8f653888239c444acb8ec809d7efd28deb520"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphLobbyRuntime.lua",
+      "bytes": 2172,
+      "sha256": "7ca53e4fdc3ec29a80a77b8e13ccfa1de8f45a9eb3382e593abaa2f2db7a3d36"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphOfficeFixtures.lua",
+      "bytes": 7014,
+      "sha256": "679a22ef7e134d817c6d24251638ac9ebc7347f34a3fdc849bd0c636a47a68b7"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphOfficeReturns.lua",
+      "bytes": 13876,
+      "sha256": "de9287fb94bb2a324803869eaa517b232da1171c471c880338c79c9ec4d6edcf"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphOfficeSeams.lua",
+      "bytes": 1122,
+      "sha256": "7daebfab5afef3476b71dff4445be47215f4937a4b1659237731320556b917be"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphOfficeStairs.lua",
+      "bytes": 5606,
+      "sha256": "9c984341809089db6f37930d1c7b4f1aa572a3214a124a6f8a6d049c6dedf062"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphReceptionSurface.lua",
+      "bytes": 440,
+      "sha256": "eade72fd5515d212bbe22ecaaa63c60b9be1c08d9754be5389abc5c29f6ec50f"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphSeventhJoin.lua",
+      "bytes": 3231,
+      "sha256": "1cff7dc3ba25a963b680bff03602a8eeff71ffeb8a79bee709314332b4dcd95b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphSouthJoins.lua",
+      "bytes": 29744,
+      "sha256": "8f19a8c3c71e644232fe961c09b6a14f08e5bbba166b8093098a687a2980f944"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphSouthWallpaper.lua",
+      "bytes": 2537,
+      "sha256": "69d4e7a484f5dde1ff9e73cc1721acac3af46f547da3964f373f5d1cc81293de"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphThirdDivider.lua",
+      "bytes": 3080,
+      "sha256": "20dcfbd35c74945dc66e45ec8844823814d37924d197c311583ffbadcb4fa4c4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphThirdFloor.lua",
+      "bytes": 11734,
+      "sha256": "a047736d3fceb56580145c89b3d215e0ad6c4662bceba61de52ce3fb068a3b7c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphUpperDetail.lua",
+      "bytes": 15650,
+      "sha256": "350bf6bfb2931848323a7e94a15917aef6bd7ed3bc58bcb4f717a28e1ccfde81"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphUpperOffice.lua",
+      "bytes": 44685,
+      "sha256": "8b81ce15b9560973d01e4b114f79fffd7f724bd4966fd1beda64111287ee059b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/SilphUpperTrim.lua",
+      "bytes": 12077,
+      "sha256": "c2c7b8d888dd47150526f467ac80b1347d914188a38fb30104ed1f35c54af301"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/StandardPCReplacement.lua",
+      "bytes": 4610,
+      "sha256": "70837b55134cc06a861fc8d61be5bab41f2e08df4a2fa217188618accdc9d5e8"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/StandardPCSites.lua",
+      "bytes": 7285,
+      "sha256": "2269a830b5dbcd351bfe39268f07eb22ada3924caf5e36235764ba41644a2bda"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/StandardSilphPC.lua",
+      "bytes": 14516,
+      "sha256": "1f9a7447079a15771a191b97ce271ec930cb0b9802b094371d31bdedb5fb1eb5"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerFanClub.lua",
+      "bytes": 4583139,
+      "sha256": "77400ad2e1fc7b399322c694afd495e46add6c15c077d9912a1522efe32886df"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerFanClubRuntime.lua",
+      "bytes": 2147,
+      "sha256": "f0fde143b94739dcd245850cb099c8180a01a964c7befc59216158fc7136c171"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle1F.lua",
+      "bytes": 939258,
+      "sha256": "9cfdb05963688953ae29b111371d8983683e4a2df4133a8390360efc2fe6585a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle1FDoubles.lua",
+      "bytes": 930852,
+      "sha256": "de27ae57f04d411fc0e330658d29b0dc5783e3cd3e85d33ce0ff662fffbb32fd"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle1FKnockout.lua",
+      "bytes": 1054292,
+      "sha256": "3e86bf86f0ca81a5923c27ad8d6aa6975479ef8becbc30aec0eb9aaf2cfd309f"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle1FRuntime.lua",
+      "bytes": 11218,
+      "sha256": "faa8e23097a34fdb16470fbb42b7c2675d6ae1ca231bb9324b27451901d4c7c3"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle2F.lua",
+      "bytes": 14834,
+      "sha256": "643a3067ce88800832e87444418787b2c57cf40dd04cd8d5c9f68c350ccfa127"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle2FDoubles.lua",
+      "bytes": 77,
+      "sha256": "7acae2803060e6af527ecf7e7cc846afabde3af58801bdcc77891e9ce1158ad4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle2FKnockout.lua",
+      "bytes": 78,
+      "sha256": "017b3a63524ab94e89425721dc2b2a3b9dd312c50b9864a77fbdf5cb62d86abb"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle2FRuntime.lua",
+      "bytes": 11272,
+      "sha256": "bc3aeee09102c50723043eb272fe2e42121188cfab2764259ccc06264513e349"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle3F.lua",
+      "bytes": 10796,
+      "sha256": "1c5db5a2a100cf54d40bdb5342229559833562cd159e78ae4b6c56d6dad7b147"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle3FDoubles.lua",
+      "bytes": 77,
+      "sha256": "1a095f9cd18960c68cfc1bbd19dbcae1359c2ee8ca741367a1f9713c56d63863"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle3FKnockout.lua",
+      "bytes": 78,
+      "sha256": "939fc02fe7f8c14781f3e787679b91c9cd0b4ea9cfa8c77e1102a369086c68bf"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle3FRuntime.lua",
+      "bytes": 11347,
+      "sha256": "84ecc4fd4c51ebbcf02c1c22d053d53dd52a40aa004fb545c83c0a1f22bdeaea"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle4F.lua",
+      "bytes": 18187,
+      "sha256": "067b20390655ad63f391f30c4172be28c3d4d0eec79d58dfdc3ad11d3e8e7be5"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle4FDoubles.lua",
+      "bytes": 77,
+      "sha256": "0b4f3f30561d847ec6e9d0c3a031892f4c0328ff44b48aff52db9ae89e210d91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle4FKnockout.lua",
+      "bytes": 78,
+      "sha256": "efb62542716bcb015137aa488484e1ab1da416b5688dbe1a3705ca459aa99073"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle4FRuntime.lua",
+      "bytes": 12805,
+      "sha256": "a21ef8787ff55a833f77de0467157dbd3023e35bd737015e3f426803ca19cbe1"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle5F.lua",
+      "bytes": 25988,
+      "sha256": "507710abfbdc78a1a1193f3095116bb5fd4e7cc1221e47291e0e1e90380f1fb5"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle5FDoubles.lua",
+      "bytes": 77,
+      "sha256": "0b4f3f30561d847ec6e9d0c3a031892f4c0328ff44b48aff52db9ae89e210d91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle5FKnockout.lua",
+      "bytes": 78,
+      "sha256": "efb62542716bcb015137aa488484e1ab1da416b5688dbe1a3705ca459aa99073"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle5FRuntime.lua",
+      "bytes": 13211,
+      "sha256": "f1b773d5711251d0d54021de0917a840990fbbf5d963746f885e344c2a3d7824"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle6F.lua",
+      "bytes": 48529,
+      "sha256": "dfd771f36dc710601b483fb35ecc6d4e906053fcdafeef84fa20237f1554bde8"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle6FDoubles.lua",
+      "bytes": 77,
+      "sha256": "0b4f3f30561d847ec6e9d0c3a031892f4c0328ff44b48aff52db9ae89e210d91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle6FKnockout.lua",
+      "bytes": 78,
+      "sha256": "efb62542716bcb015137aa488484e1ab1da416b5688dbe1a3705ca459aa99073"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle6FRuntime.lua",
+      "bytes": 13578,
+      "sha256": "5f7a47e174b9878768b7bccb7920c338aaf7e00eb736f71873670692463e63d1"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle7F.lua",
+      "bytes": 56330,
+      "sha256": "59ffe4833ff1888efbc8a776b0974478a0aa2cd12d93d942b0491a2d6f2248f9"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle7FDoubles.lua",
+      "bytes": 77,
+      "sha256": "0b4f3f30561d847ec6e9d0c3a031892f4c0328ff44b48aff52db9ae89e210d91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle7FKnockout.lua",
+      "bytes": 78,
+      "sha256": "efb62542716bcb015137aa488484e1ab1da416b5688dbe1a3705ca459aa99073"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle7FRuntime.lua",
+      "bytes": 13984,
+      "sha256": "e7a8c58fbb80e4e5e262fd94733e9ad350a06a2e5c628bd83dc88e9acd76ac02"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle8F.lua",
+      "bytes": 62838,
+      "sha256": "30eecdd3f37f6744a43da31f032d9c8169516c4c0cd71b7a1382fa2949a752f9"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle8FDoubles.lua",
+      "bytes": 77,
+      "sha256": "0b4f3f30561d847ec6e9d0c3a031892f4c0328ff44b48aff52db9ae89e210d91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle8FKnockout.lua",
+      "bytes": 78,
+      "sha256": "efb62542716bcb015137aa488484e1ab1da416b5688dbe1a3705ca459aa99073"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerBattle8FRuntime.lua",
+      "bytes": 14392,
+      "sha256": "8e2b50a7a1ae540afdf9e12f1bd433ca74474f72066a8fab917185faaf1cda59"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerLobby.lua",
+      "bytes": 3325205,
+      "sha256": "304fae48e17439c22bae88891393edc21b4d74872666f07a15b8ba10f2fc11be"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/TrainerTowerLobbyRuntime.lua",
+      "bytes": 2217,
+      "sha256": "2fe635d6a304abb7ea5ce859d5a9360fdecafa4a6357a3ad75e2607c07f32af7"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/UndergroundNativePlants.lua",
+      "bytes": 4885,
+      "sha256": "7932b289f5a9eb74aa735b2857dc24b37b15c7c9df795e9b19b721215c27ed10"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/UndergroundTunnel.lua",
+      "bytes": 7095,
+      "sha256": "a52003d7b2131ec8f3102184646f41a5ad21a21076a817387e6b71c2bfb10731"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ViridianGym.lua",
+      "bytes": 506224,
+      "sha256": "935e43136da7725b829ce12293e5d982d16b7c1cc2ed0b39097c4c4e6bcf95b1"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/ViridianStatues.lua",
+      "bytes": 72683,
+      "sha256": "1649f8b74af31885d65d1f6437a43491f267bf1d18cc8d21f2b846ceb858fdbc"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/WallPlanes.lua",
+      "bytes": 42684,
+      "sha256": "a6702e125a15954fe550e9e74ac871f353716124b8c0b95bbc8d0832dc4a620b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/WirelessUnionRoom.lua",
+      "bytes": 231417,
+      "sha256": "b20c7240bc7a9b663da11eb13ab325f3852a447069b06a870b17337214bcbe73"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/WirelessUnionRoomRuntime.lua",
+      "bytes": 2451,
+      "sha256": "89936fc57c79c603148e23346bb37dfbf56d3248f72b5155ba5a67602f766f6b"
+    },
+    {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Bed.lua",
-      "bytes": 13663,
-      "sha256": "b43f42054ddc9530d488f997cbe287761f2cf5bbd5af00f6248294431b6ec50c"
+      "bytes": 16031,
+      "sha256": "ad27b2303a7f193af231188f4857ac8a04b5cee3b5f21f36a54dca113a62d932"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/BikeShopFixtures.lua",
+      "bytes": 315808,
+      "sha256": "012c94ef53c94fcacec82bb2ae95ee7b508fbe2c6e422fd205c105471b654f54"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Bin.lua",
-      "bytes": 6543,
-      "sha256": "0ece365584884bfc9dabbdef18bc25f95763b92f9941a18670a680f38a2836f9"
+      "bytes": 6804,
+      "sha256": "79ddc15e7a961c6560aff0c4649710f212da31ecd38cfc8b0b4e6669760c5d91"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Bookshelf.lua",
-      "bytes": 12714,
-      "sha256": "6c4fdba77fc8d3ae0212e55b04e54c24dd2a6a2c5b02f9b7b8a5b058e4f7530d"
+      "bytes": 16389,
+      "sha256": "b3dd95d37c124a81639a4a4434c2bf750da3405fe6ef4146925908d6afd151b8"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Cabinet.lua",
-      "bytes": 10981,
-      "sha256": "1304bb5b563c5eb5ed045ec550ed0760f154adaa204573ee509ddc6cb3237bc6"
+      "bytes": 13811,
+      "sha256": "0f978e8d0b7131995cd1914c2c0f82c65f546bf3aa6642fe09cc8b190ccbd520"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/CableClub.lua",
@@ -1097,49 +1812,289 @@
       "sha256": "de468400b7ff8741299f3039790eb84fca0b906409dcaf96a18bcecf8991ac80"
     },
     {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CenterCounterFlowers.lua",
+      "bytes": 2343,
+      "sha256": "d6ff80f32986bbf4782f078514869d3b5d98002a8e754faa6d5579f3486b64b2"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CenterLinkDesk.lua",
+      "bytes": 30309,
+      "sha256": "2b89bb4946b3a3ac611cadf6ec6a9f4c59baab4bd50619fb8fbd98f4158e42f0"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CenterNativePlant.lua",
+      "bytes": 4179,
+      "sha256": "b11bd7187c8dce89a0175465c423a86790235839006126967d57d85956a2a3b4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CeruleanPoolData.lua",
+      "bytes": 5589,
+      "sha256": "092d5903c35f2a60250a635637c2e4fb184a726de625711c8126757e432bf835"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CeruleanPoolFixtures.lua",
+      "bytes": 6658,
+      "sha256": "fea68e932813956bf8f86129ee20a3f785374fa6198e5da55f83497aa57efe2c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CinnabarLabFixtures.lua",
+      "bytes": 21128,
+      "sha256": "727a7474d62a013a2908bd32b7a798328ffb2406b7d750642a246e8ba2c8675e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CinnabarLabFurniture.lua",
+      "bytes": 10314,
+      "sha256": "866f55c4ca32e3332eaa73a32516df2e0d2db0f474075c222c6ec4ba375d9d86"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CinnabarLabRecipes.lua",
+      "bytes": 25714,
+      "sha256": "f75ddd6285fe1590341ea53a1d112d3af76232d74dde63e06c93ffff9f6d9417"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Condo1Fixtures.lua",
+      "bytes": 36158,
+      "sha256": "95c445dd827a8d061f903859007e32019908c746cba556aecdb85b75e5cccd57"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Condo3Fixtures.lua",
+      "bytes": 314150,
+      "sha256": "8a3fea96d9223b060567f9661c426edfada72cb2eeb12ab3fafaddb47777dd3c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/CondoSeats.lua",
+      "bytes": 3219,
+      "sha256": "958d901905b1776d3439c5809e4b79fa3ca9651c51806a494545bc98f0b7fda1"
+    },
+    {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Counter.lua",
-      "bytes": 15290,
-      "sha256": "d7ead8a4732b4373b4ba55661692ad2b1b3b467b5c49e41b94853792e89f3d38"
+      "bytes": 17310,
+      "sha256": "6fba3d2b4ce836bd68152e7d629a96575e8be14db755e05b4a7c9058f07cdb68"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Crate.lua",
-      "bytes": 20714,
-      "sha256": "921c94bff050400aefb5aae4c84da59425d39d3b8e17762a099036827e3db2b6"
+      "bytes": 20882,
+      "sha256": "84bba2030f6f5d92d17aed975698bafb70d623bb9438edb93ea8db6cfb93c530"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/DayCareFixtures.lua",
+      "bytes": 49146,
+      "sha256": "4a290a8f12c9f9e9624db096191652864b953f81c9563c54118efa69232a320f"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/DayCarePlanters.lua",
+      "bytes": 16420,
+      "sha256": "965812d6e5d4b636c62cffc7eecbf470a6448ac3ef514582509b72396f2d48b6"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/DaycareMiniShrub.lua",
+      "bytes": 25456,
+      "sha256": "6b01654947ba7ebc4d5a09875c1bc4fb8c3e254d38e7ce005359f672012e75da"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department1Fixtures.lua",
+      "bytes": 85011,
+      "sha256": "25fa0c9549d3171b9f18f05e712b0fb0eef300320cafafe5eefb0990d2dea728"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department1Furniture.lua",
+      "bytes": 16770,
+      "sha256": "b95bd122eb184fb0cee55f317c3bb28e25895d07b2a5d3ecc4a7cc9f8ae546cd"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department2Fixtures.lua",
+      "bytes": 350014,
+      "sha256": "562e07ac21bf735b9066978807b0b863555d46bd6116662c269520295002dc96"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department2Furniture.lua",
+      "bytes": 7330,
+      "sha256": "7d8f690bb10b142b9767df2bd5351417836a8b69c414f947b0d8684e3a0cbf91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department3Fixtures.lua",
+      "bytes": 138731,
+      "sha256": "071fcfeb10ad2f3cc3bb60dd03e2dc84bdd877f55888226413f617024c4732fa"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department3Furniture.lua",
+      "bytes": 22741,
+      "sha256": "5e5e0b4f6caad92b46efafc38832d88e41861b1996038d2875b0c67e06bfbed9"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department4Fixtures.lua",
+      "bytes": 190671,
+      "sha256": "5707833b27fd1b28b174b536ba462b6ad726702014e1cb5a224b9cba9e620d6a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department4Furniture.lua",
+      "bytes": 12421,
+      "sha256": "da04dd5b086ff61db52bfc452843ba8c46e9023a7ca07e43b000f1e714b5fb54"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department5Fixtures.lua",
+      "bytes": 288641,
+      "sha256": "a5df4ba48934fba8515bd9aa4911c61a14ee5b6e11b97ec66adf525d5c2d4b3a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Department5Furniture.lua",
+      "bytes": 7245,
+      "sha256": "1a7104bec63772bdc382a7daec9d99b729dc0170afa9ba87ce18b6a68a443200"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Desk.lua",
-      "bytes": 17482,
-      "sha256": "8424f9c21e4d960d0b2ecc1376b951034cae40c57d974c727983f75857c259c1"
+      "bytes": 25944,
+      "sha256": "ed58e644f09ee06e292659376924d6dbd669c3d708a2d651c28c53f5153e270f"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/FanClubMiniShrub.lua",
+      "bytes": 25410,
+      "sha256": "2d20d35f553b3be04a04b717e863c22b36572076523943ac02a24a42b7c36f7d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/FanClubPlanters.lua",
+      "bytes": 17187,
+      "sha256": "5e3b9ca0ceb1cc3732600d3521059e92c77e0e80f4b184cd5300f9feda9badc7"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/FanClubSeats.lua",
+      "bytes": 8959,
+      "sha256": "961962a0a70ac43cb9f344f0b2d8dd48ae67acc750b91b7d72238a68cfcc7c1d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/FurnitureForm.lua",
+      "bytes": 41887,
+      "sha256": "1c6d35fb26020c18c2c3b1b211de755aad51f67724601b50fa1232709a3755b8"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/GameCorner.lua",
-      "bytes": 16163,
-      "sha256": "f1f3a203dca15e4c3908ea98b4562fceb1b6e54eaa1fad90d60a1bd2f07a691c"
+      "bytes": 16704,
+      "sha256": "1f108304f20e92e44c83af2b8d1b10ab895534f05c4262910aa801d294b47862"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/GameCornerFixtures.lua",
+      "bytes": 15561,
+      "sha256": "34d0b99611525f9c5c1305e8915c5ffa222da349c51470796e0abca8a40270b4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/GameCornerStools.lua",
+      "bytes": 2113,
+      "sha256": "04cfa40d046a9222784015302e2525c480ffa7159f63469ee26c71fd49db20f4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/GateDividers.lua",
+      "bytes": 7769,
+      "sha256": "1434ebb17e8147d07e0ab806a225af0d7b91b6028f92925517a8006ff3e224f1"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Grave.lua",
-      "bytes": 8606,
-      "sha256": "2eae9f90aea141697b257c3c1deefcb6e959f625562020cd4bba49f4b275f8a8"
+      "bytes": 12799,
+      "sha256": "3d1449809ffe559086fa31c4b28981763d87f980cee8dbeb51965aebc2ecf80f"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Healer.lua",
-      "bytes": 9836,
-      "sha256": "198a3fc677d6294b47eef42245f0a78134b492a4ba3a7a921f2eb03742460677"
+      "bytes": 10730,
+      "sha256": "9fa3dba932409e2739298bb7d91d1b5217c2df0c61a9282365565a88130d543e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/InteriorApplianceProfile.lua",
+      "bytes": 719989,
+      "sha256": "fd79405914ec088a116e1937b6c51fafce0a4548539b600981ca3ce59ce45775"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/InteriorFurnitureProfile.lua",
+      "bytes": 686677,
+      "sha256": "fbc90abfdb78ec4ed343aa4c61326c643d97475598b694400cfdf743ff08a56d"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Kitchen.lua",
-      "bytes": 13940,
-      "sha256": "fa41f9089d9fb228a1e953fde78c2e88ec94467c63a73c5d7cecce8626cc9e1a"
+      "bytes": 17025,
+      "sha256": "c1d2659797b017ed46347b24a35de89f8e68a7f2805a539315ef827fb6bf30e9"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Machine.lua",
-      "bytes": 14679,
-      "sha256": "2fed853941bbe8d28733193695cdad5802b641702eb96fda5ece92cbd9882379"
+      "bytes": 15149,
+      "sha256": "01da2d5e013258c138181c5d2dd8f1dcab97eb958aeb395f173c958b7dba2b95"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MartBallModel.lua",
+      "bytes": 1787187,
+      "sha256": "7510da4800a40f4b0b221eb5c82c90ff8f75ffd891776face199cb63681936f2"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MartGreatBallModel.lua",
+      "bytes": 1985256,
+      "sha256": "28b80704426022f5b70e00c25dc630f7abcee70d69ad8ca28813ff3344039952"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/MartShelf.lua",
-      "bytes": 12576,
-      "sha256": "db4f6570ce7f0f1894f1b5fb21dbc61fee74234c2863a3b7fbd15bf3f516d32b"
+      "bytes": 13528,
+      "sha256": "e314bc548027fb647554b37ba98080cbb42ac2d5ba40eb881e55d7a078182a1a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MartUltraBallModel.lua",
+      "bytes": 1936573,
+      "sha256": "2c5bf0a4982136e1dd747ec895d0ec7aa52d606192d0b5af7c2091516733c4f7"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumAerodactyl.lua",
+      "bytes": 134753,
+      "sha256": "70472eedb16bdd82140b827595cca9f4d715c08cc5412f276c0cd6225446019e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumAmberStand.lua",
+      "bytes": 3766,
+      "sha256": "6b0105e9483ac4f68881ad5867cf6b4b4762681019f0a4bce5a23d9f90d0f031"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumAnnex.lua",
+      "bytes": 12146,
+      "sha256": "4d5c7c1f85a73152ea7d84c0818d152ffa8b424416c813dc355c3b823b7889f8"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumBookcases.lua",
+      "bytes": 6404,
+      "sha256": "087777f9cc9f0c2b77f9eace5417f5186b373439c2b47ec92fc51d125e726a95"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumCase.lua",
+      "bytes": 32816,
+      "sha256": "132e306fa399d8977aacdd015b28907cc054b0a50ace335518614cbaf66b6940"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumExhibit.lua",
+      "bytes": 463666,
+      "sha256": "5fd1057ee55d22478ed36732d5b01b59683883b947cb5f07842109fa4345b68d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumFossils.lua",
+      "bytes": 4900,
+      "sha256": "9781d73a598e32e3938751c3278840001f3edb43611fbf2ed5b282efed7f899b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumKabutops.lua",
+      "bytes": 388403,
+      "sha256": "e657309a90c58f176eb91a0bd010d09dd2e428d44622c0a97baa5145f8e87db9"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumStairDivider.lua",
+      "bytes": 4047,
+      "sha256": "19a072b97f3cceacb8490a90eba3e830fc402c76ed106d1bab4bbdb1885c7ba1"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/MuseumStairs.lua",
+      "bytes": 4529,
+      "sha256": "334617c7a1a6e207acf95172f8763971d3c3bbe4f6b84edf6039067e9bc81d71"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/NativeFurnitureSupport.lua",
+      "bytes": 3184,
+      "sha256": "e16ca3c72c5c6214cbb117816796ef57a4b1267fd0c7557ee7627cb3c0c75370"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/NativePot.lua",
+      "bytes": 8405,
+      "sha256": "0d75c177b32e5a5e40b1fa07426bff1b40410fc0ce7aab89608a84fbe8351ba1"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/OneOff.lua",
@@ -1148,13 +2103,28 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/PC.lua",
-      "bytes": 3532,
-      "sha256": "3d7609d83ec506de28d97275cd3adf5cbb4a2b77b97acaefaf176a48b4ebcced"
+      "bytes": 4733,
+      "sha256": "7450dd580923a1f2d556f2c4425d0f6a4389d834473676038e15a2c7c2798880"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/PewterMound.lua",
+      "bytes": 2636,
+      "sha256": "f1293ee1335ea3992e93ae399d4a1f651efd45510428f4956662c169119abdcf"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/PewterRock.lua",
+      "bytes": 13534,
+      "sha256": "8fb7fc3a02f3f299808a183e84fda47c61ca58ea160aa92e081adf7c42254f90"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/PewterStatueVoxels.lua",
+      "bytes": 5682,
+      "sha256": "73734a89e9b4be82e10c01ba4eb93481ca9f2143234b05e61c7050f526097640"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Pillar.lua",
-      "bytes": 6716,
-      "sha256": "7176e8be0692835926745cad45804b23cdf5f1696e8055a94222647257675038"
+      "bytes": 7665,
+      "sha256": "3a7ad722566ae3f49755337f3b90903f1f6ff8e5ec3efe6465f940683b50a27e"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Plant.lua",
@@ -1167,44 +2137,149 @@
       "sha256": "26e6c4f004770975a9b807f12f64f335bcebef0ef826379db41b4a962f7a97b6"
     },
     {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/RecordCornerFixtures.lua",
+      "bytes": 122608,
+      "sha256": "6ec0bd92fe2796b10e656938cae663d245eb6bdeedd76f70714c94692534b55b"
+    },
+    {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Registry.lua",
-      "bytes": 1004,
-      "sha256": "c1fefb03e2b30b8301dc0f4e9a868c160f38bd9762b933b7cee7470c28084ca2"
+      "bytes": 1206,
+      "sha256": "a2f6c54b0586bfbda0f8b39381c97f1f7d5989d18322114aa944769aefc8881d"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Relief.lua",
-      "bytes": 19209,
-      "sha256": "f0fe4d9c0e9cd210c9ebffc6cdb964a3e287efa5f01c125aabeb1d9780407233"
+      "bytes": 23386,
+      "sha256": "ffc2a800560c15acbea75f002243f35b382a25d3c110b951c77d5d4c5ea5c72f"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/RestaurantFixtures.lua",
+      "bytes": 5696,
+      "sha256": "4208214a4c18bf55689014558a871968e4b5db5990f58b38d2e4e09e46623d9b"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/RobbedOpenStorage.lua",
+      "bytes": 9025,
+      "sha256": "4b05cedd97315689b2e4b32183215ffbc2652b028a94c106a6f2391ed6615670"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/RocketComputers.lua",
+      "bytes": 6720,
+      "sha256": "7baf29105f248de5829c69b4dae6e1287c4f1e1a6083c0f3027522afa7b09a06"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/Route11Scopes.lua",
+      "bytes": 3458,
+      "sha256": "9ce048bb43d07ecf1ace6b4789bcee32ff6356d88d2aeaae20ca752ffc966cda"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/SafariFixtures.lua",
+      "bytes": 189404,
+      "sha256": "56c9ac31f226d642a4cddc3f3906373831b4606b875a0df4971be7047f6ac38c"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/SafariSecretFixtures.lua",
+      "bytes": 229114,
+      "sha256": "635c46a2a701bd1146412b9dbf8e1ad5f47a857467aa935734fa4d91da7e1624"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/SafariServiceFixtures.lua",
+      "bytes": 227778,
+      "sha256": "735e2ecb4a18a75396889fcb10e9974cb20692d175b1a65e25c2eb1b5b82d8ef"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/SeaCottageFixtures.lua",
+      "bytes": 154930,
+      "sha256": "42ecf61d3a395ec63db0d1fed169306406f1c7e3b4b9a1a3c8d9d9c0a60f596a"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Seat.lua",
-      "bytes": 11614,
-      "sha256": "4693a0a74840915db87af8519c8a78a097335611e0953d7c497070a510945012"
+      "bytes": 20505,
+      "sha256": "af2315ffe0262ab1f39e729ca17bac0e72ba0c6882da370a58928180091fab2a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/ShipBin.lua",
+      "bytes": 2023,
+      "sha256": "085ee4ec489f68a558b430712fb174e5696db5c815776d2cc8472ea6f6fff4e5"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/ShipKitchenFixtures.lua",
+      "bytes": 4882,
+      "sha256": "f4ca1647e933f10454c86c746b7b17de9914f793d6fde1d1f740bb6b648e560b"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Statue.lua",
-      "bytes": 9601,
-      "sha256": "090176d372052a9770752b40e056c8552cb747e7c0f72f86a0010404ccd1f24e"
+      "bytes": 81960,
+      "sha256": "e7d35c3a26429c37d02c42b5f0de5d335ad38e6dc8b3afeecb6191eabf3c1682"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/TV.lua",
-      "bytes": 7788,
-      "sha256": "719c629b69c8b7b94850c39e537aadb78bc3246eaf2fec13a747420d109e838c"
+      "bytes": 9068,
+      "sha256": "0fb81f1af929317429c99ebcd9bc91ca56bc716090b9445f16ee22c99ee744bb"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Table.lua",
-      "bytes": 6865,
-      "sha256": "03bdd490ef48729684227bd73879568950c365a0f351cbfb789a410895d91572"
+      "bytes": 10609,
+      "sha256": "71a3d2bf8c8ca2a8ff301e22b64466cf42591dfc04b90fd5042c7f26db04db15"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/interiors/props/Telephone.lua",
-      "bytes": 20730,
-      "sha256": "45be295b040f1b9303f0c3e74bbd9379d981267221340141d897224719bf1a21"
+      "bytes": 23049,
+      "sha256": "a6af8e1b5adeff0d2df2708271b493e18a62e752f74c3a3ff4a5f5733cce24fb"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/TowerLobbyCounter.lua",
+      "bytes": 2308,
+      "sha256": "8cd51d0edb0ad4d5a2f26f65d0553622d38ffc5d5300f0cdde476df858dd5543"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/TradeCenterFixtures.lua",
+      "bytes": 92188,
+      "sha256": "996cae9fd98010280bd0167a621da42c2b64984d48f435404b9c49500b5e15b8"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/TrainerTowerPosts.lua",
+      "bytes": 2313,
+      "sha256": "0ad212b30623d07a5debee2e68a508075b60329196f74837a173d39b0544d3e4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/UndergroundEntranceFixtures.lua",
+      "bytes": 27315,
+      "sha256": "a40b2142f9c02358b6a7a556f47886cce156853b9e17407aa5b18f0e058c070d"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/VermilionGymData.lua",
+      "bytes": 935596,
+      "sha256": "3e22a5db8c6d292d272ea54111aa49553b1ba79e845ea1c0ccc93adfc94566d5"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/VermilionGymFixtures.lua",
+      "bytes": 3659,
+      "sha256": "50c238d33f37c770ed8c596072bcb0e9d54bea4f042f35215c4ef49d6fd9a979"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/VolunteerFixtures.lua",
+      "bytes": 90454,
+      "sha256": "268696bc4ab480edf898844c90d47c0bc26d2824a5436ca68730b11287b8f13a"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/VolunteerMiniShrub.lua",
+      "bytes": 25422,
+      "sha256": "69b72354472d668730357fb3f52452e53a368355a2af7aa8913f136d97915822"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/VolunteerPlanters.lua",
+      "bytes": 16503,
+      "sha256": "c81c794270e7f43f3523ea129107e62e6ba73e7659e9aaac532248819b33979e"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/mesh/interiors/props/WardensFixtures.lua",
+      "bytes": 191956,
+      "sha256": "5684d1e6dcd26d3d7f1bf26b3f6ad6d5218d7509267a973b07b14fa09dd788ec"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/BootPrepare.lua",
-      "bytes": 6381,
-      "sha256": "f34038d873009040f8c81c38797ffefbd13c6f3f830a398bdbe8e9a830d5e5ef"
+      "bytes": 8540,
+      "sha256": "6ab1f1de62a5bd9c22530315b6506c254e79be4c3346af638f17d5318c10cd50"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/EyeLedger.lua",
@@ -1218,8 +2293,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecacheDependencies.lua",
-      "bytes": 2786,
-      "sha256": "8f72480a4c6efa2e062aaa25bfd536d4760efc77eff659922d362eb4c46ce383"
+      "bytes": 4177,
+      "sha256": "bd1ce6d4e9656c712711b0651773a199e02986f0bb777bcf1062b000113e7300"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecacheFormat.lua",
@@ -1238,13 +2313,13 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecacheKey.lua",
-      "bytes": 20478,
-      "sha256": "031eb898c9b182a433d95980359781e9a94fd20f8c678cc758dccc41397e8d44"
+      "bytes": 20776,
+      "sha256": "cf52e462037f410038b7d879b7020e8a95ace06da9906e44eef16c0c9344a51f"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecacheLegacy.lua",
-      "bytes": 6675,
-      "sha256": "e901bbe070fbffed5a685dafd6a535c18e0e8bc2abaeab58f1b3e578cf0aac02"
+      "bytes": 13019,
+      "sha256": "bf5ba592caa22ed96b28e26059ab51523c93c13a24dd39f62dfb8cc2d6e1b95a"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecacheReuse.lua",
@@ -1273,8 +2348,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuHost.lua",
-      "bytes": 8590,
-      "sha256": "520ac06f90bb30d365ccbce7676859738c7a51be256cbc81a638271b38269fd6"
+      "bytes": 9013,
+      "sha256": "140ad554fa08a274de2ceca9f49518b958430432eb46768b16f785b38f517f82"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuNative.lua",
@@ -1288,8 +2363,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuSnapshot.lua",
-      "bytes": 4261,
-      "sha256": "c8898606f3c63c6ad24e1b3964c2d19e90a053f6c69219a121cf5b51e7783ce5"
+      "bytes": 4921,
+      "sha256": "6c06c1a0896ef7fff87af9bdbb78493ce8aba7c05e810e6f1db136c105bc668e"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuStore.lua",
@@ -1298,8 +2373,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuWorker.lua",
-      "bytes": 12466,
-      "sha256": "705aeceb4aa01551e00cf1d668954631427b1e59957230e4facbbb819d29f778"
+      "bytes": 12643,
+      "sha256": "ec9504a4aa26025488dada1356d80e8978ccb9510049976d2d5d0b0214c169d0"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrVoxelTreeCache.lua",
@@ -1310,6 +2385,11 @@
       "path": "FRLG_VOXEL/lib/perf/PrepareHost.lua",
       "bytes": 11749,
       "sha256": "bd85cb91cff4343b5c29f5e99eed195cdba1bba9703abecc0c89254981ad06ec"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/perf/RuntimeResources.lua",
+      "bytes": 3831,
+      "sha256": "6100cfce107aa76f9926367aed841e0d17fac8dcd18ec25aa02eb21511a51e7c"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/Speed58.lua",
@@ -1343,13 +2423,13 @@
     },
     {
       "path": "FRLG_VOXEL/lib/quest/FlatRate.lua",
-      "bytes": 16201,
-      "sha256": "c96d255dec8d515ec149359f822dbb68e71e495a7d35ad1133c6d2f27612e58c"
+      "bytes": 17577,
+      "sha256": "5c51d0657ae8918aa441c4572db02a622f4536f969bf987ca1f71db255035d77"
     },
     {
       "path": "FRLG_VOXEL/lib/quest/FramePacer.lua",
-      "bytes": 85947,
-      "sha256": "0ce585eb5ba49682155d8878463ecb7413a50f5fce6d77bb4edefe0577344b24"
+      "bytes": 90401,
+      "sha256": "7a02e957f2b44310fdad524fe8c105da4df0548b4afafdf889b8a18e9ebebdc8"
     },
     {
       "path": "FRLG_VOXEL/lib/quest/FreeMove.lua",
@@ -1368,8 +2448,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/quest/HostLayers.lua",
-      "bytes": 9149,
-      "sha256": "54990b0eda30e8adc2fc9662b65336058cef0ee1d0b80522595fbd5ec8f61021"
+      "bytes": 10451,
+      "sha256": "fc70f872157e345d346275c8a7d27e5322210f84d984f1add6b0a6eddf639a28"
     },
     {
       "path": "FRLG_VOXEL/lib/quest/InputMap.lua",
@@ -1408,8 +2488,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/quest/XRSession.lua",
-      "bytes": 18003,
-      "sha256": "b6899c4f15457a433bf55d732515ff0fc450b98de1016e890d9cdafc9dde93a6"
+      "bytes": 20794,
+      "sha256": "3fc80eec2f7f4c54fdf14d94d3140a9568709196043788885d466abd92119eba"
     },
     {
       "path": "FRLG_VOXEL/lib/render/AtmosSky.lua",
@@ -1427,9 +2507,14 @@
       "sha256": "0b0be907f30a027532edf30d038f528dcae1f291531193583eb5d3966e9fc769"
     },
     {
+      "path": "FRLG_VOXEL/lib/render/BattleRange.lua",
+      "bytes": 2358,
+      "sha256": "d0d50253eded417afac7fa65e23ead7a27604aef97fda4dab9b40a45b051bda0"
+    },
+    {
       "path": "FRLG_VOXEL/lib/render/Billboards.lua",
-      "bytes": 36152,
-      "sha256": "9ffa663778e0596e05c9038478870287ea10d48f60a9883bad622440b58f39dd"
+      "bytes": 37056,
+      "sha256": "a5962701a87a1d7545ed3e6eace3f5cda2b6c124c846dba9f6f53db0579d259a"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Camera.lua",
@@ -1488,8 +2573,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/render/FrlgTreeLod.lua",
-      "bytes": 2017,
-      "sha256": "8a94b11bb4e053f275e3dff775467b70a94e7f6c59bae29b5f030556d53b0b7b"
+      "bytes": 2313,
+      "sha256": "26d152a82aa72c1738277c6659867090526538785e184dd9b43be4bb26481fff"
     },
     {
       "path": "FRLG_VOXEL/lib/render/FrlgTreeView.lua",
@@ -1498,8 +2583,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/render/FrlgVoxelTrees.lua",
-      "bytes": 11348,
-      "sha256": "8c433cc28629c61cecfe5b139287401b7b92ccf52c86365683b6de3d2cf1fb19"
+      "bytes": 11322,
+      "sha256": "cfe79b8f6751e35b08165f99a68405ad3fb816af7de3463dc0c9f4e1ab7f5702"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Gen3StormGrade.lua",
@@ -1513,8 +2598,18 @@
     },
     {
       "path": "FRLG_VOXEL/lib/render/Horizons.lua",
-      "bytes": 4881,
-      "sha256": "b639cf1aff194930525bf43c73591590c3f464ad433ec56c1fffdb12965eb502"
+      "bytes": 6520,
+      "sha256": "5350afd334d59d00c73076e84a0596a07cff20bd3d3b10787232358c8da32a75"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/render/InteriorDoorLive.lua",
+      "bytes": 2198,
+      "sha256": "5ec1c7f00948c70068ab227f849135ccd56a9c2f8a84939a4ba8452e3cead6a6"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/render/InteriorGlass.lua",
+      "bytes": 1671,
+      "sha256": "3f679603b1e00e7c2e1f1192cf24ff7de94d27ee528f876520cac07209ef1fb0"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Light.lua",
@@ -1547,6 +2642,11 @@
       "sha256": "2b87270e31f1feb0474dd61b323813d1fe4b0b8171c49ed6fa6b3072764e7f12"
     },
     {
+      "path": "FRLG_VOXEL/lib/render/NativeHorizonStyle.lua",
+      "bytes": 4379,
+      "sha256": "ceb10bba7bc35e1bc102afdb39b8c60d9fe809b1ef835aa6be6429cf26eef064"
+    },
+    {
       "path": "FRLG_VOXEL/lib/render/NativeLightPass.lua",
       "bytes": 12276,
       "sha256": "f0068395f2f62b3edd30c407b72f02a614f76d5699cc4e8215c612c45bf1b690"
@@ -1563,28 +2663,38 @@
     },
     {
       "path": "FRLG_VOXEL/lib/render/Panel.lua",
-      "bytes": 9563,
-      "sha256": "5c29f5dc28dc3e8bf9b1435b0151ab42ad78566aa3c2d6739f7a556938e5f318"
+      "bytes": 11559,
+      "sha256": "59677ab59dd4754be20c18cb41efaf1d21c3c6476a0610f5f6d380250fa6aa91"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/render/PowerRockHull.lua",
+      "bytes": 32913,
+      "sha256": "1cd05dc1fd2ef1901e39f50757989f10ea98e7da1b0541d4f6ba729f7c01d565"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/render/PowerRockOutline.lua",
+      "bytes": 4328,
+      "sha256": "10cce68e33c36be5b1f7433f10539b0c10ac64db2490eaab724286588ef88801"
     },
     {
       "path": "FRLG_VOXEL/lib/render/PrepareScreen.lua",
-      "bytes": 8036,
-      "sha256": "3ffe3f72a98968e21bdef1199cca3cfd7736ba77823c3696420f0e7806fb305f"
+      "bytes": 8210,
+      "sha256": "bd4eaf4ec3fb5f295f8f297ada5079f0447ba7596a43bc088e4f87979bc50ded"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Scene.lua",
-      "bytes": 131229,
-      "sha256": "5525ef9c18d03305396342b39da867fc1194212746d200595d024b482f4d943f"
+      "bytes": 138090,
+      "sha256": "08f7401e8956b581a48da3fa5cfeca56f68bc6f63bc573725e22a59d3b8d2b48"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Sea.lua",
-      "bytes": 8408,
-      "sha256": "65675a9177d35dffa894e3837a07f63c0590f544f5ba207635c64430942ee5d2"
+      "bytes": 13233,
+      "sha256": "645b0f9d42d299ad08f7b9c3438615b14d52db12bfc78846b4ba06fb9cb657b5"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Shaders.lua",
-      "bytes": 39520,
-      "sha256": "382955e83afad739123c5890c3521f40eb31241666a47070981c1c71bf46a180"
+      "bytes": 41949,
+      "sha256": "625102bafacadaecd26b1e4d569750b8fe8e0779fda4e7b9e40b1162b121bdb6"
     },
     {
       "path": "FRLG_VOXEL/lib/render/SignPixelFont.lua",
@@ -1595,6 +2705,16 @@
       "path": "FRLG_VOXEL/lib/render/SignRuntime.lua",
       "bytes": 25190,
       "sha256": "b84c4710baa14b9679299cce3743b92d2cdbaff776e298ecf4d90c966b9cf769"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/render/SilphStone.lua",
+      "bytes": 1837,
+      "sha256": "d389bd52d269846556abcf41cfca88d9558db6dfac5797f80e621e6a2affa2b4"
+    },
+    {
+      "path": "FRLG_VOXEL/lib/render/SilphStoneVertices.lua",
+      "bytes": 44876,
+      "sha256": "2ea1beffe5431b317a62625be31ff7cd645f4337312aaaf8d806432cc7c76582"
     },
     {
       "path": "FRLG_VOXEL/lib/render/Sky.lua",
@@ -1613,8 +2733,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/render/View.lua",
-      "bytes": 40180,
-      "sha256": "e5ec51b5c472b61b33f2a2ab7617b536d4ebd9d8423ebda6749b678018c715e7"
+      "bytes": 44066,
+      "sha256": "4d28b40601f64b6204d68c4c1946db2394d8d9048f67b4a2dc62fa8bab25e489"
     },
     {
       "path": "FRLG_VOXEL/lib/render/VoxelLoading.lua",
@@ -1622,14 +2742,19 @@
       "sha256": "0f92d89c1a9407b7cb6efc4f553965f8229704016eabbbffd6f53755df37714c"
     },
     {
+      "path": "FRLG_VOXEL/lib/render/WaterSampling.lua",
+      "bytes": 8576,
+      "sha256": "0ff5b29e0a7192c0c7e63bacfb1a684da534aab8855dcf5de6dff37c1d5384db"
+    },
+    {
       "path": "FRLG_VOXEL/main.lua",
-      "bytes": 130740,
-      "sha256": "6aa8b610df8ec08eca0c468219691ed9a6a874d9f99404f9698fece3a51b3ea7"
+      "bytes": 133307,
+      "sha256": "ad2d93ac16f0fc9f02d6db3dc1da165975df7576ad9997af44d1b850498586d1"
     },
     {
       "path": "FRLG_VOXEL/manifest.json",
-      "bytes": 664,
-      "sha256": "bcb4a161089f761a37d31294f625d454ab59e002821c612c2e9bfa1da0c02083"
+      "bytes": 579,
+      "sha256": "cbfc67884a46a1b5a2f131c1732105cb895090cf8744ac2dee9088f24dc90543"
     },
     {
       "path": "FRLG_VOXEL/tools/TesterCatchActivation.lua",
@@ -1648,8 +2773,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 5064,
-      "sha256": "1804f8e6930fbb1e3068e9ffc16188ed627a98e67f10d932ee03b2c2b366b5e1"
+      "bytes": 5379,
+      "sha256": "116f97a08820407a1ad73abbd3e2d183c4bb20d9ac87773c4b076b4823da016f"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -1658,8 +2783,8 @@
     },
     {
       "path": "docs/CHANGELOG.md",
-      "bytes": 10260,
-      "sha256": "50b84f7d0d86a286044b91bfebaf4b7e42c2007bb110643e59f608dd6c936c55"
+      "bytes": 10575,
+      "sha256": "f913799c51fa63197398a997b4eaf7bd84529ea98d420f531dc94bf4c7b92b52"
     },
     {
       "path": "docs/CONSUMER_UPDATES.md",
@@ -1668,8 +2793,8 @@
     },
     {
       "path": "docs/TECHNICAL_NOTES.md",
-      "bytes": 7884,
-      "sha256": "9b7e2243d1cf186113d0d8615bd9d798df29ff7133a49e949100b038f081fd02"
+      "bytes": 7885,
+      "sha256": "ad45a81717819f66d29d98da93868c0159adb4d671a9f28ea151094c814cb85f"
     },
     {
       "path": "docs/screenshots/buildings.png",

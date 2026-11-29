@@ -261,6 +261,10 @@ T._units = units -- (tests)
 
 -- PURE: the cells of every unit, row-major
 function T.match(ctx, idx)
+ if V.require("mesh/interiors/props/Condo3Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo1Fixtures").admitted(ctx)then return{}end
+
   local want = {}
   for _, b in ipairs(units(ctx, idx)) do for _, q in ipairs(b.cells) do want[q] = true end end
   local out = {}

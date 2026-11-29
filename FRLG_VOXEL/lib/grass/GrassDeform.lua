@@ -12,6 +12,7 @@ uniform highp float u_grassVerticalGate;
 uniform mediump float u_grassOn;
 
 vec3 grassInfluence(vec3 root, vec4 foot, vec2 direction) {
+  if (foot.w == 0.0) return vec3(0.0);
   vec2 delta = root.xz - foot.xz;
   float distanceToFoot = length(delta);
   float falloff = clamp(1.0 - distanceToFoot / max(u_grassRadius, 0.01), 0.0, 1.0);
@@ -26,6 +27,7 @@ vec3 grassInfluence(vec3 root, vec4 foot, vec2 direction) {
 }
 
 vec3 grassSegment(vec3 root, vec4 start, vec4 finish) {
+  if (start.w == 0.0) return vec3(0.0);
   vec3 delta = finish.xyz - start.xyz;
   float d2 = dot(delta.xz, delta.xz);
   float along = d2 > 0.000001 ? clamp(dot(root.xz - start.xz, delta.xz) / d2, 0.0, 1.0) : 0.0;

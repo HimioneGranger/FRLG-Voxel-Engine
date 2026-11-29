@@ -42,9 +42,57 @@ function M.fieldDeployActive()
   return liveEvent ~= nil and liveEvent.kind == 'deploy'
 end
 local audioOwners=setmetatable({},{__mode='k'})
+local audioContext
+local AUDIO_RESERVE=4
+local audioPools={deploy={idle={}},recall={idle={}}}
+local function audioTemplate(kind,V)
+  local pool=audioPools[kind]
+  if pool.template then return pool.template end
+  local mod=kind=='recall'and Host and Host.mod or V and V.mod
+  local path=kind=='recall'and 'assets/party/recall.mp3'or 'assets/party/sendout.ogg'
+  local bytes=assert(mod and mod:read(path),'custom '..kind..' audio missing')
+  local file=love.filesystem.newFileData(bytes,kind=='recall'and 'recall.mp3'or 'sendout.ogg')
+  local loaded,result=pcall(love.audio.newSource,file,'static');file:release()
+  assert(loaded,result);pool.template=result
+  return result
+end
+-- Called only by the existing painted preparation phase. One decode OR clone
+-- per step; templates retain the original decoded clip for static playback.
+-- Four independent sources per cue cover overlapping owners without stealing.
+function M.prepareAudio()
+  if not audioContext then return false,0,10,'party audio not installed' end
+  local done=0
+  for _,kind in ipairs({'deploy','recall'})do
+    local pool=audioPools[kind]
+    done=done+(pool.template and 1 or 0)+#pool.idle
+  end
+  if done>=10 then return true,10,10 end
+  local ok,err=pcall(function()
+    for _,kind in ipairs({'deploy','recall'})do
+      local pool=audioPools[kind]
+      if not pool.template then audioTemplate(kind,audioContext);return end
+      if #pool.idle<AUDIO_RESERVE then pool.idle[#pool.idle+1]=pool.template:clone();return end
+    end
+  end)
+  if not ok then return false,done,10,tostring(err) end
+  return done+1>=10,done+1,10
+end
+local function releaseAudioPool()
+  for _,pool in pairs(audioPools)do
+    for _,source in ipairs(pool.idle)do pcall(source.release,source)end
+    if pool.template then pcall(pool.template.release,pool.template)end
+    pool.idle={};pool.template=nil
+  end
+  audioContext=nil
+end
 local function stopSound(owner,release)
-  for _,source in pairs(owner._gen3PartyAudio or {})do
-    pcall(source.stop,source);if release then pcall(source.release,source)end
+  for kind,source in pairs(owner._gen3PartyAudio or {})do
+    pcall(source.stop,source)
+    if release then
+      local pool=audioPools[kind]
+      if pool and #pool.idle<AUDIO_RESERVE then pool.idle[#pool.idle+1]=source
+      else pcall(source.release,source)end
+    end
   end
   if release then owner._gen3PartyAudio=nil;audioOwners[owner]=nil end
 end
@@ -55,12 +103,10 @@ function M.playSound(kind,owner,V,game)
     owner._gen3PartyAudio=owner._gen3PartyAudio or {};audioOwners[owner]=true
     local source=owner._gen3PartyAudio[kind]
     if not source then
-      local mod=kind=='recall'and Host and Host.mod or V and V.mod
-      local path=kind=='recall'and 'assets/party/recall.mp3'or 'assets/party/sendout.ogg'
-      local bytes=assert(mod and mod:read(path),'custom '..kind..' audio missing')
-      local file=love.filesystem.newFileData(bytes,kind=='recall'and 'recall.mp3'or 'sendout.ogg')
-      local loaded,result=pcall(love.audio.newSource,file,'static');file:release()
-      assert(loaded,result);source=result;owner._gen3PartyAudio[kind]=source
+      local pool=audioPools[kind]
+      source=table.remove(pool.idle)
+      if not source then source=audioTemplate(kind,V):clone() end
+      owner._gen3PartyAudio[kind]=source
     end
     local volume=tonumber(game and game.save and game.save.options and game.save.options.sfxVol)or 7
     if volume~=volume then volume=7 end
@@ -85,6 +131,7 @@ function M.battleVisuals()
   return M._beamVisuals and M._beamVisuals() or nil
 end
 function M.install(V)
+  audioContext=V
   local FX = V.require('PartyActionFX')
   local headingUndo
   local okHeading,Heading=pcall(function()return Host.require('compat/Gen3BallHeadingCompat')end)
@@ -376,6 +423,7 @@ function M.install(V)
     if headingUndo then headingUndo()end
     if subjectUndo then subjectUndo()end
     for owner in pairs(audioOwners)do stopSound(owner,true)end
+    releaseAudioPool()
     for owner in pairs(owners) do clear(owner,'uninstalled') end
     if Beams then for _, list in pairs(beamLists) do Beams.clear(list, 'uninstalled') end end
     M._beamStatus = nil

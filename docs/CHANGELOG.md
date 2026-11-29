@@ -1,3 +1,7 @@
+# Beta 9
+
+Beta 9 brings the reviewed FireRed interior models, walls, ceilings, furniture, stairs and room-specific details into the engine. Trainer Tower floors 4F through 8F use the matching singles, doubles or knockout course. The Union Room includes the approved angled corner stripes and repaired floor edges.
+
 # Beta 8
 
 - Native round shrubs retain their dark leaf borders, with leftover shrub art

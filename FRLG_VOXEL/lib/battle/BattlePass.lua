@@ -32,6 +32,7 @@ local Light = V.require("render/Light")
 local BattleStage = V.require("battle/BattleStage")
 local BattleCards = V.require("battle/BattleCards")
 local BattleSource = V.require("battle/BattleSource")
+local ImportedSprites = V.require("battle/ImportedSprites")
 local BattleCut = V.require("battle/BattleCut")
 local BattleCatch = V.require("battle/BattleCatch")
 local BattleThrow = V.require("battle/BattleThrow")
@@ -496,6 +497,7 @@ end
 
 function BattlePass:setStage(stage, why)
   self.stage = stage
+  self.entryPreparePending = true
   self.moveCellFn = nil -- battle-move: the ground test is per stage
   self.occHold = nil    -- tree fix: the held occluders belong to the previous stage
   self.throwSlots = {}  -- battle-move: no keep-out from the previous stage on the first frame of this one
@@ -531,17 +533,26 @@ local function playerInput(self, synthetic)
 end
 
 function BattlePass:stageNow()
+  local timer = love and love.timer and love.timer.getTime
+  local t0 = timer and timer() or 0
   local input = playerInput(self, self.forceNoArena)
   local q = nil
   if self.hostApi and not self.forceNoArena then
     q = BattleStage.worldQuery(self.hostApi, { engine = self.engine,
       center = { x = input.cellX + 0.5, z = input.cellZ + 0.5 } })
   end
+  local tq = timer and timer() or t0
   local stage, why = BattleStage.find(q, input)
+  local tf = timer and timer() or tq
   if not stage then error("stage: " .. tostring(why), 0) end
   self.staged = self.staged + 1
   self.state, self.t = "fadein", 0
   self:setStage(stage, self.forceNoArena and "forced: no arena" or nil)
+  if timer then
+    local ts = timer()
+    self.log(("[FRLG_VOXEL] battle entry CPU query=%.3f find=%.3f install=%.3f total=%.3f ms tried=%s; inclusive wall time")
+      :format((tq-t0)*1000, (tf-tq)*1000, (ts-tf)*1000, (ts-t0)*1000, tostring(stage.tried or 0)))
+  end
 end
 
 -- Rebuild on the synthetic compact stage (after an error), keeping the
@@ -570,6 +581,7 @@ function BattlePass:finish(reason)
   self.state, self.t = "idle", 0
   self.dlgUp, self.dlgText = nil, nil -- wild-message
   self.errorsInRow = 0
+  self.spriteWarmSeen = nil
   self.playerAtStart = nil
   if was ~= "wipe" then self.exitT = 0 end
   notify(self, "end", { reason = reason })
@@ -584,6 +596,12 @@ local function step(self, ctx)
   -- a timed-out transition is not re-entered until it ends (or a battle starts)
   if self.wipeLatch and (active or not trans) then self.wipeLatch = nil end
   local s = self.state
+  if ctx.enabled ~= false and ((s == "idle" and (active or trans)) or s == "wipe" or s == "fadeout") then
+    self.spriteWarmSeen = self.spriteWarmSeen or {}
+    -- Before stage/card creation, never from either eye callback. Failure keeps
+    -- the established first-use/native fallback and never delays the transition.
+    pcall(ImportedSprites.prepareBattleFirst, V, self.engine or src.engine, src, self.spriteWarmSeen)
+  end
   if s == "idle" then
     if active or (trans and not self.wipeLatch) then
       self.battles = self.battles + 1
@@ -673,7 +691,7 @@ end
 
 function BattlePass:viewOpts()
   if not (STAGED[self.state] and self.stage) then return nil end
-  return { hideActors = true, cullX = self.stage.cullX, cullZ = self.stage.cullZ }
+  return { hideActors = true, cullX = self.stage.cullX, cullZ = self.stage.cullZ, stage = self.stage }
 end
 
 function BattlePass:veil(engineVeil)
@@ -723,11 +741,49 @@ function BattlePass:blankCanvas(w, h)
 end
 
 -- ------------------------------------------------------------ per-frame cards
+-- Entry-only CPU wall phases; nested card measurements are reported separately.
+-- Clock and logging failures must never change the rendering/error path.
+local function entryClock()
+  local timer = love and love.timer
+  if not (timer and type(timer.getTime) == 'function') then return nil end
+  local ok, value = pcall(timer.getTime)
+  if ok and type(value) == 'number' and value == value
+      and value ~= math.huge and value ~= -math.huge then return value end
+end
+local function entryPhase(timing, name)
+  if not timing then return end
+  local value = entryClock()
+  if not value then timing.last = nil; return end
+  if timing.last and timing.key and value >= timing.last then
+    timing.ms[timing.key] = (timing.ms[timing.key] or 0) + (value-timing.last)*1000
+  end
+  timing.last, timing.key = value, name
+end
+local function entryReport(self, timing, cards)
+  local function row(label, values)
+    local keys, parts = {}, {}
+    for key, value in pairs(values or {}) do
+      if type(value) == 'number' then keys[#keys+1] = key end
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do parts[#parts+1] = ('%s=%.3f'):format(key,values[key]) end
+    self.log('[FRLG_VOXEL] battle entry '..label..' '..table.concat(parts,' ')
+      ..' ms; inclusive CPU wall time, nested card phases are not additive')
+  end
+  row('phases',timing.ms)
+  row('card-phases',cards)
+end
 local function guarded(body, ...)
   local g = love.graphics
+  local self = select(1, ...)
+  local timing = type(self) == 'table' and self.entryTiming or nil
+  entryPhase(timing,'graphics.push')
   g.push("all")
+  entryPhase(timing,'body.setup')
   local ok, a, b = pcall(body, ...)
+  entryPhase(timing,'graphics.pop')
   g.pop()
+  entryPhase(timing,'done')
   if not ok then return false, tostring(a) end
   return true, a, b
 end
@@ -839,7 +895,10 @@ local function prepareBody(self, view, uiCanvas)
     end
   end
   local src, cards, stage = self.source, self.cards, self.stage
+  local timing = self.entryTiming
+  if timing then entryPhase(timing,'source.state') end
   local st = src:state()
+  if timing then entryPhase(timing,'source.info') end
   local info = src:info()
   self.info = info
   self.uiCanvas = uiCanvas
@@ -850,11 +909,13 @@ local function prepareBody(self, view, uiCanvas)
   local nBattler, nHp = 0, 0
   -- battle-ui: the user's own presentations own some pictures this frame (a VR catch in progress:
   -- BattleThrow:visualState; an opening send-out the user's beam has started: the latches)
+  if timing then entryPhase(timing,'opening_latches') end
   local catchVis = self.throw and self.throw.visualState and self.throw:visualState() or nil
   local latches = self:updateOpeningLatches(self.frameDt)
   local owned = {}
   for _, s in ipairs(BattleCards.slotIds(info)) do
     local id = s.id
+    if timing then entryPhase(timing,'slot.'..id..'.descriptor') end
     local side = BattleSource.sideOf(id)
     local desc
     local catchFoe = catchVis and catchVis.slot == id and catchVis.foe or nil
@@ -892,6 +953,7 @@ local function prepareBody(self, view, uiCanvas)
     else
       desc = src:battlerDraw(id, st)
     end
+    if timing then entryPhase(timing,'slot.'..id..'.trainer') end
     local trainers = (id <= 1) and src:trainerDraw(side) or {}
     local base = desc and { x = desc.baseX, y = desc.baseY } or BattleSource.SINGLES[id % 2]
     -- pan-in fix: the trainer pictures' shared slide offset (the engine's trainer.enemy.ox / player.ox) pans their
@@ -903,12 +965,15 @@ local function prepareBody(self, view, uiCanvas)
       local row = type(tr) == "table" and (side == "enemy" and tr.enemy or tr.player) or nil
       trOx = type(row) == "table" and tonumber(row.ox) or 0
     end
+    if timing then entryPhase(timing,'slot.'..id..'.renderBattler') end
     local drew = cards:renderBattler(id, side, desc, trainers, base, trOx)
+    if timing then entryPhase(timing,'slot.'..id..'.hp') end
     alphas[id] = BattleCards.cardAlpha(desc)
     tintModes[id] = desc and desc.tint and desc.tint.mode or nil
     local slot = src:slot(id, st)
     local hpDrawn = false
     if slot.hbVisible then hpDrawn = cards:renderHp(id, src, slot, st) end
+    if timing then entryPhase(timing,'slot.'..id..'.placement') end
     local x, z, ground = BattleStage.slotPosition(stage, id, info.double)
     local host = self.hostApi
     if not stage.synthetic and host and host.heightAt then
@@ -929,6 +994,7 @@ local function prepareBody(self, view, uiCanvas)
       topPx = desc and BattleCards.frameTopPx(desc) or BattleCards.PIC_PX_PER_CELL,
       w = ((desc and tonumber(desc.imgW)) or 64) / BattleCards.PIC_PX_PER_CELL } -- gen5 native-res: real width
   end
+  if timing then entryPhase(timing,'occlusion') end
   self.throwSlots = throwSlots
   -- Round 2: occluders between the eye and the Pokemon (and foreground
   -- clutter) for the cutaway
@@ -953,6 +1019,7 @@ local function prepareBody(self, view, uiCanvas)
   local list = BattleCards.layout(slots, viewPos)
   -- Poke Balls: the catch throw, shakes and catch/break-out (stage.ball), and
   -- the send-out balls (stage.balls), placed on the arena axis
+  if timing then entryPhase(timing,'balls') end
   local nBall = 0
   local noNativeBall = catchVis ~= nil and catchVis.nativeBall == false
   for i, b in ipairs(src:ballDraw()) do
@@ -968,6 +1035,7 @@ local function prepareBody(self, view, uiCanvas)
   end
   -- W6 r2 (P-B2): the engine's own move effects and the ball-open burst,
   -- per depth band, on the plane through both battlers
+  if timing then entryPhase(timing,'bands') end
   local nBand = 0
   if src:effectsLive() then
     nBand = cards:renderBands(src, noNativeBall)
@@ -988,6 +1056,7 @@ local function prepareBody(self, view, uiCanvas)
   end
   -- Round 3 (P-B3): a move background (Psychic, Night Shade) as a curtain
   -- behind the foe; the full-screen effect and the battle's dims for the eyes
+  if timing then entryPhase(timing,'background') end
   local nBg = 0
   if BattleCards.BACKGROUND_STYLE == "curtain" and view.viewX and src:backgroundLive() then
     local bgc = cards:renderBackground(src)
@@ -999,6 +1068,7 @@ local function prepareBody(self, view, uiCanvas)
     end
   end
   self.screenFx = src:screenFx()
+  if timing then entryPhase(timing,'geometry') end
   BattleCards.sort(list)
   local blob = Light.blob()
   local cutOwn, cutFoe = {}, {}
@@ -1048,6 +1118,7 @@ local function prepareBody(self, view, uiCanvas)
       color = BattlePass.PLATFORM_EDGE })
   end
   -- Cache/update ground cue meshes once here; eye drawing only reuses them.
+  if timing then entryPhase(timing,'aim') end
   local aimOn=type(self.aimEnabled)=='function' and self.aimEnabled()==true
   local pendingIds
   if aimOn then
@@ -1075,6 +1146,7 @@ local function prepareBody(self, view, uiCanvas)
     m.mesh = setMesh(self, n, cardVerts(m, false), white())
     list[#list + 1] = m
   end
+  if timing then entryPhase(timing,'cut_spec') end
   -- cutaway spec (per eye rectangles are made from these points)
   if stage.synthetic and stage.platform then
     local pts = {}
@@ -1093,6 +1165,7 @@ local function prepareBody(self, view, uiCanvas)
   end
   -- wild-message: one log line when the opening dialogue card comes up or its text changes, one when it goes
   -- (edges only: no per-frame string work)
+  if timing then entryPhase(timing,'dialogue') end
   local dlg = BattlePass.DIALOGUE_CARD and self.tabletUi == true and info.battleDialogue == true
   if dlg then
     local text = src:dialogText()
@@ -1106,6 +1179,7 @@ local function prepareBody(self, view, uiCanvas)
     self.dlgUp, self.dlgText = nil, nil
   end
   if dlg and info.dialogHint and BattlePass.DIALOG_HINT then hintImage(self) end
+  if timing then entryPhase(timing,'stats') end
   self.frameCards = list
   self.stats = { battlers = nBattler, hp = nHp, balls = nBall, bands = nBand, background = nBg,
     statMasks = cards.statMasks or 0, screenFx = self.screenFx and self.screenFx.type or nil,
@@ -1153,7 +1227,34 @@ function BattlePass:prepareFrame(view, uiCanvas)
   local t = (love and love.timer and love.timer.getTime and love.timer.getTime()) or os.clock()
   self.frameDt = self.lastPrepareT and math.max(0, math.min(BattlePass.MAX_DT, t - self.lastPrepareT)) or 0
   self.lastPrepareT = t
-  local ok, err = guarded(prepareBody, self, view or {}, uiCanvas)
+  local timing
+  if self.entryPreparePending then
+    timing = {ms={}}
+    self.entryTiming = timing
+    if self.cards.beginTiming then pcall(self.cards.beginTiming,self.cards) end
+  end
+  local caught, ok, err = pcall(guarded,prepareBody, self, view or {}, uiCanvas)
+  local guardError
+  if not caught then guardError=ok;ok=false;err=guardError end
+  local prepareEnd = timing and entryClock()
+  self.entryTiming = nil
+  local cardTimes
+  if timing then
+    if self.cards.endTiming then
+      local measured, result = pcall(self.cards.endTiming,self.cards)
+      if measured then cardTimes = result end
+    end
+    self.cards.entryTiming = nil
+  end
+  if self.entryPreparePending then
+    self.entryPreparePending = nil
+    local endT = prepareEnd or entryClock()
+    local elapsed = endT and endT>=t and ('%.3f'):format((endT-t)*1000) or 'unavailable'
+    pcall(self.log,"[FRLG_VOXEL] battle entry CPU firstCards="..elapsed
+      .." ms ok="..tostring(ok).."; inclusive wall time, not GPU completion")
+  end
+  if timing then pcall(entryReport,self,timing,cardTimes) end
+  if not caught then error(guardError,0) end
   if not ok then
     self:fail("prepare", err)
     -- one retry on the synthetic stage this same frame

@@ -346,6 +346,13 @@ end
 local function leaf(D, style, o0, o1, tL, cols)
   local g = D.g
   local top = g + Doors.OPEN_H
+  if D.shipCabin then
+    local e=D.ctx.env;local split=g+Doors.OPEN_H*2/3
+    D:front(o0,o1,tL,split,top,e.subRect(e.underRect(959),0,.5,1,1))
+    D:front(o0,o1,tL,g,split,e.underRect(641))
+    return
+  end
+  if D.nativeDoor then local a=D.nativeDoor;if a.threshold then local b=g+a.threshold.contactLift;D:front(o0,o1,tL,b+a.threshold.skirtingHeight,top,a.faceRect);D:front(o0,o1,tL,b,b+a.threshold.skirtingHeight,a.darkRect)else D:front(o0,o1,tL,g,top,a.rect)end;return end
   local out = cols.outline
   -- 1-texel dark outline: left, right, top
   D:front(o0, o0 + TX, tL, g, top, out)
@@ -380,7 +387,7 @@ local function leaf(D, style, o0, o1, tL, cols)
       end
     elseif style == "sliding" then
       D:front(a, b, tL, g, g + 2 * TX, cols.casing) -- kick band
-      D:paper(a, b, tL, g + 2 * TX, it)
+      if D.elevatorLeaf then D:front(a,b,tL,g+2*TX,it,D.elevatorLeaf)else D:paper(a,b,tL,g+2*TX,it)end
     else
       D:paper(a, b, tL, g, it)
     end
@@ -409,6 +416,21 @@ local function assembly(D, spec, style, cols)
   local tF, tL = spec.tFront, spec.tLeaf
   local c = cols.casing
   local OH, HT, CAS = Doors.OPEN_H, Doors.HEAD_T, Doors.CAS
+  local contact = D.nativeDoor and D.nativeDoor.threshold and D.nativeDoor.threshold.contactLift or 0
+  if contact>0 then g=g+contact;OH=OH-contact;HT=HT-contact end
+  if D.nativeDoor then
+    local o0,o1=spec.cL+CAS,spec.cR-CAS
+    D:paper(sL,o0,0,D.g,D.g+ctx.WH)
+    D:paper(o1,sR,0,D.g,D.g+ctx.WH)
+    D:paper(o0,o1,0,g+OH,D.g+ctx.WH)
+    leaf(D,style,o0,o1,tL,cols)
+    if contact>0 then
+      D:horiz(o0,o1,tF,tL,g,D.nativeDoor.thresholdRect,true)
+      D:front(o0,o1,tF,D.g,g,D.nativeDoor.thresholdRect)
+    end
+    if spec.capRect then D:horiz(sL,sR,0,spec.capT,D.g+ctx.WH,spec.capRect,true,spec.capList)end
+    return {{o0,o1}}
+  end
   local nb = spec.bays or 1
   -- bays over the warp cells' own span (cL..cR), so every opening is centred
   -- on its warp cells even where an end of the casing is trimmed
@@ -427,8 +449,10 @@ local function assembly(D, spec, style, cols)
     D:side(o1, tF, tL, g, g + OH, c, -1)
     D:horiz(o0, o1, tF, tL, g + OH, c, false)
     leaf(D, style, o0, o1, tL, cols)
+    if contact>0 then D:horiz(o0,o1,tF,tL,g,D.nativeDoor.thresholdRect,true);D:front(o0,o1,tF,D.g,g,D.nativeDoor.thresholdRect)end
     openings[#openings + 1] = { o0, o1 }
   end
+  if contact>0 then D:paper(sL,sR,0,D.g,g)end
   -- head (front + top) across the whole span
   D:front(sL, sR, tF, g + OH, g + HT, c)
   D:horiz(sL, sR, tF, 0, g + HT, c, true)
@@ -538,6 +562,7 @@ end
 
 -- one exit slot -> door; returns true when built
 function Doors.buildSlot(ctx, slot, cols, st)
+  if ctx.profilePlanes and ctx.profilePlanes.buildDoor(ctx,slot,st)then return true end
   -- (repair2, skeptic-visual-r2) the one open-air face exit -- the Dept
   -- Store roof's stair hut (15,6) E -- is plain brick: its art shows no door,
   -- so it gets one like any face exit. INTERIORS_OPEN_AIR_FACE_DOORS =
@@ -564,6 +589,10 @@ function Doors.buildSlot(ctx, slot, cols, st)
     list = buf
   end
   local D = newFrame(ctx, face, p, g, list)
+  if ctx.env.mapId:match("^FR_SSANNE_.*CORRIDOR$") and slot.kind=="face" and ctx.profilePlanes and ctx.profilePlanes.profile(ctx)then D.shipCabin=true end
+  if V.require("mesh/interiors/ElevatorWall").admitted(ctx)then local e=ctx.env;local slate=e.subRect(e.underRect(744),8.5/16,14.5/16,8.5/16,14.5/16);local pale=e.subRect(e.underRect(748),12.5/16,14.5/16,12.5/16,14.5/16);D.elevatorLeaf=pale;cols={outline=slate,casing=slate,panel=pale,knob=slate}end
+  local art=ctx.env.atlas and ctx.env.atlas.interiorDoor
+  if art and art.face==face and slot.kind=="gap" and(not art.targetSpan or(slot.x0>=art.targetSpan[1]and slot.x1<=art.targetSpan[2]))then D.nativeDoor=art end
   -- the warp cells' own span along the wall (s)
   local cL, cR
   if face == "S" then cL, cR = -slot.x1, -slot.x0
@@ -581,6 +610,7 @@ function Doors.buildSlot(ctx, slot, cols, st)
   else
     spec = { sL = cL, sR = cR, tFront = -Doors.FACE_LIFT - Doors.PROUD, tLeaf = -Doors.FACE_LIFT, wall = false }
   end
+  if D.nativeDoor then spec.tLeaf=0 end -- native leaf/threshold flush with wall; jamb returns use this depth
   spec.cL, spec.cR = cL, cR
   local w = #slot.cells
   spec.bays = w >= 3 and mceil(w / Doors.BAY_MAX) or 1
@@ -625,7 +655,7 @@ function Doors.insetCandidates(ctx)
   -- are door cells; big maps without doors cost nothing)
   for _, c in ipairs(ctx:doorCells()) do
     local x, y = c.x, c.y
-    if c.role == "wall" and c.inWall == "door" and c.runB == y then
+    if c.role == "wall" and c.inWall == "door" and c.runB == y and not(ctx.profilePlanes and ctx.profilePlanes.ownsDoor(ctx,x,y))then
       local s = ctx:at(x, y + 1)
       if s and s.role ~= "wall" and not s.exitFrame then
         local dk = Doors.darkShare(ctx, c.mid)

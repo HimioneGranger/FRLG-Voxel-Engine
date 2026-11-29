@@ -62,5 +62,6 @@ function P.connected(input,q,atlas)
  end
 end
 P.roofTemplate=roof
+P.wallTemplates=walls
 P.sites=sites
 return P

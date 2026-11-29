@@ -1,4 +1,5 @@
 -- Engine-owned pre-onboarding barrier. No session/phase spoof, XR takeover or save writes.
+local V = ...
 local B = {}; B.__index = B
 local buttons = {"a", "b", "start", "select", "up", "down", "left", "right", "l", "r"}
 local function isDown(input, key)
@@ -19,6 +20,8 @@ function B:reset()
   self.selected,self.lastComposedFrame = nil,nil
   self.painted, self.finished, self.done, self.bPressed, self.lastFrame = false, false, false, false, nil
   self.error,self.errorWas,self.bBlocked=nil,nil,nil
+  self.battleDone=false
+  self.runtimeResources=nil
   self.ctx.ready(false)
 end
 function B:_complete()
@@ -100,9 +103,42 @@ function B:draw(game,w,h,frame)
       error("First-load cache driver unavailable",0)
     else
       local b = self.bPressed or isDown(game.input,"b")
+      -- Share the existing preparation screen; never hydrate the whole library
+      -- in a move launch or run this before the first painted boot frame.
+      local prepared,completed,total=self.battleDone,0,0
+      if b then self.battleDone=true; prepared=true end
+      if not prepared then
+        local stepOk,ready,done,count=pcall(function()
+          local anim=require("src.core.game3.battle.anim")
+          local audio=require("src.core.game3.audio")
+          local artReady,artDone,artTotal=true,0,0
+          local soundReady,soundDone,soundTotal=true,0,0
+          if anim.prepareStep then artReady,artDone,artTotal=anim.prepareStep() end
+          -- The same painted preparation phase polls one background sound
+          -- job at a time; playback still starts at its original battle cue.
+          if audio.prepareBattleSeStep then soundReady,soundDone,soundTotal=audio.prepareBattleSeStep() end
+          self.runtimeResources=self.runtimeResources or V.require('perf/RuntimeResources').new(self.ctx.log,game,self.selected)
+          local resourceReady,resourceDone,resourceTotal=self.runtimeResources:step()
+          return artReady==true and soundReady==true and resourceReady==true,
+            (tonumber(artDone) or 0)+(tonumber(soundDone) or 0)+(tonumber(resourceDone) or 0),
+            (tonumber(artTotal) or 0)+(tonumber(soundTotal) or 0)+(tonumber(resourceTotal) or 0)
+        end)
+        if stepOk then
+          prepared,completed,total=ready==true,tonumber(done) or 0,tonumber(count) or 0
+          self.battleDone=prepared
+        else
+          -- Original on-demand loading remains the correctness fallback.
+          self.ctx.log("Battle preparation deferred: " .. tostring(ready))
+          self.battleDone=true; prepared=true
+        end
+      end
       local active=self.host:frame(self.r,game,false,false,false,{preintro=true,bootB=b,bootPressed=self.bPressed})
       self.bPressed=false
       if active then canvas=self.host:canvas(960,640)
+      elseif not prepared then
+        canvas=self.screen:canvas(960,640,{phase="battle",done=completed,total=total,
+          frac=total>0 and completed/total or 0,canSkip=true,
+          continueHint="Press B to continue with on-demand loading."},self.ctx.clock())
       else self.finished=true end
     end
     end)

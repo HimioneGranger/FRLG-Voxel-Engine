@@ -150,6 +150,7 @@ M.Ctx = Ctx
 function M.new(env)
   if type(env) ~= "table" or env.isBorder then return nil end -- (VERIFY_arch 7: border rings)
   local C = env.C or {}
+  C = env.require("data/InteriorWallProfile").options(env,C)
   local self = setmetatable({
     env = env, C = C, W = env.W, H = env.H, grid = env.grid, mapId = env.mapId, pair = env.pair,
     dead = false, errors = {}, southCells = {}, gaps = {}, groups = {}, nextGid = 0,
@@ -159,6 +160,13 @@ function M.new(env)
       classifyOps = 0, rolledBack = 0, ms = 0, sectionMs = 0, errors = {}, b1Cells = 0, b2Cells = 0,
       heightGroups = 0, parityFaces = 0 },
   }, Ctx)
+  self.profilePlanes=env.require("mesh/interiors/WallPlanes")
+  -- A sequence of offset tile runs alone is not evidence of a bevel.
+  local wallProfile = env.require("data/InteriorWallProfile").forEnv(env)
+  local authoredCorners = wallProfile and (wallProfile.unwrapDiagonal or
+      (wallProfile.corners and #wallProfile.corners > 0))
+  self.keepWallSteps = type(env.pair) == "string" and env.pair:match("^building__")
+      and not authoredCorners
   self.WH = C.INDOOR_WALL_H or 2.0
   self.ins = C.SYNTH_WALL_INSET or 0.06
   -- (repair2, JIT-off build time) the options read per quad, once per build
@@ -898,6 +906,11 @@ function Ctx:bindImpl(plainU, plainL, t)
   self.plainU0, self.plainL0 = plainU, plainL
   self.opaqueMark = #env.opaque -- the wall pass starts here (parity post-pass)
   local P = self:pickWallpaper()
+  self.towerPanels = self.pair == "building__rom_082d4efc"
+      and (self.mapId or ""):match("^FR_POKEMON_TOWER_[1-7]F$")
+  if self.towerPanels then
+    P.tier, P.up, P.lo = "O", 664, 672
+  end
   self.wp = P
   local U, L = plainU, plainL
   if P.tier == "A" or P.tier == "O" then
@@ -911,6 +924,8 @@ function Ctx:bindImpl(plainU, plainL, t)
     L = rl and env.subRect(rl, cu, 0, cu, 1) or plainL
   end
   self.U, self.L = U, L
+  self.profilePlanes.bind(self)
+  U,L=self.U,self.L
   self:analyseSouth()
   self.stats.ms = self.stats.ms + (now() - t0) * 1000
   return U, L
@@ -1294,6 +1309,9 @@ function Ctx:slab(list, capList, c, dname, g, overList)
   end
   local sx, sy, sz = self:shadeN(nx, nz)
   self:paper(list, ax, az, bx, bz, g, g, g + WH, M.sOf(nx, nz, ax, az), sx, sy, sz)
+  if self.towerPanels then
+    self:towerBacking(list,ax-nx*ins,az-nz*ins,bx-nx*ins,bz-nz*ins,g)
+  end
   local IN = self.env.IN
   local rim = IN and IN.rimUv
   local rc = self.retCaps
@@ -1395,6 +1413,7 @@ end
 -- SIDE (dispatch D2b): W / E / N synthetic walls, emitted at once
 -- ===========================================================================
 function Ctx:sideImpl(c, x, y, g, dname)
+  if self.profilePlanes.side(self,c,x,y,g,dname) then return true end
   if not self.analysed then error("side before bind") end
   local fk = (dname == "left" and 1) or (dname == "right" and 2) or nil
   if fk and self.fin[key(x, y) * 4 + fk] then
@@ -1463,7 +1482,7 @@ function Ctx:analyseSouth()
   self.analysed = true
   local W, H = self.W, self.H
   local maxStep, maxFin, minFins = self:opt("INTERIORS_DIAG_MAX_STEP"), self:opt("INTERIORS_DIAG_MAX_FIN"), self:opt("INTERIORS_DIAG_MIN_FINS")
-  if self.openAir then return end
+  if self.openAir or self.keepWallSteps then return end
   local grid = self.grid
   local function sEdge(x, y)
     if x < 0 or x >= W then return nil end
@@ -1625,6 +1644,9 @@ end
 -- private buffers for the base lists (appended only when a step succeeds)
 function Ctx:buffer(name)
   local b = { name = name }
+  if self.mapId=="FR_SILPH_CO_1F" and self.pair=="building__rom_082d4ecc" and self.owner=="type:Table" then b.silphLobbyTable=true end
+  if self.mapId=="SEVII_ONE_ISLAND_POKECENTER" and self.owner=="type:Healer" then b.oneIslandHealer=true end
+  if self.mapId=="FR_INDIGO_PLATEAU_POKEMON_CENTER_1F" and (self.owner=="type:NativePot" or self.owner=="type:Healer") then b.indigoOwner=self.owner end
   self.buffers[#self.buffers + 1] = b
   return b
 end
@@ -1676,6 +1698,8 @@ end
 function Ctx:finishImpl(diagOf)
   self.diagOf = diagOf
   local env = self.env
+  if self.profilePlanes.completeRoom(self)then self.profilePlanes.emit(self);self.opaqueFinish=#env.opaque;self.out=self:assemble();return end
+  self.profilePlanes.emit(self)
   self.opaqueFinish = #env.opaque -- (the mesher's own faces end here: parityMesherSides)
   -- 1. door cells' open sides
   self:classifyGaps()
@@ -1742,6 +1766,7 @@ function Ctx:finishImpl(diagOf)
     end
   end
   if self.out and healer then self.out.healerFR = healer end
+  if self.out and self.martGlass then self.out.martGlass=self.martGlass end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1846,6 +1871,12 @@ local function cellsNeighbour(rows, k, sd)
   return nil
 end
 -- one straight run of the 4th wall: rows[i..j] (same row y, same ground g)
+function Ctx:towerBacking(list,ax,az,bx,bz,g)
+  local r=self.env.underRect(672)
+  local u=r[1]+(r[3]-r[1])*0.5
+  local v=r[2]+(r[4]-r[2])*0.5
+  self:vquad(list,bx,bz,ax,az,g,g+self.WH,u,u,v,v,0,0,1)
+end
 function Ctx:straightRun(rows, i, j)
   local ins, WH = self.ins, self.WH
   local y, g = rows[i].y, rows[i].g
@@ -1863,6 +1894,9 @@ function Ctx:straightRun(rows, i, j)
   -- column, see Ctx:paper -- the shell budget)
   local function flushCap()
     if capA then self:paper(L, capB, zp, capA, zp, g, g, g + WH, M.sOf(0, -1, capB, zp), sx, sy, sz) end
+    if self.towerPanels and capA then
+      self:towerBacking(L,capB,y+1,capA,y+1,g)
+    end
     if cap and capA then
       -- (repair1, resumed: seam backstop, third person) emitted after the
       -- fillers (Ctx:emitCaps), split where another top has a corner on
@@ -2433,7 +2467,7 @@ function Ctx:patchHiddenFaces()
       for y = 0, H - 1 do
         for x = 0, W - 1 do
           local p = self:at(x, y)
-          if p and floorLevel(p) and p.role ~= "furniture" and p.role ~= "ext" and (p.hgt or 0) < wallMax - 1e-6 then
+          if p and not(self.profilePlanes and self.profilePlanes.poolProjection(self,x,y)) and floorLevel(p) and p.role ~= "furniture" and p.role ~= "ext" and (p.hgt or 0) < wallMax - 1e-6 then
             for _, dd in ipairs(DIRS) do
               local w = self:at(x + dd.dx, y + dd.dy)
               if w and w.role == "wall" and not (diagOf and diagOf[w]) and (w.hgt or 0) > (p.hgt or 0) + 1e-6 then
@@ -2463,7 +2497,7 @@ function Ctx:patchHiddenFaces()
       for y = 0, H - 1 do
         for x = 0, W - 1 do
           local w = self:at(x, y)
-          if w and w.role == "wall" and not (diagOf and diagOf[w]) then
+          if w and w.role == "wall" and not (self.env.mapId=="FR_FOUR_ISLAND_LORELEIS_HOUSE" and self.profilePlanes.owns(self,w,x,y)) and not (diagOf and diagOf[w]) then
             local gw = w.hgt or 0
             for _, dd in ipairs(DIRS) do
               local n = self:at(x + dd.dx, y + dd.dy)
@@ -2659,6 +2693,866 @@ end
 -- the shell (contract V2.14)
 -- ---------------------------------------------------------------------------
 function Ctx:assemble()
+  if (type(self.mapId)=="string" and self.mapId:match("^FR_TRAINER_TOWER_[1-8]F$")) and self.pair=="building__rom_082d5094" then self.env.require("mesh/interiors/TrainerTowerBattle"..self.mapId:sub(-2).."Runtime").shell(self) end
+  if self.mapId=="FR_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB" and self.pair=="building__rom_082d4f74" then self.env.require("mesh/interiors/TrainerFanClubRuntime").shell(self) end
+  if self.mapId=="FR_SEVEN_ISLAND_HOUSE_ROOM2" and self.pair=="house" then self.env.require("mesh/interiors/SevenIslandBackRoomRuntime").shell(self) end
+  if self.mapId=="FR_UNION_ROOM" and self.pair=="building__rom_082d50dc" then self.env.require("mesh/interiors/WirelessUnionRoomRuntime").shell(self) end
+  if self.mapId=="FR_TRAINER_TOWER_LOBBY" and self.pair=="building__rom_082d5094" then self.env.require("mesh/interiors/TrainerTowerLobbyRuntime").shell(self) end
+  if self.mapId=="FR_POWER_PLANT" and self.pair=="building__rom_082d4e9c" then self.env.require("mesh/interiors/PowerPlantRuntime").shell(self) end
+  if self.mapId=="FR_SILPH_CO_1F" and self.pair=="building__rom_082d4ecc" then self.env.require("mesh/interiors/SilphLobbyRuntime").shell(self) end
+  if self.mapId=="FR_ROUTE_22_NORTH_ENTRANCE" and self.pair=="house" then self.env.require("mesh/interiors/Route22Runtime").shell(self) end
+  if self.mapId=="SEVII_ONE_ISLAND_POKECENTER" and self.pair=="network" then self.env.require("mesh/interiors/OneIslandRuntime").shell(self) end
+  if self.mapId=="FR_INDIGO_PLATEAU_POKEMON_CENTER_1F" and self.pair=="network" then self.env.require("mesh/interiors/IndigoRuntime").shell(self) end
+  if self.mapId=="FR_FOUR_ISLAND_POKEMON_DAY_CARE" and self.pair=="building__rom_082d4f74" and self.W==12 and self.H==10 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=2.75
+      elseif CEIL_KINDS[g.kind] then
+        local delta=2.75-ceilingSample[2]
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/FourIslandDayCare")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"FourIslandDayCare").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+(2.75-ceilingSample[2]) end end
+  end
+
+  if self.mapId=="FR_FIVE_ISLAND_ROCKET_WAREHOUSE" and self.pair=="building__rom_082d4ecc" and self.W==30 and self.H==28 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/RocketWarehouse")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+.625 end end
+  end
+
+  if self.mapId=="FR_CELADON_CITY_GYM" and self.pair=="building__rom_082d4d4c" and self.W==14 and self.H==20 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/CeladonGym")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+.625 end end
+  end
+
+  if self.mapId=="FR_VIRIDIAN_CITY_GYM" and self.pair=="building__rom_082d4cbc" and self.W==20 and self.H==24 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/ViridianGym")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+.625 end end
+  end
+
+  if self.mapId=="FR_CINNABAR_ISLAND_GYM" and self.pair=="building__rom_082d4d7c" and self.W==30 and self.H==26 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/CinnabarGym")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+.625 end end
+  end
+
+  if self.mapId=="FR_FUCHSIA_CITY_GYM" and self.pair=="building__rom_082d4ca4" and self.W==16 and self.H==24 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/FuchsiaGym")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+.625 end end
+  end
+
+  if self.mapId=="FR_SAFFRON_CITY_GYM" and self.pair=="building__rom_082d4d64" and self.W==30 and self.H==26 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/SaffronGym")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+.625 end end
+  end
+
+  if self.mapId=="FR_SAFFRON_CITY_DOJO" and self.pair=="pewter_gym" and self.W==14 and self.H==16 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=2.75
+      elseif CEIL_KINDS[g.kind] then
+        local delta=0
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/FightingDojo")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y end end
+  end
+
+  if self.mapId=="FR_POKEMON_LEAGUE_HALL_OF_FAME" and self.pair=="building__rom_082d50dc" and self.W==12 and self.H==14 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=3.75
+      elseif CEIL_KINDS[g.kind] then
+        local delta=1
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/HallRecorder")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+1 end end
+  end
+
+  if self.mapId=="FR_POKEMON_LEAGUE_CHAMPIONS_ROOM" and self.pair=="building__rom_082d50c4" and self.W==14 and self.H==20 then
+    local ceilingGroup, ceilingSample
+    for _,g in ipairs(self.groups) do
+      if WALL_KINDS[g.kind] then g.list={}
+      elseif g.kind=="ceiling" and #g.list>0 then
+        ceilingSample=g.list[1];ceilingGroup=g;g.list={};g.y0=4.375
+      elseif CEIL_KINDS[g.kind] then
+        local delta=1.625
+        if g.y0 then g.y0=g.y0+delta end
+        local moved={}
+        for _,v in ipairs(g.list) do
+          if not moved[v] then v[2]=v[2]+delta;moved[v]=true end
+        end
+      end
+    end
+    local room=self.env.require("mesh/interiors/ChampionArena")
+    local make=self:newVfn()
+    local walls={}
+    local swatches={}
+    local function material(color)
+      if not swatches[color] then
+        local best,bestError=nil,math.huge
+        local cr,cg,cb=math.floor(color/65536)%256,math.floor(color/256)%256,color%256
+        local seen={}
+        for _,mid in ipairs(room.grid) do
+          if mid>=0 and not seen[mid] then
+            seen[mid]=true
+            local pixels=self.env.atlas.texels(mid,"under")
+            for k=1,256 do
+              local v=pixels and pixels[k]
+              if v and v>=0 then
+                local dr,dg,db=math.floor(v/65536)%256-cr,math.floor(v/256)%256-cg,v%256-cb
+                local err=dr*dr+dg*dg+db*db
+                if err<bestError then bestError=err;best={mid,k} end
+              end
+              if v==color then
+                local r=self.env.underRect(mid)
+                swatches[color]={r[1]+(r[3]-r[1])*(((k-1)%16+.5)/16),r[2]+(r[4]-r[2])*((math.floor((k-1)/16)+.5)/16)}
+                return swatches[color]
+              end
+            end
+          end
+        end
+        if not self.championAtlasSwatches then
+          local index={}
+          for mid=0,1023 do
+            local tex=self.env.atlas.texels(mid,"under")
+            if tex then
+              for k=1,256 do local c=tex[k];if c and c>=0 and not index[c] then index[c]={mid,k} end end
+            end
+          end
+          self.championAtlasSwatches=index
+        end
+        best=self.championAtlasSwatches[color] or best
+        if best then
+          local r=self.env.underRect(best[1]);local k=best[2]-1
+          swatches[color]={r[1]+(r[3]-r[1])*(k%16+.5)/16,r[2]+(r[4]-r[2])*(math.floor(k/16)+.5)/16}
+        end
+      end
+      return swatches[color]
+    end
+    for _,q in ipairs(room.faces) do
+      if q[2]~=0 then
+        local list,r
+        if q[2]==2 then list=ceilingGroup.list
+        else
+          local nx,nz=q[3],q[5]
+          local d=-nx*q[6]-nz*q[8]
+          local key=nx..":"..nz..":"..d
+          if not walls[key] then walls[key]=self:group("wall",{nx=nx,nz=nz,d=d},"Champion").list end
+          list=walls[key];r=self.env.underRect(q[1])
+        end
+        for i=6,16,5 do
+          local u,v
+          local sw=q[21] and material(q[21])
+          if sw then u,v=sw[1],sw[2] elseif r then u=r[1]+q[i+3]*(r[3]-r[1]);v=r[2]+q[i+4]*(r[4]-r[2])
+          else u=ceilingSample[4];v=ceilingSample[5] end
+          list[#list+1]=make(q[i],q[i+1],q[i+2],u,v,q[3],q[4],q[5])
+        end
+      end
+    end
+    self.doors={}
+    for k,y in pairs(self.ceilY or {}) do if type(y)=="number" then self.ceilY[k]=y+1.625 end end
+  end
+
   local verts, groups, groupOf = {}, {}, {}
   local order = {}
   for _, g in ipairs(self.groups) do if WALL_KINDS[g.kind] and #g.list > 0 then order[#order + 1] = g end end

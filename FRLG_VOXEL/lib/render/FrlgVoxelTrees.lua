@@ -11,7 +11,7 @@ M.BUCKET_CELLS=4
 M.RESTING_GRASS=2
 M.LAYERS={"under","over"}
 M.FORMAT={{"VertexPosition","float",3},{"VertexTexCoord","float",2},{"VertexNormal","float",3},
-  {"VertexGrassRoot","float",3},{"VertexGrassFlex","float",1},{"VertexGrassShade","float",1}}
+  {"VertexGrassShade","float",1}}
 M.INSTANCE_FORMAT={{"VertexGrassOffset","float",3}}
 
 local floor,max,min=math.floor,math.max,math.min
@@ -49,19 +49,22 @@ end
 
 function M.new() return setmetatable({templates={},records={}},R) end
 
--- Exact indexing is a GPU upload optimization only. Keep every attribute,
--- triangle order and winding; CPU stamps/cache/authoring profiles stay intact.
+-- Exact indexing and compact GPU rows leave CPU stamps, cache, triangle order
+-- and winding intact. Resting trees do not bend, so root/flex are not fetched.
 local function templateMesh(vertices)
   local unique,indices,lookup={},{},{}
   for i,v in ipairs(vertices) do
-    -- All FORMAT channels are float; omitted channels have LÖVE's zero default.
-    -- Binary double keys are exact and avoid formatting thirteen strings per
-    -- vertex during a cached map's GPU upload. No work is added to draw().
+    -- Keep the original thirteen-value key, including root/flex, so the exact
+    -- original deduplication and index expansion remain unchanged.
     local key=love.data.pack("string","<ddddddddddddd",
       v[1] or 0,v[2] or 0,v[3] or 0,v[4] or 0,v[5] or 0,v[6] or 0,v[7] or 0,
       v[8] or 0,v[9] or 0,v[10] or 0,v[11] or 0,v[12] or 0,v[13] or 0)
     local index=lookup[key]
-    if not index then index=#unique+1;lookup[key]=index;unique[index]=v end
+    if not index then
+      index=#unique+1;lookup[key]=index
+      unique[index]={v[1] or 0,v[2] or 0,v[3] or 0,v[4] or 0,v[5] or 0,
+        v[6] or 0,v[7] or 0,v[8] or 0,v[13] or 0}
+    end
     indices[i]=index
   end
   local mesh=love.graphics.newMesh(M.FORMAT,unique,"triangles","static")

@@ -140,10 +140,11 @@ local function isSlotMid(pair, c) local m = T.SLOT_MIDS[pair]; return m and m[c.
 
 -- PURE: the slot groups and the prize counters, row-major (idx.all order)
 function T.match(ctx, idx)
+  if V.require("mesh/interiors/props/GameCornerFixtures").admitted(ctx)then return{}end
   local want, seen = {}, {}
   local mids = T.SLOT_MIDS[idx.pair]
   if not mids then return {} end
-  for _, mid in ipairs({ 696, 697, 704, 705 }) do
+  for _, mid in ipairs(V.require("mesh/interiors/props/GameCornerFixtures").admitted(ctx)and{}or{ 696, 697, 704, 705 }) do
     for _, c in ipairs(idx.byMid[mid] or {}) do
       local g = c.role == "furniture" and c.group or nil
       if g and seen[g] == nil then

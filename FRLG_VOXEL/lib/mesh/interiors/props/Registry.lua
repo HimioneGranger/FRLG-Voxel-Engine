@@ -12,7 +12,7 @@
 local V = ...
 local _ = V
 return {
-  "Healer", "CableClub", "PC", "Counter", "MartShelf", "Kitchen", "Cabinet", "Bookshelf", "TV", "Bed",
+  "MuseumStairDivider", "MuseumFossils", "MuseumCase", "MuseumExhibit", "MuseumAnnex", "MuseumAmberStand", "MuseumBookcases", "CenterLinkDesk", "Healer", "CableClub", "PC", "Counter", "MartShelf", "Kitchen", "Cabinet", "Bookshelf", "TV", "Bed",
   "Seat", "Table", "Desk", "Telephone", "Machine", "Statue", "Bin", "GameCorner", "Grave", "Crate",
-  "Rail", "Pillar", "OneOff", "Plant",
+  "PewterRock", "PewterMound", "Rail", "Pillar", "OneOff", "NativePot", "Plant",
 }

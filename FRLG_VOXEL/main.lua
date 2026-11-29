@@ -95,8 +95,8 @@ local frlgOptionRows = mod.options:define({
     choices={{"NORMAL","normal"},{"ASSISTED","assisted"}},
     help="ASSISTED adds a capped25% release boost for deliberate horizontal throws. Normal restores existing strength; drops and vertical juggling are unchanged."},
 
-  {key="contextual_horizons",type="toggle",label="KANTO HORIZONS",default=true,
-   help="Contextual distant scenery for the Kanto first-pass areas. Follows time and fog; raises TWS clouds only where these horizons are active. Sevii Islands are not included."},
+  {key="contextual_horizons",type="toggle",label="REGIONAL HORIZONS",default=true,
+   help="Contextual distant scenery for Kanto and the Sevii Islands. Follows time and fog; raises TWS clouds only where these horizons are active."},
   {
     key = "voxel_view", type = "toggle", label = "FRLG VOXEL VIEW", default = true,
     help = "3D voxel overworld. Quest: stereo VR (left stick click switches to the flat panel and back). PC: 3D preview (F7). OFF = flat view now; the VR session itself is only skipped from the next launch.",
@@ -177,7 +177,7 @@ local frlgOptionRows = mod.options:define({
   {
     key = "refresh_rate", type = "choice", label = "VOXEL REFRESH RATE",
     choices = { { "72 HZ", 72 }, { "80 HZ", 80 }, { "90 HZ", 90 }, { "120 HZ", 120 } }, default = 72,
-    help = "Quest display refresh rate. Changes at once. The headset picks the closest rate it supports (120 only if it lists it).",
+    help = "Requests the selected Quest display rate once the session runs, then checks the actual rate. Unsupported rates are reported without choosing a different rate.",
   },
   {
     key = "foveation", type = "toggle", label = "VOXEL FOVEATION", default = true,
@@ -1458,7 +1458,7 @@ local function onCompose(ctx)
       -- kept for the next skipped frame's compose.
       if not (flat and flat:isSkipFrame(S.frame)) then
         if flat then pcall(flat.capture, flat, ctx.renderer, ctx) end
-        R.panel:composeFlat(ctx, S.frame)
+        R.panel:composeFlat(ctx, S.frame, flat and flat:canDeferPanel(S.frame))
       end
       return true
     end
@@ -1905,7 +1905,7 @@ local function questFrame(frame)
         local tc0 = clock()
         local rs = r.xr.renderScale and r.xr:renderScale() or 1 -- VR DISPLAY: above 100% = supersampling
         local c = r.view:canvas("eye" .. i, rs > 1 and math.floor(v[i].w * rs + 0.5) or v[i].w,
-          rs > 1 and math.floor(v[i].h * rs + 0.5) or v[i].h)
+          rs > 1 and math.floor(v[i].h * rs + 0.5) or v[i].h, not battle3d)
         if not c then return nil, "eye canvas allocation failed" end
         probeCanv = probeCanv + (clock() - tc0) * 1000
         local te0 = clock()

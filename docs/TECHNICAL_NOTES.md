@@ -1,8 +1,8 @@
-# Beta 8 technical notes
+# Beta 9 technical notes
 
 This repository distributes the FRLG renderer and internal adapters. The host,
 ROM import, game simulation, platform services and optional gameplay mods remain
-separate. FireRed lab3257 is the source baseline (engine 0.3.33, mod API 2,
+separate. FireRed lab 3297 is the source baseline (engine 0.3.33, mod API 2,
 LÖVE graphics, plus OpenXR on Quest). The manifest's broad host version range
 does not establish compatibility with every host in that range.
 

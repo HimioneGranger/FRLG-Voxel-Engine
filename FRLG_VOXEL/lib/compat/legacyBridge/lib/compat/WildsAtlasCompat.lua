@@ -51,6 +51,11 @@ M.WORKER_TIMEOUT_S = 30   -- an in-flight request older than this is treated as 
 M.WORKER_MAX_FAILS = 3    -- consecutive failed requests before the worker is switched off for good
 M.MAX_RESULTS_PER_UPDATE = 8 -- crops registered per update() call (bounds the main-thread cost of a burst)
 
+-- Extra borrowed native Image references. Eviction never releases live actors' images.
+M.MAX_IMAGE_BYTES = 16 * 1024 * 1024
+M.MAX_IMAGES = 64
+M.IMAGE_TTL = 30
+M.MAX_WARM_IMAGE_BYTES = 512 * 1024 -- one admitted atomic WarmQueue job
 local S -- state while installed
 local installSerial = 0
 -- the originals outlive uninstall(): a third party that wrapped our hook must still reach the real functions
@@ -70,6 +75,9 @@ local function emptyStats()
     workerJobs = 0, workerCrops = 0, workerDecodes = 0, workerDecodeMs = 0, workerDecodeMaxMs = 0,
     workerErrors = 0, workerDup = 0, workerCancelled = 0, workerRestarts = 0, demandWhilePending = 0,
     memoHits = 0,
+    imageHits = 0, imageMisses = 0, imageEvicted = 0, imageWarm = 0,
+    imageWarmPending = 0, imageWarmRejected = 0, imageWarmErrors = 0,
+    imageWarmMaxMs = 0, imageWarmBytes = 0,
   }
 end
 
@@ -334,6 +342,161 @@ local function newWorkerState(opts)
            source = opts.workerSource, off = opts.worker == false }
 end
 
+-- The public atlas owns image creation and palette expansion. We only retain
+-- bounded references, keyed by the exact owner/path accepted by its image API.
+local function clearImages(s)
+  s.images, s.imageCount, s.imageBytes = {}, 0, 0
+  s.imageEpoch = s.imageEpoch + 1
+end
+local function dropImage(s,path)
+  local e=s.images[path];if not e then return end
+  s.images[path]=nil;s.imageCount=s.imageCount-1;s.imageBytes=s.imageBytes-e.bytes
+  s.st.imageEvicted=s.st.imageEvicted+1
+end
+local function trimImages(s,t)
+  for path,e in pairs(s.images)do if t-e.last>M.IMAGE_TTL then dropImage(s,path)end end
+  while s.imageCount>s.maxImages or s.imageBytes>s.maxImageBytes do
+    local old,stamp
+    for path,e in pairs(s.images)do if not stamp or e.last<stamp then old,stamp=path,e.last end end
+    if not old then break end;dropImage(s,old)
+  end
+end
+local function imageValid(img)
+  if not img then return false end
+  if type(img.isReleased)=='function' then local ok,v=pcall(img.isReleased,img);return ok and not v end
+  local ok,w,h=pcall(img.getDimensions,img);return ok and type(w)=='number' and type(h)=='number'
+end
+local function rememberImage(s,path,img)
+  if not imageValid(img) then return end
+  local ok,w,h=pcall(img.getDimensions,img)
+  if not(ok and type(w)=='number' and type(h)=='number' and w>0 and h>0)then return end
+  local bytes=w*h*4
+  if bytes>s.maxImageBytes then return end
+  if s.images[path]then dropImage(s,path)end
+  s.images[path]={image=img,last=now(),bytes=bytes}
+  s.imageCount=s.imageCount+1;s.imageBytes=s.imageBytes+bytes
+  trimImages(s,now())
+end
+-- Retiring has two races: outputs already queued, and a decode still running.
+-- Drain what exists now; the CPU-only worker tail handles later output at exit.
+local function discardWorker(wk)
+  if not wk then return end
+  if wk.discardCh then pcall(wk.discardCh.push,wk.discardCh,true)end
+  if wk.inCh then pcall(wk.inCh.clear,wk.inCh);pcall(wk.inCh.push,wk.inCh,{quit=true})end
+  if wk.outCh then
+    while true do
+      local ok,msg=pcall(wk.outCh.pop,wk.outCh);if not ok or not msg then break end
+      if type(msg)=='table' and msg.data then releaseData(msg.data)end
+    end
+  end
+end
+local WORKER_FINALIZER=[[
+-- Engine-owned disposal tail. Never touches love.graphics or active results.
+pcall(function()
+  local T=require('love.thread')
+  if T.getChannel(__frlg_worker_in..'_discard'):pop()then
+    local out=T.getChannel(__frlg_worker_out)
+    while true do
+      local msg=out:pop();if not msg then break end
+      if type(msg)=='table' and msg.data and msg.data.release then pcall(msg.data.release,msg.data)end
+    end
+  end
+end)
+]]
+local function retireWorker(s)
+  local wk=s.w
+  discardWorker(wk)
+  if wk and wk.outCh then s.retiredWorkers[#s.retiredWorkers+1]=wk end
+  -- Do not admit another worker while an old generation could still hold data.
+  s.w=newWorkerState({workerSource=s.workerSource})
+  s.w.off=s.workerOff or #s.retiredWorkers>0
+end
+local function drainRetired(s)
+  for i=#s.retiredWorkers,1,-1 do
+    local wk=s.retiredWorkers[i]
+    for n=1,M.MAX_RESULTS_PER_UPDATE do
+      local ok,msg=pcall(wk.outCh.pop,wk.outCh);if not ok or not msg then break end
+      if msg.data then releaseData(msg.data)end
+    end
+    local ok,running=pcall(wk.thread.isRunning,wk.thread)
+    local okN,n=pcall(wk.outCh.getCount,wk.outCh)
+    if ok and not running and okN and n==0 then
+      if wk.inCh then pcall(wk.inCh.clear,wk.inCh)end
+      pcall(wk.outCh.clear,wk.outCh);table.remove(s.retiredWorkers,i)
+    end
+  end
+  if #s.retiredWorkers==0 and s.w.off and not s.workerOff then s.w.off=false;s.w.avail=nil end
+end
+local function resetAtlasInputs(s,owner)
+  clearImages(s);dropMemo()
+  for _,list in pairs(s.rects)do for _,r in ipairs(list)do releaseData(r.data)end end
+  s.rects,s.fileLast,s.bytes,s.nCrops,s.famRaw={},{},0,0,nil
+  retireWorker(s)
+  if owner and type(owner.path)=='string' then
+    s.wmod,s.wpath,s.prefix=owner,owner.path,owner.path..'/assets/atlas/'
+  end
+end
+local function wrapAtlas(s)
+  local a=s.atlas
+  if not(a and type(a.image)=='function')then return end
+  local raw=a.image
+  s.atlasHooks={}
+  local function image(owner,path,...)
+    if S~=s or not s.on or owner~=s.wmod or type(path)~='string'then return raw(owner,path,...)end
+    local e=s.images[path]
+    if e and imageValid(e.image)then e.last=now();s.st.imageHits=s.st.imageHits+1;return e.image end
+    if e then dropImage(s,path)end
+    s.st.imageMisses=s.st.imageMisses+1
+    local function keep(...)
+      rememberImage(s,path,(...));return ...
+    end
+    return keep(raw(owner,path,...)) -- native errors/return values are preserved
+  end
+  s.atlasHooks[#s.atlasHooks+1]={name='image',raw=raw,wrapper=image};a.image=image
+  for _,name in ipairs{'release','install','_reset'}do
+    local original=a[name]
+    if type(original)=='function'then
+      local operation=name
+      local function wrapper(...)
+        local owner=(...)
+        local function after(...)
+          if S==s and s.on then
+            if operation=='install'then if (...)then resetAtlasInputs(s,owner)end
+            elseif operation=='_reset'then resetAtlasInputs(s)
+            else clearImages(s)end
+          end
+          return ...
+        end
+        return after(original(...))
+      end
+      s.atlasHooks[#s.atlasHooks+1]={name=name,raw=original,wrapper=wrapper};a[name]=wrapper
+    end
+  end
+end
+function M.imageEpoch()return S and S.imageEpoch or 0 end
+function M.clearImageCache()if S then clearImages(S)end end
+-- Main-thread caller only; deliberately does not decode a missing crop.
+-- Isolated test/tooling seam only: production ApproachLoader does not call it.
+-- Native palette expansion measured too slow for safe field prewarming.
+function M.warmImageReady(dex,which,shiny,epoch)
+  local s=S
+  if not(s and s.on and s.atlas and s.atlasHooks)then return false,'unavailable' end
+  if epoch and epoch~=s.imageEpoch then return false,'stale' end
+  local sh,x,y,w,h,full=M.sheetInfo(dex,which,shiny)
+  if not sh then return false,x end
+  local bytes=w*h*4
+  if bytes>M.MAX_WARM_IMAGE_BYTES then s.st.imageWarmRejected=s.st.imageWarmRejected+1;return false,'oversized' end
+  local rel=('assets/pmd/%s/%03d-%s.png'):format(which==1 and 'walk' or 'idle',dex,shiny and 'shiny' or 'normal')
+  local e=s.images[rel]
+  if e and imageValid(e.image)then return true,'cached' end
+  if not rectExists(full,x,y,w,h)then s.st.imageWarmPending=s.st.imageWarmPending+1;return false,'pending' end
+  local t=now();local ok,img=pcall(s.atlas.image,s.wmod,rel);local ms=(now()-t)*1000
+  s.st.imageWarmMaxMs=math.max(s.st.imageWarmMaxMs,ms)
+  if not(ok and img and imageValid(img))then s.st.imageWarmErrors=s.st.imageWarmErrors+1;return false,'image failed' end
+  s.st.imageWarm=s.st.imageWarm+1;s.st.imageWarmBytes=s.st.imageWarmBytes+bytes
+  return true,'ok'
+end
+
 pendingKey = function(file, x, y, w, h)
   local wk = S.w
   if not wk then return false end
@@ -397,8 +560,10 @@ local function startThread()
     wk.inCh, wk.outCh = wk.T.getChannel(wk.inName), wk.T.getChannel(wk.outName)
     pcall(wk.inCh.clear, wk.inCh)
     pcall(wk.outCh.clear, wk.outCh)
+    wk.discardCh=wk.T.getChannel(wk.inName..'_discard');pcall(wk.discardCh.clear,wk.discardCh)
   end
-  local ok, th = pcall(wk.T.newThread, wk.source)
+  local source='local __frlg_worker_in,__frlg_worker_out=...\n'..wk.source..'\n'..WORKER_FINALIZER
+  local ok, th = pcall(wk.T.newThread, source)
   if not ok or not th then return false, "newThread failed: " .. tostring(th) end
   local okS, errS = pcall(th.start, th, wk.inName, wk.outName, M.WORKER_IDLE_S)
   if not okS then return false, "thread start failed: " .. tostring(errS) end
@@ -663,7 +828,10 @@ function M.install(opts)
   end
   RAW_NEW, ORIG_PASTE, ORIG_GETPIXEL = rawNew, origPaste, origGetPixel
   S = {
-    on = true, lv = lv, find = find, wmod = wmod, atlas = ex.spriteAtlas, rawNew = rawNew, methods = methods, origPaste = origPaste, origGetPixel = origGetPixel,
+    on = true, images = {}, imageCount = 0, imageBytes = 0, imageEpoch = 1,
+    maxImages = opts.maxImages or M.MAX_IMAGES, maxImageBytes = opts.maxImageBytes or M.MAX_IMAGE_BYTES,
+    workerSource = opts.workerSource, workerOff = opts.worker == false, retiredWorkers = {},
+    lv = lv, find = find, wmod = wmod, atlas = ex.spriteAtlas, rawNew = rawNew, methods = methods, origPaste = origPaste, origGetPixel = origGetPixel,
     wpath = wpath, prefix = wpath .. "/assets/atlas/", reg = setmetatable({}, { __mode = "k" }),
     rects = {}, fileLast = {}, bytes = 0, nCrops = 0, tick = 0, seenShard = {},
     memo = {}, memoSlots = opts.memoSlots or M.MEMO_SLOTS, memoMaxBytes = opts.memoMaxBytes or M.MEMO_MAX_BYTES,
@@ -672,6 +840,7 @@ function M.install(opts)
     st = emptyStats(), onDecode = opts.onDecode, log = log,
     hookNew = hookNew, hookPaste = hookPaste, hookGetPixel = hookGetPixel,
   }
+  wrapAtlas(S)
   lv.image.newImageData = hookNew
   methods.paste = hookPaste
   methods.getPixel = hookGetPixel
@@ -697,8 +866,11 @@ function M.uninstall()
     return false, "atlas release unavailable"
   end
   s.on = false
+  for _,h in ipairs(s.atlasHooks or {})do if s.atlas[h.name]==h.wrapper then s.atlas[h.name]=h.raw end end
+  clearImages(s)
   local wk = s.w
-  if wk and wk.inCh then pcall(wk.inCh.push, wk.inCh, { quit = true }) end -- the thread also exits by itself when idle
+  discardWorker(wk)
+  for _,old in ipairs(s.retiredWorkers)do discardWorker(old)end
   if s.lv.image.newImageData == s.hookNew then s.lv.image.newImageData = s.rawNew end
   if s.methods.paste == s.hookPaste then s.methods.paste = s.origPaste end
   if s.methods.getPixel == s.hookGetPixel then s.methods.getPixel = s.origGetPixel end
@@ -715,6 +887,8 @@ function M.update(t)
   local s = S
   if not s then return end
   local tt = t or now()
+  trimImages(s,tt)
+  drainRetired(s)
   local memo = s.memo
   for i = #memo, 1, -1 do
     if tt - memo[i].last > M.MEMO_TTL then memoRemove(i) end
@@ -733,6 +907,8 @@ function M.stats()
   local o = {}
   for k, v in pairs(s.st) do o[k] = v end
   o.crops, o.cropBytes = s.nCrops, s.bytes
+  o.images,o.imageBytes,o.imageEpoch=s.imageCount,s.imageBytes,s.imageEpoch
+  o.retiredWorkers=#s.retiredWorkers
   local newest
   for i = 1, #s.memo do if not newest or s.memo[i].last >= newest.last then newest = s.memo[i] end end
   o.memoShard = newest and newest.file or nil

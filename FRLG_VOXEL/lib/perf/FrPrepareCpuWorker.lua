@@ -181,8 +181,7 @@ local function run()
      assert(input.kind~='cave','accepted cave foreground path')
      local sign=config.native.signInputs and config.native.signInputs[job.mapId]
      if sign and not job.isBorder then Signs.apply(input,sign)end
-     local snapshot=Snapshot.capture(input,checkpoint,atlasSnapshots[input.pair])
-     atlasSnapshots[input.pair]=snapshot.atlas
+     local snapshot=Snapshot.captureRoom(input,checkpoint,atlasSnapshots)
      job.snapshot=encode(snapshot);job.key=Store.keyWithSource(job.snapshot,sourceKey)
     end
     assert(type(job.key)=='string'and job.key:match('^[a-f0-9]+$')and #job.key==64,'job key')

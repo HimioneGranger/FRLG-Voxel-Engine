@@ -275,30 +275,41 @@ end
 -- reused rows and records in place. cull ON also stores the card's bounding sphere (centre and half diagonal).
 -- Returns false when no mesh could be made (count is restored).
 local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, srec, sxf, reuse, cull)
-  local verts
-  if reuse then
-    verts = cardRows(self)
-    local r = verts[1]
-    r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
-    r = verts[2]
-    r[1], r[2], r[3], r[4], r[5] = x1, base, z1, u1, v1
-    r = verts[3]
-    r[1], r[2], r[3], r[4], r[5] = x1, top, z1, u1, v0
-    r = verts[4]
-    r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
-    r = verts[5]
-    r[1], r[2], r[3], r[4], r[5] = x1, top, z1, u1, v0
-    r = verts[6]
-    r[1], r[2], r[3], r[4], r[5] = x0, top, z0, u0, v0
-  else
-    verts = {
-      { x0, base, z0, u0, v1, 0, 1, 0 }, { x1, base, z1, u1, v1, 0, 1, 0 },
-      { x1, top, z1, u1, v0, 0, 1, 0 },
-      { x0, base, z0, u0, v1, 0, 1, 0 }, { x1, top, z1, u1, v0, 0, 1, 0 },
-      { x0, top, z0, u0, v0, 0, 1, 0 },
-    }
-  end
+  -- Compare exact inputs, never a quantised pose: head movement, UV animation,
+  -- lifts and scale changes still upload immediately. Slots may change owners.
   local i = self.count + 1
+  local mesh = self.meshes[i]
+  local uploads = self.cardUploads
+  if not uploads then uploads = {}; self.cardUploads = uploads end
+  local prev = uploads[i]
+  local changed = not mesh or not prev or prev[1] ~= x0 or prev[2] ~= z0
+    or prev[3] ~= x1 or prev[4] ~= z1 or prev[5] ~= base or prev[6] ~= top
+    or prev[7] ~= u0 or prev[8] ~= v0 or prev[9] ~= u1 or prev[10] ~= v1
+  local verts
+  if changed then
+    if reuse then
+      verts = cardRows(self)
+      local r = verts[1]
+      r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
+      r = verts[2]
+      r[1], r[2], r[3], r[4], r[5] = x1, base, z1, u1, v1
+      r = verts[3]
+      r[1], r[2], r[3], r[4], r[5] = x1, top, z1, u1, v0
+      r = verts[4]
+      r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
+      r = verts[5]
+      r[1], r[2], r[3], r[4], r[5] = x1, top, z1, u1, v0
+      r = verts[6]
+      r[1], r[2], r[3], r[4], r[5] = x0, top, z0, u0, v0
+    else
+      verts = {
+        { x0, base, z0, u0, v1, 0, 1, 0 }, { x1, base, z1, u1, v1, 0, 1, 0 },
+        { x1, top, z1, u1, v0, 0, 1, 0 },
+        { x0, base, z0, u0, v1, 0, 1, 0 }, { x1, top, z1, u1, v0, 0, 1, 0 },
+        { x0, top, z0, u0, v0, 0, 1, 0 },
+      }
+    end
+  end -- changed vertex inputs
   self.count = i
   if reuse then
     if srec then
@@ -312,16 +323,20 @@ local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, 
   else
     self.cardShadow[i] = srec and { image = srec.shadow, xf = sxf } or false
   end
-  local mesh = self.meshes[i]
   if not mesh then
     local okM, m = pcall(love.graphics.newMesh, Shaders.FORMAT, verts, "triangles", "stream")
     if not okM then self.count = i - 1; return false end
     mesh = m
     self.meshes[i] = mesh
-  else
+  elseif changed then
     mesh:setVertices(verts)
   end
-  mesh:setTexture(image)
+  if changed then
+    prev = prev or {}; uploads[i] = prev
+    prev[1], prev[2], prev[3], prev[4], prev[5] = x0, z0, x1, z1, base
+    prev[6], prev[7], prev[8], prev[9], prev[10] = top, u0, v0, u1, v1
+  end
+  if mesh:getTexture() ~= image then mesh:setTexture(image) end
   self.cardR[i], self.cardG[i], self.cardB[i], self.cardA[i], self.cardPremul[i] = 1, 1, 1, 1, false
   if cull then
     local hx, hy, hz = (x1 - x0) * 0.5, (top - base) * 0.5, (z1 - z0) * 0.5
@@ -794,6 +809,7 @@ function Billboards:release()
     if m.release then pcall(m.release, m) end
     self.meshes[i] = nil
   end
+  self.cardUploads = nil
   self.count = 0
   -- W5 (owmons): a torn-down renderer reports no targets
   self.targetCount = 0

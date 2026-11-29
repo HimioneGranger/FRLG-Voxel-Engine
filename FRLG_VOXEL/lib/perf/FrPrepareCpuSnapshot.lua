@@ -20,7 +20,7 @@ function M.capture(input,tick,sharedAtlas)
  assert(input.kind~='cave','accepted caves require foreground resource ownership')
  local w,h=input.width,input.height
  assert(type(w)=='number'and type(h)=='number'and w%1==0 and h%1==0 and w>0 and h>0 and w*h<=M.MAX_CELLS,'dimensions')
- local out={fields={},grid={},atlas=sharedAtlas or {fields={},methods={},texels={}},callbacks={},w=w,h=h,version=M.VERSION,connected={}}
+ local out={fields={},grid={},atlas={fields={},methods=sharedAtlas and sharedAtlas.methods or {},texels=sharedAtlas and sharedAtlas.texels or {}},callbacks={},w=w,h=h,version=M.VERSION,connected={}}
  for k,v in pairs(input)do
   if k=='connectedHouseSource'or k=='connectedBuildingSource'then
    if v then local c={};for name,value in pairs(v)do
@@ -29,22 +29,20 @@ function M.capture(input,tick,sharedAtlas)
   elseif k~='atlas'and k~='cellAt'and k~='grid'and k~='_pcSignDigest'and k~='sig'and not callbacks[k]then out.fields[k]=plain(v)end
  end
  for y=0,h-1 do for x=0,w-1 do out.grid[y*w+x+1]=plain(input.cellAt(x,y))end;tick()end
- if not sharedAtlas then
- local known={texels=true,image=true,overImage=true}
+ local known={texels=true,image=true,overImage=true,imageData=true,overImageData=true}
  for _,name in ipairs(methods)do known[name]=true
-  if input.atlas[name]then
+  if input.atlas[name] and not sharedAtlas then
    assert(type(input.atlas[name])=='function','atlas method')
    local list={};out.atlas.methods[name]=list
    for mid=-1,1023 do list[mid]=plain(packed(input.atlas[name](mid)));if mid%32==0 then tick()end end
   end
  end
  for k,v in pairs(input.atlas)do if not known[k]then out.atlas.fields[k]=plain(v)end end
- if input.atlas.texels then
+ if input.atlas.texels and not sharedAtlas then
   for _,layer in ipairs{'under','over'}do local list={};out.atlas.texels[layer]=list
    for mid=-1,1023 do list[mid]=plain(input.atlas.texels(mid,layer));if mid%16==0 then tick()end end
   end
  end
- end -- shared canonical pair-atlas snapshot captured once
  for name in pairs(callbacks)do if input[name]then
   assert(type(input[name])=='function','neighbor callback')
   local rows={};out.callbacks[name]=rows
@@ -53,6 +51,22 @@ function M.capture(input,tick,sharedAtlas)
   end
  end end
  return out
+end
+
+function M.captureRoom(input,tick,pairMemo)
+ local atlas=input.atlas
+ local record=pairMemo[input.pair]
+ local same=record and record.texels==atlas.texels
+ if same then
+  for _,name in ipairs(methods) do if record[name]~=atlas[name] then same=false;break end end
+ end
+ local s=M.capture(input,tick,same and record.snapshot or nil)
+ if not same then
+  record={texels=atlas.texels,snapshot=s.atlas}
+  for _,name in ipairs(methods) do record[name]=atlas[name] end
+  pairMemo[input.pair]=record
+ end
+ return s
 end
 function M.restore(s)
  assert(s.version==M.VERSION,'snapshot version')

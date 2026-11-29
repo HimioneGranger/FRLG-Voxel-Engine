@@ -65,8 +65,12 @@ end
 -- Segment a->b against an AABB (slab test). Returns entry t in [0,1] or nil.
 local function slab(ax, ay, az, bx, by, bz, x0, y0, z0, x1, y1, z1)
   local t0, t1 = 0, 1
-  for _, s in ipairs({ { ax, bx, x0, x1 }, { ay, by, y0, y1 }, { az, bz, z0, z1 } }) do
-    local a, b, lo, hi = s[1], s[2], s[3], s[4]
+  -- Preserve X/Y/Z slab order and arithmetic without four temporary tables.
+  for axis = 1, 3 do
+    local a, b, lo, hi
+    if axis == 1 then a,b,lo,hi=ax,bx,x0,x1
+    elseif axis == 2 then a,b,lo,hi=ay,by,y0,y1
+    else a,b,lo,hi=az,bz,z0,z1 end
     local d = b - a
     if abs(d) < 1e-12 then
       if a < lo or a > hi then return nil end

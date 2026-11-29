@@ -13,13 +13,14 @@ local VRRig = V.require("VRRig")
 
 local QuestHandProps = {}
 local providers = {}
+local orderedIds = {}
 local MAX_CONSECUTIVE_FAILURES = 3
 
-local function providerIds()
+local function refreshOrder()
   local ids = {}
   for id in pairs(providers) do ids[#ids + 1] = id end
   table.sort(ids)
-  return ids
+  orderedIds = ids
 end
 
 local function safeClear(entry)
@@ -58,6 +59,7 @@ function QuestHandProps.register(id, provider)
     lastError = nil,
     consecutiveErrors = 0,
   }
+  refreshOrder()
   return true
 end
 
@@ -68,13 +70,14 @@ function QuestHandProps.unregister(id, provider)
   end
   safeClear(entry)
   providers[id] = nil
+  refreshOrder()
   return true
 end
 
 -- Called once before both eye renders. Released Balls may keep their last
 -- world model through a brief controller-tracking loss.
 function QuestHandProps.place(handPose, pivot, anchor, scale, yaw)
-  for _, id in ipairs(providerIds()) do
+  for _, id in ipairs(orderedIds) do
     local entry = providers[id]
     if entry and not entry.failed then
       local okActive, active = pcall(entry.provider.active)
@@ -128,7 +131,7 @@ end
 -- providers continue to own all item geometry and release timing.
 function QuestHandProps.heldHands()
   local held = {}
-  for _, id in ipairs(providerIds()) do
+  for _, id in ipairs(orderedIds) do
     local entry = providers[id]
     local fn = entry and not entry.failed and entry.provider.heldHand
     if type(fn) == "function" then
@@ -140,7 +143,7 @@ function QuestHandProps.heldHands()
 end
 
 function QuestHandProps.draw()
-  for _, id in ipairs(providerIds()) do
+  for _, id in ipairs(orderedIds) do
     local entry = providers[id]
     if entry and entry.frameReady and not entry.failed then
       local ok, drawErr = pcall(entry.provider.draw)
@@ -161,7 +164,7 @@ end
 
 function QuestHandProps.debugState()
   local out = { version = 1, providers = {} }
-  for _, id in ipairs(providerIds()) do
+  for _, id in ipairs(orderedIds) do
     local entry = providers[id]
     out.providers[#out.providers + 1] = {
       id = id,

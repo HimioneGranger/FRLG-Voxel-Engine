@@ -125,6 +125,27 @@ function T.applies(ctx, idx) return idx.byBeh[0x80] ~= nil end
 
 -- PURE: the cells wanted, row-major
 function T.match(ctx, idx)
+ if(ctx.mapId=="FR_CELADON_CITY_GAME_CORNER"or ctx.mapId=="FR_CELADON_CITY_GAME_CORNER_PRIZE_ROOM")and V.require("mesh/interiors/props/GameCornerFixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department1Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department2Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department3Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department4Fixtures").admitted(ctx)then return{}end
+ if V.require("mesh/interiors/props/Department5Fixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/UndergroundEntranceFixtures").admitted(ctx) then return {} end
+  if V.require("mesh/interiors/props/WardensFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariSecretFixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo3Fixtures").admitted(ctx)then return{}end
+
+ if V.require("mesh/interiors/props/Condo1Fixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariServiceFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/SafariFixtures").admitted(ctx)then return{}end
+
+  if V.require("mesh/interiors/props/BikeShopFixtures").admitted(ctx) then return {} end
   local want, seen, groupsSeen = {}, {}, {}
   for _, c in ipairs(idx.byBeh[0x80] or {}) do
     local g = c.role == "furniture" and c.group or nil
@@ -171,6 +192,7 @@ local function heightOf(ctx, p)
 end
 
 function T.classify(ctx, cells, ts)
+  if ctx.mapId=="FR_POKEMON_TOWER_1F" then local lobby=V.require("mesh/interiors/props/TowerLobbyCounter");if lobby.admitted(ctx) then return lobby.classify(ctx,cells) end end
   -- (heights first: claiming a cell takes it out of its group)
   local hs = {}
   for i, p in ipairs(cells) do hs[i] = heightOf(ctx, p) end
@@ -277,7 +299,10 @@ end
 T._sideFn = sideFn -- (tests)
 
 function T.props(ctx, ts)
-  local R = ts.lib.Relief
+  if ctx.mapId=="FR_POKEMON_TOWER_1F" then local lobby=V.require("mesh/interiors/props/TowerLobbyCounter");if lobby.admitted(ctx) then return lobby.emit(ctx) end end
+  local gate=V.require("mesh/interiors/props/GateDividers")
+  if gate.admitted(ctx) then return gate.emit(ctx,ts) end
+  local R = V.require("mesh/interiors/props/InteriorApplianceProfile").relief(ctx, ts.lib.Relief, "Counter")
   local under, over = ctx:buffer("opaque"), ctx:buffer("over")
   local mine = ts.cellSet or {}
   local side = sideFn(ctx, mine)
@@ -315,7 +340,7 @@ function T.props(ctx, ts)
       if fl.e == false then fl.e = true end
     end
     R.piece(ctx, { x0 = r.x0, x1 = r.x1, z0 = r.y0, z1 = r.y1, h = r.h, g = r.g, flanks = fl, back = back,
-      sides = sides, under = under, over = T.OVER_ART and tmp or nil, tag = "counter" })
+      sides = sides, under = under, over = (r.x1<=3 and V.require("mesh/interiors/props/InteriorApplianceProfile").get(ctx,"Counter") and ctx.env.atlas.stockInventory) and over or (T.OVER_ART and tmp or nil), tag = "counter" })
   end
   local at = function(x, y) local c = ctx:at(x, y); return c and mine[c] end
   -- over art (the game's top layer: the gatehouse counter lids live there):

@@ -22,6 +22,16 @@ mediump float treeThreshold(highp vec2 screen) {
 void treeLodCoverage(highp vec2 screen) {
   if (abs(u_treeLod.x)>0.5) {
     mediump float f=smoothstep(u_treeLod.y,u_treeLod.z,v_treeLodDistance);
+    // Outside the blend band the coverage is uniform. Avoid the per-pixel
+    // Bayer floor/mod work; retain the original test inside the band.
+    if (f<=0.0) {
+      if (u_treeLod.x< -0.5) discard;
+      return;
+    }
+    if (f>=1.0) {
+      if (u_treeLod.x>0.5) discard;
+      return;
+    }
     mediump float t=treeThreshold(screen);
     if ((u_treeLod.x>0.5 && t<f) || (u_treeLod.x< -0.5 && t>=f)) discard;
   }

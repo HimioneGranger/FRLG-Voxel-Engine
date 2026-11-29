@@ -1,3 +1,4 @@
+local V=...;local Gate=V.require("mesh/interiors/Route11Stairs");local Ship=V.require("mesh/interiors/ShipStairs")
 -- Native FR/LG lateral stair assemblies. Never edits raw map collision,
 -- warp coordinates or native elevation tags. Exact PC landing plans also
 -- align the renderer heightAt with the corrected visual floor.
@@ -5,6 +6,16 @@ local M = { VERSION = 'native-stairs-flush-20261004' }
 -- dx/dy are measured from the native warp mouth. Require every tile to match:
 -- a near-warp solid is NOT sufficient evidence for claiming another prop.
 local PROFILES = {
+ {name='condo_1F_753',pair='building__rom_082d4f8c',copycatRoom='FR_CELADON_CITY_CONDOMINIUMS_1F',anchor=753,beh=108,ox=1,oy=-1,w=2,h=3,mids={{686, 687}, {694, 695}, {702, 703}},kind='stairs',rise=1.35,high='east',down=false},
+ {name='condo_2F_778',pair='building__rom_082d4f8c',copycatRoom='FR_CELADON_CITY_CONDOMINIUMS_2F',anchor=778,beh=109,ox=-2,oy=-1,w=2,h=3,mids={{768, 769}, {776, 777}, {784, 785}},textureMids={{686,687},{694,695},{702,703}},kind='stairs',rise=1.35,high='west',down=false},
+ {name='condo_2F_779',pair='building__rom_082d4f8c',copycatRoom='FR_CELADON_CITY_CONDOMINIUMS_2F',anchor=779,beh=110,ox=1,oy=0,w=2,h=2,mids={{780, 781}, {788, 789}},textureMids={{674,675},{682,683}},kind='stairs',rise=1.35,high='west',down=true},
+ {name='condo_3F_752',pair='building__rom_082d4f8c',copycatRoom='FR_CELADON_CITY_CONDOMINIUMS_3F',anchor=752,beh=111,ox=-2,oy=0,w=2,h=2,mids={{674, 675}, {682, 683}},kind='stairs',rise=1.35,high='east',down=true},
+ {name='condo_3F_753',pair='building__rom_082d4f8c',copycatRoom='FR_CELADON_CITY_CONDOMINIUMS_3F',anchor=753,beh=108,ox=1,oy=-1,w=2,h=3,mids={{686, 687}, {694, 695}, {702, 703}},kind='stairs',rise=1.35,high='east',down=false},
+ {name='copycat_up',pair='player_house',copycatRoom='FR_SAFFRON_CITY_COPYCATS_HOUSE_1F',anchor=242,beh=0x6C,ox=1,oy=-1,w=2,h=3,
+  mids={{235,236},{243,244},{251,252}},kind='stairs',rise=1.35,high='east',down=false},
+ {name='copycat_down',pair='player_house',copycatRoom='FR_SAFFRON_CITY_COPYCATS_HOUSE_2F',anchor=220,beh=0x6F,ox=-2,oy=0,w=2,h=2,
+  mids={{218,219},{226,227}},kind='stairs',rise=1.35,high='east',down=true},
+
  {name='house_up',pair='player_house',anchor=29,beh=0x6C,ox=1,oy=-1,w=2,h=3,
   mids={{22,23},{30,31},{38,39}},kind='stairs',rise=1.35,high='east',down=false},
  {name='house_down',pair='player_house',anchor=7,beh=0x6F,ox=-2,oy=0,w=2,h=2,
@@ -16,12 +27,12 @@ local PROFILES = {
 }
 M.PROFILES=PROFILES
 -- at(x,y) returns mesher cell {mid,beh,...}; no mutation here.
-function M.find(pair,W,H,at)
+function M.find(pair,W,H,at,env)
  local out={}
  for y=0,H-1 do for x=0,W-1 do
   local c=at(x,y)
   if c then for _,p in ipairs(PROFILES) do
-   if pair==p.pair and c.mid==p.anchor and c.beh==p.beh then
+   if pair==p.pair and c.mid==p.anchor and c.beh==p.beh and (not p.copycatRoom or (env and env.mapId==p.copycatRoom and V.require('data/InteriorWallProfile').forEnv(env))) then
     local ok=true;local cells={}
     for dy=0,p.h-1 do for dx=0,p.w-1 do
      local q=at(x+p.ox+dx,y+p.oy+dy)
@@ -75,6 +86,8 @@ end
 -- rails inside the opening; retaining walls end exactly at the floor cut.
 -- Downward opening bounds are unchanged. No adjacent tile is claimed.
 function M.bounds(a,originX,originZ)
+ if a.profile.route11 then return Gate.bounds(a,originX,originZ)end
+ if a.profile.ship then return Ship.bounds(a,originX,originZ)end
  local x=(originX or 0)+a.x;local z=(originZ or 0)+a.y
  local z0=z+(a.profile.h==3 and 1 or 0)+.18;local z1=z0+.82
  local margin=.10
@@ -88,12 +101,14 @@ end
 -- ctx.ground is the anchor's render ground in cell units; ctx.originX/Z optional.
 -- Points are already map-world cell coordinates. Caller scales as usual.
 function M.emit(a,ctx)
+ if a.profile.route11 then return Gate.emit(a,ctx)end
+ if a.profile.ship then return Ship.emit(a,ctx)end
  local p=a.profile;local g=ctx.ground or 0
  local ox=(ctx.originX or 0)+a.x;local oz=(ctx.originZ or 0)+a.y
  local function sample(px,py)
   px=math.max(0,math.min(31,px));py=math.max(0,math.min(p.h*16-1,py))
   local tx,ty=math.floor(px/16),math.floor(py/16)
-  return p.mids[ty+1][tx+1],{(px%16+.1)/16,(py%16+.1)/16,(px%16+.9)/16,(py%16+.9)/16}
+  return (p.textureMids or p.mids)[ty+1][tx+1],{(px%16+.1)/16,(py%16+.1)/16,(px%16+.9)/16,(py%16+.9)/16}
  end
  local function q(pts,px,py,n,layer)
   local mid,uv=sample(px,py);ctx.emitQuad(pts,mid,layer or 'under',uv,n)
@@ -117,7 +132,7 @@ function M.emit(a,ctx)
     local v0,v1=(yy-y0)/(y1-y0),(ey-y0)/(y1-y0)
     local tx,ty=math.floor(xx/16),math.floor(yy/16)
     local uv={(xx-tx*16+.02)/16,(yy-ty*16+.02)/16,(ex-tx*16-.02)/16,(ey-ty*16-.02)/16}
-    ctx.emitQuad({lerp(u0,v0),lerp(u1,v0),lerp(u1,v1),lerp(u0,v1)},p.mids[ty+1][tx+1],layer or 'under',uv,normal)
+    ctx.emitQuad({lerp(u0,v0),lerp(u1,v0),lerp(u1,v1),lerp(u0,v1)},(p.textureMids or p.mids)[ty+1][tx+1],layer or 'under',uv,normal)
     xx=ex
    end
    yy=ey

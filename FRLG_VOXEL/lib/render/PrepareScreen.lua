@@ -51,6 +51,7 @@ function S.title(prog)
   end
   if phase == "building" then return "Loading nearby terrain" end
   if phase == "warm" then return "Preparing the view" end
+  if phase == "battle" then return "Preparing battle effects" end
   if phase == "failed" then return "Preparation unavailable" end
   if phase == "finish" then return "Finishing preparation" end
   if prog.operation == "rebuild" then return "Rebuilding world cache" end
@@ -80,6 +81,7 @@ local function paint(self, w, h, prog)
   elseif prog.skipping then line = "Skipping..."
   elseif phase == "building" then line = "Loading nearby terrain..."
   elseif phase == "warm" then line = "Preparing the view..."
+  elseif phase == "battle" then line = ("Battle effects %d of %d"):format(prog.done or 0,prog.total or 0)
   elseif phase == "failed" then line = "Preparation unavailable."
   elseif phase == "finish" then line = "Finishing up..."
   elseif phase == "cpu" then line = ("Geometry %d of %d"):format(prog.done or 0,prog.total or 0)

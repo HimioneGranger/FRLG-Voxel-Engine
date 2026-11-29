@@ -76,7 +76,10 @@ function BattleSource.new(opts)
     local healthbox = engine(BattleSource.PATHS.healthbox)
     draw = healthbox and healthbox.draw
   end
-  return setmetatable({ engine = engine, cache = {}, healthboxDraw = draw }, BattleSource)
+  return setmetatable({ engine = engine, cache = {}, healthboxDraw = draw,
+    loadedEngine = opts.loadedEngine or (opts.engine and engine) or function(name)
+      return package.loaded[name]
+    end }, BattleSource)
 end
 
 function BattleSource:mod(key)
@@ -86,6 +89,14 @@ function BattleSource:mod(key)
   m = self.engine(path)
   self.cache[key] = m or false
   return m
+end
+
+-- Observing whether a menu is open must never load that menu. Do not cache
+-- absence: the native UI may load it later, or replace it on a new session.
+function BattleSource:loadedMod(key)
+  local path = BattleSource.PATHS[key] or key
+  local m = self.loadedEngine(path)
+  return type(m) == "table" and m or nil
 end
 
 local function call(m, fn, ...)
@@ -193,13 +204,13 @@ function BattleSource:info()
     info.result = st.result
     info.turn = st.turn
   end
-  local Choice = self:mod("choice")
+  local Choice = self:loadedMod("choice")
   info.choice = Choice ~= nil and rawget(Choice, "active") == true
   for _, row in ipairs(BattleSource.FULLSCREEN) do
-    if call(self:mod(row[1]), row[2]) == true then info.fullscreen = row[3]; break end
+    if call(self:loadedMod(row[1]), row[2]) == true then info.fullscreen = row[3]; break end
   end
   for _, row in ipairs(BattleSource.WINDOWS) do
-    if call(self:mod(row[1]), row[2]) == true then info.window = row[3]; break end
+    if call(self:loadedMod(row[1]), row[2]) == true then info.window = row[3]; break end
   end
   -- Native dialogue includes move/EXP/money/results as well as the intro. The tablet owns the battle
   -- UI, so without this the player never sees what the game is waiting for. Read only; the engine's message

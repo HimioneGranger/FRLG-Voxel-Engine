@@ -93,6 +93,7 @@ end
 function FR:reset()
   self.prevEligible, self.prevA, self.prevB = false, nil, nil
   self.skipFrame, self.snap, self.snapRenderer = nil, nil, nil
+  self.decisionFrame, self.decisionEligible = nil, false
   watchSource=nil
 end
 
@@ -127,7 +128,14 @@ function FR:shouldSkip(frame)
     if not ok or needed~=false then skip=false;reason=not ok and "watchError" or (needed==true and "watchDue" or "watchUnknown") end
   end
   self.prevEligible, self.prevA, self.prevB = eligible, a, b
-  return skip and true or false, reason
+  return skip and true or false, reason, eligible
+end
+
+-- Only the decision made at this Display.present may defer its unused panel copy.
+-- Never infer eligibility from a previous frame or rerun provider callbacks.
+function FR:canDeferPanel(frame)
+  return type(frame)=="number" and self.decisionFrame==frame
+    and self.decisionEligible==true and self.rate>1
 end
 
 function FR:isSkipFrame(frame)
@@ -167,7 +175,8 @@ function FR:present(orig, ...)
   local frame
   local okF, f = pcall(self.deps.frame)
   if okF then frame = f end
-  local okS, skip, reason = pcall(self.shouldSkip, self, frame)
+  local okS, skip, reason, eligible = pcall(self.shouldSkip, self, frame)
+  self.decisionFrame, self.decisionEligible = frame, okS and eligible == true
   if not okS then
     self.gateErrors = self.gateErrors + 1
     self.prevEligible = false
@@ -327,14 +336,22 @@ function M.wearStep(st, info, now)
   if not okV then visible, why = true, "error" end
   now = num(now)
   local tablet=type(info)=='table' and info.gear==true and info.tablet
-  if now~=nil and (why=='watch-in-view' or why=='watch-near')
+  -- The idle-map source contract is safe during the visibility hold too.
+  -- Previously moving the wrist out of the cone abandoned that contract and
+  -- forced a full native frame for one second, despite no new map content.
+  -- Revalidate it every held frame; unknown/interacting tablet states retain
+  -- the original full-rate fallback and late refresh source guard.
+  local inHold=not visible and not st.holdPending and now~=nil and st.lastVisible~=nil
+    and now-st.lastVisible<M.WEAR_HOLD_S
+  if now~=nil and (why=='watch-in-view' or why=='watch-near' or inHold)
       and type(tablet)=='table' and type(tablet.navigationMapNeeded)=='function'
       and type(tablet.navigationSourceMode)=='function' and type(tablet.navigationSourceReset)=='function' then
     local ok,needed=pcall(tablet.navigationMapNeeded,true)
     if ok and type(needed)=='boolean' then
       wearCounts.admitted=wearCounts.admitted+1
       watchSource=tablet;st.why='watch-map-cadence'
-      st.visibleFrames=(st.visibleFrames or 0)+1;st.lastVisible=now;st.holdPending=nil
+      if visible then st.visibleFrames=(st.visibleFrames or 0)+1;st.lastVisible=now end
+      st.holdPending=nil
       return true
     end
     if ok then wearCounts.unknown=wearCounts.unknown+1 else wearCounts.callbackError=wearCounts.callbackError+1 end

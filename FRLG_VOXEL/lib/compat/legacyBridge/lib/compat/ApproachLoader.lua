@@ -436,6 +436,9 @@ function M.install(deps)
         local c = atlas.counter
         log(("[approach] atlas decodes=%d cropHits=%d cropMisses=%d tileMisses=%d crops=%d sentinels=%d"):format(
           c("decodes"), c("cropHits"), c("cropMisses"), c("tileMisses"), (atlas.stats() or {}).crops or 0, c("sentinels")))
+        local images=atlas.stats() or {}
+        log(('[approach] atlas images hits=%d misses=%d warmed=%d errors=%d maxMs=%.3f held=%d bytes=%d'):format(
+          c('imageHits'),c('imageMisses'),c('imageWarm'),c('imageWarmErrors'),c('imageWarmMaxMs'),images.images or 0,images.imageBytes or 0))
         if atlas.workerState and atlas.workerState() ~= nil and c("workerJobs") > 0 then
           log(("[approach] atlas worker=%s jobs=%d crops=%d decodes=%d decodeMs=%.0f maxMs=%.0f dup=%d demandWhilePending=%d errors=%d"):format(
             tostring(atlas.workerState()), c("workerJobs"), c("workerCrops"), c("workerDecodes"), c("workerDecodeMs"),

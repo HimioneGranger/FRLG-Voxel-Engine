@@ -19,8 +19,13 @@ function H.new(ctx)
 end
 function H:_sources()
  local mod=self.ctx.V.mod;local sources={}
- for _,file in ipairs(mod:list('lib/mesh')or {})do
-  if file:sub(-4)=='.lua'then local name='mesh/'..file:sub(1,-5);sources[name]=assert(mod:read('lib/'..name..'.lua'))end
+ for _,dir in ipairs({'mesh','mesh/interiors','mesh/interiors/props'}) do
+  for _,file in ipairs(mod:list('lib/'..dir) or {}) do
+   if file:sub(-4)=='.lua' then local name=dir..'/'..file:sub(1,-5);sources[name]=assert(mod:read('lib/'..name..'.lua')) end
+  end
+ end
+ for _,name in ipairs({'data/InteriorWallProfile','data/InteriorWallProfiles'}) do
+  sources[name]=assert(mod:read('lib/'..name..'.lua'),'CPU interior dependency '..name)
  end
  for _,name in ipairs(extraModules)do sources[name]=assert(mod:read('lib/'..name..'.lua'),'CPU module '..name)end
  return sources

@@ -111,30 +111,65 @@ function BattleCut.new(opts)
     count = 0 }, BattleCut)
 end
 
--- Compiled { OPAQUE, CUTOUT } cut variants, or nil when unavailable.
+-- Programs belong to the module, not an individual battle instance.
+-- BattlePass release previously destroyed both, forcing recompilation later.
+local programs, warmed = {}, {}
+local function compileKind(kind)
+  if programs[kind] then return programs[kind] end
+  local src,why=BattleCut.assemble(kind=='CUTOUT' and TreeView.source(Shaders) or Shaders[kind])
+  if not src then return nil,why end
+  local ok,sh=pcall(love.graphics.newShader,src)
+  if not ok or not sh then return nil,tostring(sh) end
+  programs[kind]=sh
+  return sh
+end
 function BattleCut:shaders()
-  if self.variants then return self.variants end
+  if self.variants == programs then return self.variants end
+  self.variants = nil
   if self.broken then return nil end
-  local out = {}
-  for _, kind in ipairs({ "OPAQUE", "CUTOUT" }) do
-    local src, why = BattleCut.assemble(kind=="CUTOUT" and TreeView.source(Shaders) or Shaders[kind])
-    if not src then
-      self.broken = kind .. ": " .. tostring(why)
-      break
-    end
-    local ok, sh = pcall(love.graphics.newShader, src)
-    if not ok or not sh then
-      self.broken = kind .. ": " .. tostring(sh)
-      break
-    end
-    out[kind] = sh
+  for _,kind in ipairs({'OPAQUE','CUTOUT'}) do
+    local sh,why=compileKind(kind)
+    if not sh then self.broken=kind..': '..tostring(why);self.log('[FRLG_VOXEL] battle cutaway off: '..self.broken);return nil end
   end
-  if self.broken then
-    self.log("[FRLG_VOXEL] battle cutaway off (battles still 3D): " .. self.broken)
-    return nil
-  end
-  self.variants = out
-  return out
+  self.variants=programs
+  return programs
+end
+-- Preparation only: one retained program and real offscreen submission per call.
+function BattleCut.prepareShaders()
+  local kind=not warmed.OPAQUE and 'OPAQUE' or not warmed.CUTOUT and 'CUTOUT'
+  if not kind then return true end
+  local g=love and love.graphics
+  if not g then return false,'graphics unavailable' end
+  local target,texture,mesh,pushed
+  local ok,why=pcall(function()
+    local sh,err=compileKind(kind);assert(sh,err)
+    g.push('all');pushed=true;g.setColorMask(true,true,true,true)
+    target=g.newCanvas(4,4);texture=g.newCanvas(4,4)
+    g.setCanvas(texture);g.origin();g.setShader();g.setScissor();g.setStencilTest();g.clear(1,1,1,1)
+    g.setCanvas(target);g.clear(0,0,0,0);g.setDepthMode('always',false);g.setMeshCullMode('none');g.setWireframe(false)
+    g.setBlendMode('alpha');g.setColor(1,1,1,1)
+    mesh=g.newMesh({{'VertexPosition','float',3},{'VertexTexCoord','float',2},{'VertexNormal','float',3}},
+      {{-1,-1,0,0,0,0,0,1},{1,-1,0,1,0,0,0,1},{1,1,0,1,1,0,0,1},{-1,1,0,0,1,0,0,1}},'fan','static')
+    mesh:setTexture(texture)
+    Shaders.send(sh,'u_mvp','row',{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1})
+    Shaders.send(sh,'u_cutOrigin',{0,0,0});Shaders.send(sh,'u_cutOn',1)
+    Shaders.send(sh,'u_cutEye',{0,0,3,1});Shaders.send(sh,'u_cutD',{0,0,0,-2})
+    Shaders.send(sh,'u_terms',{1,0,0});Shaders.send(sh,'u_gradeMul',{1,1,1});Shaders.send(sh,'u_worldMul',{1,1,1})
+    Shaders.send(sh,'u_fogFar',100);Shaders.send(sh,'u_shadow',texture);Shaders.send(sh,'u_emit',texture)
+    g.setShader(sh);g.draw(mesh)
+    if g.flushBatch then g.flushBatch() end
+    Shaders.send(sh,'u_cutOn',0)
+  end)
+  local restored,err=true,nil;if pushed then restored,err=pcall(g.pop) end
+  for _,r in pairs({target=target,texture=texture,mesh=mesh})do pcall(r.release,r)end
+  if not ok or not restored then return false,tostring(why or err) end
+  warmed[kind]=true
+  return warmed.OPAQUE==true and warmed.CUTOUT==true
+end
+-- Explicit graphics-context teardown only; ordinary battle release retains them.
+function BattleCut.releasePrograms()
+  for _,sh in pairs(programs)do pcall(sh.release,sh)end
+  programs,warmed={},{}
 end
 
 -- Pure: clip-space projection of world point (x, y, z) by the row-major vp.
@@ -242,7 +277,7 @@ function BattleCut:begin(env, spec)
 end
 
 function BattleCut:finish()
-  if self.active and self.variants then
+  if self.active and self.variants == programs then
     for _,sh in pairs(self.variants)do Shaders.send(sh,"u_cutOn",0)end
   end
   if self.active or Shaders.override then Shaders.override = nil end
@@ -251,9 +286,6 @@ end
 
 function BattleCut:release()
   self:finish()
-  if self.variants then
-    for _, sh in pairs(self.variants) do if sh.release then pcall(sh.release, sh) end end
-  end
   self.variants, self.broken = nil, nil
 end
 
