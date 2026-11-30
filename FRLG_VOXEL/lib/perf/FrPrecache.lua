@@ -269,6 +269,52 @@ local function finite(x) return type(x) == "number" and x == x and x > -1e18 and
 
 -- Restore exact continuous support as well as the cell sample raster.
 -- Descriptors are bounded plain data, copied before closure creation.
+-- Read the same piecewise-linear surface used by the sand and stone mesh.
+local function sandHeight(surfaces,width,x,z)
+  if not surfaces or x<0 or x>=width or z<0 then return nil end
+  local bin=surfaces[math.floor(z)*width+math.floor(x)+1]
+  if not bin then return nil end
+  local height
+  for i=1,#bin,9 do
+    local dx,dz=x-bin[i],z-bin[i+1]
+    local bx,bz=bin[i+3]-bin[i],bin[i+4]-bin[i+1]
+    local cx,cz=bin[i+6]-bin[i],bin[i+7]-bin[i+1]
+    local det=bx*cz-bz*cx
+    if math.abs(det)>1e-12 then
+      local u,v=(dx*cz-dz*cx)/det,(bx*dz-bz*dx)/det
+      if u>=-1e-9 and v>=-1e-9 and u+v<=1+1e-9 then
+        local h=bin[i+2]+u*(bin[i+5]-bin[i+2])+v*(bin[i+8]-bin[i+2])
+        height=math.max(height or h,h)
+      end
+    end
+  end
+  return height
+end
+-- The producer stores triangles under the tile that owns them. Retain
+-- that constraint when a persistent record supplies the height query.
+local function checkedSandSurfaces(surfaces,w,h,copy)
+  if surfaces==nil then return nil end
+  assert(type(surfaces)=='table','sand support table')
+  local out=copy and {} or surfaces
+  for key,bin in pairs(surfaces) do
+    assert(finite(key) and key%1==0 and key>=1 and key<=w*h,'sand support cell')
+    assert(type(bin)=='table' and #bin>0 and #bin%9==0,'sand support triangle list')
+    local n=#bin
+    local x,z=(key-1)%w,math.floor((key-1)/w)
+    local values=copy and {} or bin
+    for k,v in pairs(bin) do
+      assert(finite(k) and k%1==0 and k>=1 and k<=n and finite(v),'sand support value')
+      if copy then values[k]=v end
+    end
+    for i=1,n,3 do
+      local px,pz,y=values[i],values[i+1],values[i+2]
+      assert(px and pz and y and px>=x-1e-6 and px<=x+1+1e-6 and pz>=z-1e-6 and pz<=z+1+1e-6 and math.abs(y)<=1000,'sand support bounds')
+    end
+    if copy then out[key]=values end
+  end
+  return out
+end
+
 function PC.heightFunction(hs,w,h,ramps)
   local copied={}
   if ramps~=nil then
@@ -299,9 +345,11 @@ function PC.heightFunction(hs,w,h,ramps)
       seen[key]=true;copied[i]={x=r.x,z=r.z,north=r.north,south=r.south,shore16=r.shore16,northEdge=curve}
     end
   end
+  local surfaces=checkedSandSurfaces(ramps and ramps.sandRidgeSurfaces,w,h,true)
   return function(cx,cy)
     local ix,iz=floor(cx),floor(cy)
     if ix<0 or iz<0 or ix>=w or iz>=h then return nil end
+    if surfaces then local height=sandHeight(surfaces,w,cx,cy);if height then return height end end
     for _,r in ipairs(copied)do
       if ix==r.x and iz==r.z then
         if r.northEdge then local q=r.northEdge;local t=(cy-r.z)/q.width;if t>=1 then return r.south end;local f=t*4;local i=math.min(4,floor(f)+1);return q.samples[i]+(q.samples[i+1]-q.samples[i])*(f-i+1)end

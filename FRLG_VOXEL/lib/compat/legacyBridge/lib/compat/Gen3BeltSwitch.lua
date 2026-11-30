@@ -190,6 +190,7 @@ function S.install(ctx, deps)
     if live then finishRecord(live, "superseded") end
     sentinels = {} -- a new engine sequence replaced any older steps
     live = h
+    if deps.onSwitch then deps.onSwitch() end
     stats.inserted = stats.inserted + 1
     note(h, { event = "inserted", recall = h.W ~= nil, throw = h.P ~= nil, id = h.id, from = h.from, to = h.to })
   end

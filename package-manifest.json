@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0-beta.9",
+  "version": "0.9.1",
   "files": [
     {
       "path": ".gitignore",
@@ -518,8 +518,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3BeltSwitch.lua",
-      "bytes": 25132,
-      "sha256": "c81e3107e5ec29e8c6df32fc00aa665960e42f7c64d6a1bc8f8432ba5b20a564"
+      "bytes": 25178,
+      "sha256": "92a4d32d8b33557e61684e02e7e826da32f8bbbd75bc9c1147e90b28d740fc81"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3BerryFeed.lua",
@@ -533,8 +533,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3ChooseYouCompat.lua",
-      "bytes": 44097,
-      "sha256": "10c2510425c796b687c7c7e92fad16e04a1c215a78bab16de7f1de19eff9d226"
+      "bytes": 44703,
+      "sha256": "5ae5d62934bea20ff33ade71fa23e39eeaec91062e24638576e39d8dc1d43bc3"
     },
     {
       "path": "FRLG_VOXEL/lib/compat/legacyBridge/lib/compat/Gen3ContentsCompat.lua",
@@ -968,8 +968,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgMesher.lua",
-      "bytes": 5498981,
-      "sha256": "07b35d694d74c8201c698f7e769224c3599a7bed8884c86ee55878ac523874b6"
+      "bytes": 5799579,
+      "sha256": "f8c94ca7534c05a3d44f0a6ee3ff507008c3c666823d7bc8080f98f0d74c4a86"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgNativeFoliage.lua",
@@ -2288,8 +2288,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecache.lua",
-      "bytes": 51508,
-      "sha256": "31bf20796c46cfd39c43e4c9aadcc20b1ed1a6263e768823ffc43e99484a837b"
+      "bytes": 53517,
+      "sha256": "b43582aeb625bb6760e6b08e52142774fae58e723473d75859b258aaaa98484d"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrecacheDependencies.lua",
@@ -2343,8 +2343,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuGeometry.lua",
-      "bytes": 10574,
-      "sha256": "0804d9a981d47e2b681d0fc3db81dcee5717c65fe9cca8bda11aafb8eaa41698"
+      "bytes": 12414,
+      "sha256": "de2b646dd0a27028794afd74dd045cce03f8ff595748fd71ecb578c36a924ede"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrPrepareCpuHost.lua",
@@ -2753,8 +2753,8 @@
     },
     {
       "path": "FRLG_VOXEL/manifest.json",
-      "bytes": 579,
-      "sha256": "cbfc67884a46a1b5a2f131c1732105cb895090cf8744ac2dee9088f24dc90543"
+      "bytes": 572,
+      "sha256": "498719bffad17324a03ec2e565b87db3cbd1eb888b4cf5edafce688a2de7d27a"
     },
     {
       "path": "FRLG_VOXEL/tools/TesterCatchActivation.lua",
@@ -2773,8 +2773,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 5379,
-      "sha256": "116f97a08820407a1ad73abbd3e2d183c4bb20d9ac87773c4b076b4823da016f"
+      "bytes": 5645,
+      "sha256": "8a54687c7bd8f7923cb85cbec11f8776b0db5a05e3c0249f93f79ff642b76c3d"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",

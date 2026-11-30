@@ -296,7 +296,8 @@ local function installChooseYou(ctx)
     ctx.claiming = on
     s = self.state
     -- no battle, nothing adopted: nothing to poll
-    if not s and not live() then return end
+    if not s and not live() then ctx.switchSave=nil; return end
+    ctx.switchSave = game and game.save
     local pending = call(Bs, "openingPending")
     if s then
       if not game or game.save ~= s.save or not live() then
@@ -808,9 +809,20 @@ function M.install(V, enabled, onBegin, deps)
         local cy = V.chooseYou
         local s = cy and cy.state
         if ctx.claiming ~= true then return false, "belt not claiming" end
-        if not isGen3(s) then return false, "no adopted Gen3 opening" end
+        if not s then
+          local b=battleState(ctx)
+          return ctx.switchSave ~= nil and call(b,"isActive")==true and not call(b,"openingPending"), "no live battle"
+        end
+        if not isGen3(s) then return false, "another opening owns the belt" end
         if s.phase ~= "complete" then return false, "opening phase " .. tostring(s.phase) end
         return true
+      end,
+      onSwitch = function()
+        -- A native opening may finish before tracked hands become available.
+        -- Attach only after an eligible player switch has secured its holds.
+        if not V.chooseYou.state then
+          V.chooseYou.state = {gen3=true, save=ctx.switchSave, phase="complete", battle={gen3Switch=true}}
+        end
       end,
       optionOn = function()
         local finder = V.mod and V.mod.find
