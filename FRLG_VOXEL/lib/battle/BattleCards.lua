@@ -969,11 +969,56 @@ local function drawHealthboxTranslated(source, id, st, x, y)
   return source:drawHealthbox(id, st)
 end
 
+-- FireRed Safari replaces the player's HP and name with the remaining
+-- balls (healthbox.lua, Safari branch). Keep the previous card's pixels
+-- only while that native box is fully settled. Card placement, stereo
+-- draws, tablet, catch effects and both native update paths run as usual.
+local function settledSafariHp(self, source, slot, st, canvas)
+  local sf = st and st.safariState
+  if self.hpStyle ~= "healthbox" or not sf or sf.rse or not st.safari or st.double
+      or not st.player or type(sf.balls) ~= "number" or not slot or not slot.hbVisible
+      or slot.hbOx ~= 0 or not source.loadedMod or not source.healthboxDraw then return end
+  local battle = source:loadedMod("battle")
+  local anim = source:loadedMod("anim")
+  local ui = source:loadedMod("ui")
+  local H = source:loadedMod("healthbox")
+  if not battle or battle._st ~= st or not anim or not anim._present or not anim._present[0]
+      or not ui or not ui.bounceOffset or ui.bounceOffset("hb", 0) ~= 0
+      or not H or not H.PLAYER_CENTER or H.center(st, 0) ~= H.PLAYER_CENTER then return end
+  local boxes = anim._stage and anim._stage.healthbox
+  local hb = boxes and boxes.player
+  if not hb or hb.visible ~= true or hb.ox ~= 0 or hb.levelUpBlend then return end
+  local chrome = source:loadedMod("src.ui.game3.battle_chrome")
+  local font = source:loadedMod("src.ui.game3.frlg_font")
+  local sheet = chrome and chrome._playerBox
+  local face = font and ((font._faces and font._faces.small) or font._small)
+  if not sheet or not face then return end
+  local prior = self.safariHp
+  local center = H.PLAYER_CENTER
+  if prior and prior.canvas == canvas and prior.st == st and prior.box == hb
+      and prior.draw == source.healthboxDraw and prior.sheet == sheet and prior.face == face
+      and prior.x == center.x and prior.y == center.y and prior.balls == sf.balls then
+    return true
+  end
+  -- No retained session or extra canvases after a battle ends.
+  return false, setmetatable({canvas=canvas, st=st, box=hb, draw=source.healthboxDraw,
+    sheet=sheet, face=face, x=center.x, y=center.y, balls=sf.balls}, {__mode="v"})
+end
+
 -- Draws one HP card canvas. source = BattleSource; slot = BattleSource:slot.
 function BattleCards:renderHp(id, source, slot, st)
   local phase = stamp(self)
   local c = self:canvas("hp", id)
   if phase then elapsed(self, "hp.canvas." .. id, phase) end
+  local pending
+  if id == 0 then
+    if c and st and st.safari then
+      local ok, hit, nextKey = pcall(settledSafariHp, self, source, slot, st, c)
+      if ok and hit then return true end
+      if ok then pending = nextKey end
+    end
+    self.safariHp = nil -- invalidate before any write, including fallback or failed draws
+  end
   phase = stamp(self)
   if not c then return false end
   local g = love.graphics
@@ -1001,11 +1046,13 @@ function BattleCards:renderHp(id, source, slot, st)
     drew = result
   end
   g.setColor(1, 1, 1, 1)
+  if pending and drew then self.safariHp = pending end
   if phase then elapsed(self, "hp.draw." .. id, phase) end
   return drew
 end
 
 function BattleCards:release()
+  self.safariHp = nil
   if self.bg and self.bg.release then pcall(self.bg.release, self.bg) end
   self.bg = nil
   if self.scratch and self.scratch.release then pcall(self.scratch.release, self.scratch) end

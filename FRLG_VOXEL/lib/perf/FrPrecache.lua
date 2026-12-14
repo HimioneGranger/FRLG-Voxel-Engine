@@ -42,6 +42,7 @@ local VoxelTreeCache = V.require("perf/FrVoxelTreeCache")
 
 local PC = {}
 PC.__index = PC
+PC.CANCELLED = {} -- distinct from on-disk integrity failures
 
 PC.BULK_PART_TARGET = 2 * 1024 * 1024 -- preparation only; stored segments/schema unchanged
 PC.CAPTURE_MS = 2.0      -- longest capture slice
@@ -313,6 +314,36 @@ local function checkedSandSurfaces(surfaces,w,h,copy)
     if copy then out[key]=values end
   end
   return out
+end
+
+-- The decoded record owns this immutable raster. Bounds are used only for
+-- falling rain while exactly this height function is attached to the scene.
+-- Leave unusually large records on the exact path to bound restore work.
+local function rainHeightBound(hs, width, height, ramps)
+  if width * height > 4096 then return nil end
+  local bound = -math.huge
+  for i = 1, width * height do
+    local value = hs[i]
+    if type(value) ~= "number" then return nil end
+    if value > bound then bound = value end -- NaN marks a missing cell.
+  end
+  for _, ramp in ipairs(ramps or {}) do
+    bound = math.max(bound, ramp.north, ramp.south)
+    if ramp.northEdge then
+      for _, value in ipairs(ramp.northEdge.samples) do bound = math.max(bound, value) end
+    end
+  end
+  local triangles = ramps and ramps.sandRidgeSurfaces
+  local count = 0
+  for _, bin in pairs(triangles or {}) do
+    count = count + #bin
+    if count > 12288 then return nil end
+    for j = 3, #bin, 3 do bound = math.max(bound, bin[j]) end
+  end
+  if bound == -math.huge or bound == math.huge then return nil end
+  -- sandHeight accepts barycentric weights within 1e-9 of a triangle.
+  -- Its verified vertex heights have magnitude <= 1000 cells.
+  return bound + 0.001
 end
 
 function PC.heightFunction(hs,w,h,ramps)
@@ -587,16 +618,21 @@ function PC:_partReader(rk, m, host)
   function P:load(i)
     self:close()
     local pm = m.parts[i]
+    local previous=host.cacheStage
+    if host.markStage then host.markStage("part-read") end
     local ok, s = pcall(cache.read, cache, Store.DIR .. rk .. ".p" .. i)
     if not ok or type(s) ~= "string" then F.fail("part " .. i .. " missing") end
     if #s ~= pm.stored then F.fail("part " .. i .. " size") end
     selfPC.stats.bytesRead = selfPC.stats.bytesRead + #s
     host.yield()
+    if host.markStage then host.markStage("part-hash") end
     if love.data.hash("md5", s) ~= pm.md5 then F.fail("part " .. i .. " md5") end
     host.yield()
+    if host.markStage then host.markStage("part-decompress") end
     local bd = love.data.decompress("data", "lz4", s)
     if not bd or bd:getSize() ~= pm.raw then F.fail("part " .. i .. " raw size") end
     host.yield()
+    if host.markStage then host.markStage(previous) end
     self.bd, self.cur = bd, i
     self.count = self.count + 1
   end
@@ -640,7 +676,7 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
     layoutVersion = m.layoutVersion, mesher = m.mesher, sig = m.sig, isBorder = m.isBorder or nil,
   }
   host.partial = rec
-  if scene.retroGrass then
+  if scene.inflight then
     scene.inflight[rec] = true
     rec.buildOwner = scene
     rec.buildCoroutine = coroutine.running()
@@ -649,6 +685,8 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
   rec.healerFR = nil
   local P = self:_partReader(rk, m, host)
   host.P = P
+  rec.cachePartReader = P
+  if host.markStage then host.markStage("mesh-upload") end
   local images = { opaque = atlas.image, under = atlas.image, over = atlas.overImage or atlas.image,
     keyed = atlas.image, shell = atlas.image }
   for _, layer in ipairs(ALL_LAYERS) do
@@ -696,6 +734,7 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
   else
     rec.openAir = m.openAir or nil
   end
+  if host.markStage then host.markStage("record-attachments") end
   rec.tris = floor(m.tris)
   V.require("render/FrShrubView").upload(rec,m.shrubCards,V.require("render/Shaders"))
   if m.lightingData then
@@ -706,6 +745,8 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
     if m.heightsMode == 1 then
       local hs, w, h = m.heights, m.w, m.h
       rec.heightFn = PC.heightFunction(hs,w,h,m.supportRamps)
+      rec.rainHeightBound = rainHeightBound(hs, w, h, m.supportRamps)
+      rec.rainHeightSource = rec.heightFn
       rec.supportRamps = m.supportRamps
     elseif m.heightsMode == 2 then
       local hs, heights = m.heights, {}
@@ -723,6 +764,7 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
   if m.maskPlan then rec.maskPlan = m.maskPlan end
   host.yield()
   -- masks
+  if host.markStage then host.markStage("mask-upload") end
   local kind = m.maskKind
   if kind == M_POOLS then
     local data = love.image.newImageData(m.mw, m.mh, "rgba8", P:view(m.maskRef))
@@ -758,6 +800,7 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
   elseif m.alphaState == 2 then rec.shadowAlpha = { hidden = m.alphaHidden, capped = m.alphaCapped } end
   host.yield()
   -- tall grass and the glass emissive masks: the same calls, in the same order, as a live build
+  if host.markStage then host.markStage("grass") end
   if m.glassSummary then rec.glass = m.glassSummary end
   if scene.retroGrass then
     local g = m.grass
@@ -782,17 +825,44 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
   end
   if m.voxelTrees then
     if not scene.voxelTrees then F.fail("voxel tree renderer unavailable") end
-    local trees=VoxelTreeCache.restore(m.voxelTrees,input.pair,m.parts,function(ref)
+    local renderer=scene.voxelTrees
+    local prepareUpload=renderer.needsPackedTemplate and function(pair,k) return renderer:needsPackedTemplate(pair,k) end
+  if host.markStage then host.markStage("tree-decode-index") end
+    local trees,uploads=VoxelTreeCache.restore(m.voxelTrees,input.pair,m.parts,function(ref)
       local view=P:view(ref)
       local ok,bytes=pcall(view.getString,view)
       view:release() -- the temporary view must not retain its decompressed part
       if not ok then error(bytes,0) end
       return bytes
-    end,host.yield)
-    rec.tris=rec.tris+scene.voxelTrees:build(rec,trees)
+    end,host.yield,prepareUpload)
+  if host.markStage then host.markStage("tree-template-upload") end
+    local began=self.clock()
+    local work,longest=0,0
+    local function account()
+      local elapsed=self.clock()-began
+      work=work+elapsed
+      longest=math.max(longest,elapsed)
+    end
+    local function checkpoint()
+      account()
+      host.yield()
+      if scene.inflight and rec.buildOwner~=scene then error(PC.CANCELLED,0) end
+      began=self.clock()
+    end
+    if renderer.prepareTemplates then
+      local ready,cold=renderer:prepareTemplates(trees,checkpoint,uploads)
+      if not ready then error(PC.CANCELLED,0) end
+      host.treeCold=cold
+    end
+  if host.markStage then host.markStage("tree-instances") end
+    rec.tris=rec.tris+renderer:build(rec,trees)
+    account()
+    host.treeWorkMs,host.treeSliceMs=work*1000,longest*1000
     host.yield()
   end
+  if host.markStage then host.markStage("finalize") end
   P:close()
+  rec.cachePartReader=nil
   host.P=nil
   -- Lab 57 SIGNS, the LAST step (nothing after it can fail): Scene prepared this build's sign textures before the
   -- mesher; the record carries the faces the mesher emitted, so the textured quads are rebuilt exactly as a live
@@ -819,6 +889,7 @@ end
 function PC:tryLoad(scene, rk, full, input, plan, host)
   local st = self.stats
   local t0 = self.clock()
+  if host.markStage then host.markStage("header-read") end
   local okR, hdr = pcall(self.cache.read, self.cache, Store.DIR .. rk .. ".h")
   if not okR or type(hdr) ~= "string" then
     st.miss = st.miss + 1
@@ -830,6 +901,7 @@ function PC:tryLoad(scene, rk, full, input, plan, host)
   st.bytesRead = st.bytesRead + #hdr
   host.yield()
   host.partial, host.P, host.nparts = nil, nil, nil
+  if host.markStage then host.markStage("header-decode") end
   local ok, rec, m = pcall(self._load, self, scene, rk, full, input, plan, host, hdr)
   if ok and rec then
     local ms = (self.clock() - t0) * 1000
@@ -846,7 +918,8 @@ function PC:tryLoad(scene, rk, full, input, plan, host)
     rec.cacheHit = true
     rec.cacheRk = rk -- Lab 59: FrPrepare's manifest names the record a hit satisfied
     rec.cacheMs = ms
-    self:_say("hit %s %s parts=%d tris=%d ms=%.1f", tostring(rec.key), rk:sub(1, 8), #m.parts, rec.tris or 0, ms)
+    local detail=host.treeCold and (" treeCold=%d treeBuildMs=%.2f treeMaxSliceMs=%.2f"):format(host.treeCold,host.treeWorkMs,host.treeSliceMs) or ""
+    self:_say("hit %s %s parts=%d tris=%d ms=%.1f%s", tostring(rec.key), rk:sub(1, 8), #m.parts, rec.tris or 0, ms,detail)
     self:_event()
     return rec
   end
@@ -854,6 +927,7 @@ function PC:tryLoad(scene, rk, full, input, plan, host)
   if host.P then pcall(host.P.close, host.P); host.P = nil end
   if host.partial then pcall(host.releaseRecord, host.partial); host.partial = nil end
   local why = ok and "load failed" or rec
+  if why == PC.CANCELLED then return nil, PC.CANCELLED end
   st.corrupt = st.corrupt + 1
   local e = self.store:remove(rk)
   self.store:queueDelete(rk, (e and e.parts) or host.nparts or 0)
@@ -1056,6 +1130,7 @@ function PC:_captureBody(item)
     if occ then
       local st = { nodes = 0 }
       m.occluders = {
+        throwTops = occ.throwTops,
         trees = occ.trees and F.project(occ.trees, 2, st) or nil,
         buildings = occ.buildings and F.project(occ.buildings, 3, st) or nil,
         blocks = occ.blocks and F.project(occ.blocks, 3, st) or nil,

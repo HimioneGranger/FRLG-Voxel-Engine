@@ -30,6 +30,12 @@ end
 function M.select(mod,scoped,engine,game,legacy)
  if not(validHex(scoped) and validHex(engine)) then return scoped end
  local aliases=type(legacy)=='table' and legacy[scoped]
+ -- Identical emitted records keep their established namespace, including individual
+ -- cache hits saved by normal gameplay before a preparation manifest exists.
+ if type(aliases)=='table' and validHex(aliases.sameRecordsAs) then
+  scoped=aliases.sameRecordsAs
+  aliases=legacy[scoped]
+ end
  if type(aliases)~='table' or not(mod and mod.cache and type(mod.cache.read)=='function') then return scoped end
  local codes={}
  for i,code in ipairs(aliases) do

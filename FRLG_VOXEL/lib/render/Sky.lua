@@ -61,6 +61,7 @@ Sky.FORMAT = {
 
 local mesh, image, gradData
 local verts, bandIdx = nil, nil   -- vertex list; band vertex -> {ring, j}
+local quantizedBands = {}
 local bandKey = nil
 local paletteKey = nil            -- worker "atmos": last colours sent to setPalette
 
@@ -195,20 +196,26 @@ end
 function Sky.setBands(frac)
   lastFrac=frac
   if not verts then return false end
-  local q = {}
+  local q = quantizedBands
+  local dirty = not bandKey
   for j = 0, SEG - 1 do
     local f = 0
     if frac then f = ((frac[(j - 1) % SEG + 1] or 0) + (frac[j % SEG + 1] or 0)) / 2 end
-    q[j] = math.floor(math.max(0, math.min(1, f)) * 32 + 0.5) / 32
+    local value = math.floor(math.max(0, math.min(1, f)) * 32 + 0.5) / 32
+    if q[j] ~= value then dirty = true; q[j] = value end
   end
-  local key = table.concat(q, ",", 0, SEG - 1)
-  if key == bandKey then return false end
-  bandKey = key
+  if not dirty then return false end
+  bandKey = true
+  local forest, horizon, sea = Sky.FOREST, Sky.HORIZON, Sky.SEA_HAZE
   for idx, bj in pairs(bandIdx) do
-    local band, low = Sky.bandColours(q[bj[2]])
-    local c = bj[1] == "horizon" and Sky.HORIZON or (bj[1] == "band" and band or low)
     local vtx = verts[idx]
-    vtx[9], vtx[10], vtx[11] = c[1], c[2], c[3]
+    if bj[1] == "horizon" then
+      vtx[9], vtx[10], vtx[11] = horizon[1], horizon[2], horizon[3]
+    else
+      local target = bj[1] == "band" and horizon or sea
+      local f = q[bj[2]]
+      for k = 1, 3 do vtx[8+k] = forest[k] + (target[k]-forest[k])*f end
+    end
   end
   if mesh then pcall(mesh.setVertices, mesh, verts) end
   return true
@@ -220,18 +227,7 @@ end
 local Perf = V.require("render/OutdoorPerf")
 local SKY_FOG = { 1000, 2000, 0 }
 local skyEnv = { fog = SKY_FOG }
-local skyT = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }
-local skyS = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }
-local skyTmp, skyMvp = {}, {}
-local function mulInto(r, a, b)
-  for i = 0, 3 do
-    local a1, a2, a3, a4 = a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4 + 4]
-    for j = 1, 4 do
-      r[i * 4 + j] = a1 * b[j] + a2 * b[4 + j] + a3 * b[8 + j] + a4 * b[12 + j]
-    end
-  end
-  return r
-end
+local skyMvp = {}
 
 -- vp = view-projection, eye = world position (cells), m = metres per cell
 function Sky.draw(vp, eye, m, env)
@@ -268,9 +264,7 @@ function Sky._drawHoist(vp, eye, m, env)
   Shaders.frame(shader, skyEnv)
   Shaders.shadow(shader, nil)
   Shaders.texSize(shader, nil)   -- no atlas tile clamp on the gradient
-  skyT[4], skyT[8], skyT[12] = eye[1], eye[2], eye[3]
-  skyS[1], skyS[6], skyS[11] = r, r, r
-  Shaders.send(shader, "u_mvp", "row", mulInto(skyMvp, mulInto(skyTmp, vp, skyT), skyS))
+  Shaders.send(shader, "u_mvp", "row", Mat4.placeInto(skyMvp, vp, eye[1], eye[2], eye[3], r))
   g.draw(sm)
   g.setShader()
   return 1

@@ -72,12 +72,11 @@ local function addBlob(self, x, z, ground, k, alpha, outdoor, reuse)
   if outdoor == false then sx,sz,directional=.8,.6,1 end -- unchanged indoor contact shape
   local cx, cz = x + sx * 0.12 * k * directional, z + sz * 0.12 * k * directional
   if sx*sx+sz*sz < .0001 or directional <= 0 then sx,sz=1,0 end
-  local ax, az = sx * 0.42 * k, sz * 0.42 * k             -- long axis
-  ax,az=sx*(.30+.12*directional)*k,sz*(.30+.12*directional)*k
+  local ax, az = sx * (.30 + .12 * directional) * k, sz * (.30 + .12 * directional) * k
   local bx, bz = -sz * 0.30 * k, sx * 0.30 * k            -- short axis
   local y = ground + 0.03
   local v = self.blobVerts
-  local n = self.blobCount * 6
+  local n = self.blobCount * 4
   local p00, p10, p11, p01
   if reuse then
     -- Lab 58 (#7): one flat row per blob corner, created once per blob slot and filled in place. Only the position
@@ -90,10 +89,17 @@ local function addBlob(self, x, z, ground, k, alpha, outdoor, reuse)
       quads[self.blobCount + 1] = q
     end
     p00, p10, p11, p01 = q[1], q[2], q[3], q[4]
-    p00[1], p00[2], p00[3], p00[12] = cx - ax - bx, y, cz - az - bz, alpha
-    p10[1], p10[2], p10[3], p10[12] = cx + ax - bx, y, cz + az - bz, alpha
-    p11[1], p11[2], p11[3], p11[12] = cx + ax + bx, y, cz + az + bz, alpha
-    p01[1], p01[2], p01[3], p01[12] = cx - ax + bx, y, cz - az + bz, alpha
+    if q.cx ~= cx or q.cz ~= cz or q.ax ~= ax or q.az ~= az or q.bx ~= bx or q.bz ~= bz
+        or p00[2] ~= y or p00[12] ~= alpha then
+      local slot = self.blobCount + 1
+      self.firstDirtyBlob = math.min(self.firstDirtyBlob or slot, slot)
+      self.lastDirtyBlob = math.max(self.lastDirtyBlob or slot, slot)
+      q.cx, q.cz, q.ax, q.az, q.bx, q.bz = cx, cz, ax, az, bx, bz
+      p00[1], p00[2], p00[3], p00[12] = cx - ax - bx, y, cz - az - bz, alpha
+      p10[1], p10[2], p10[3], p10[12] = cx + ax - bx, y, cz + az - bz, alpha
+      p11[1], p11[2], p11[3], p11[12] = cx + ax + bx, y, cz + az + bz, alpha
+      p01[1], p01[2], p01[3], p01[12] = cx - ax + bx, y, cz - az + bz, alpha
+    end
   else
     p00 = { cx - ax - bx, y, cz - az - bz, 0, 0, 0, 1, 0, 1, 1, 1, alpha }
     p10 = { cx + ax - bx, y, cz + az - bz, 1, 0, 0, 1, 0, 1, 1, 1, alpha }
@@ -101,8 +107,7 @@ local function addBlob(self, x, z, ground, k, alpha, outdoor, reuse)
     p01 = { cx - ax + bx, y, cz - az + bz, 0, 1, 0, 1, 0, 1, 1, 1, alpha }
   end
   self.blobAlpha[self.blobCount + 1] = alpha
-  v[n + 1], v[n + 2], v[n + 3] = p00, p10, p11
-  v[n + 4], v[n + 5], v[n + 6] = p00, p11, p01
+  v[n + 1], v[n + 2], v[n + 3], v[n + 4] = p00, p10, p11, p01
   self.blobCount = self.blobCount + 1
 end
 
@@ -623,28 +628,53 @@ end
 
 -- Lab 58 (#7): the blob vertices are the same for both eyes, so the mesh is filled once per frame (in prepare)
 -- instead of once per eye in drawBlobs.
-local function ensureBlobMesh(self)
+local function ensureBlobMesh(self, texture)
   if self.blobMesh then return self.blobMesh end
-  local cap = {}
-  for i = 1, Billboards.MAX_BLOBS * 6 do cap[i] = { 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1 } end
+  local cap, indices = {}, {}
+  for i = 1, Billboards.MAX_BLOBS * 4 do cap[i] = { 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1 } end
+  for i = 0, Billboards.MAX_BLOBS - 1 do
+    local v, t = i * 4, i * 6
+    indices[t + 1], indices[t + 2], indices[t + 3] = v + 1, v + 2, v + 3
+    indices[t + 4], indices[t + 5], indices[t + 6] = v + 1, v + 3, v + 4
+  end
   local ok, m = pcall(love.graphics.newMesh, Billboards.BLOB_FORMAT, cap, "triangles", "stream")
   if not ok then return nil end
+  m:setVertexMap(indices)
+  m:setTexture(texture)
+  self.uploadedBlobCount = nil
   self.blobMesh = m
-  m:setTexture(Light.blob())
   return m
 end
 
 local function uploadBlobs(self)
-  self.blobUploaded = self.prepareFrame
-  local n = self.blobCount * 6
-  if n == 0 then return end
-  if not (Shaders.get("CUTOUT") and Light.blob()) then return end
-  local m = ensureBlobMesh(self)
+  local count = self.blobCount
+  if count == 0 then return end
+  local texture = Light.blob()
+  if not (Shaders.get("CUTOUT") and texture) then return end
+  local m = ensureBlobMesh(self, texture)
   if not m then return end
-  local verts = self.blobVerts
-  for i = n + 1, #verts do verts[i] = nil end
-  m:setVertices(verts)
-  m:setDrawRange(1, n)
+  -- Switching modes can replace GPU rows without updating the reusable quads.
+  local countChanged = self.uploadedBlobCount ~= count
+  local full = countChanged or not self.reuseOn or self.uploadedBlobReuse ~= self.reuseOn
+  local first, last = self.firstDirtyBlob, self.lastDirtyBlob
+  if full or (first == 1 and last == count) then
+    local verts = self.blobVerts
+    for i = count * 4 + 1, #verts do verts[i] = nil end
+    m:setVertices(verts)
+  elseif first and first <= count then
+    -- One upload, even if moving actors occupy several disjoint slots.
+    local start = (first - 1) * 4 + 1
+    local rows = (math.min(last, count) - first + 1) * 4
+    local slice = self.blobUploadSlice or {}
+    self.blobUploadSlice = slice
+    for i = 1, rows do slice[i] = self.blobVerts[start + i - 1] end
+    for i = rows + 1, #slice do slice[i] = nil end
+    m:setVertices(slice, start)
+  end
+  if countChanged then m:setDrawRange(1, count * 6) end
+  self.uploadedBlobCount, self.uploadedBlobReuse = count, self.reuseOn
+  self.firstDirtyBlob, self.lastDirtyBlob = nil, nil
+  self.blobUploaded = self.prepareFrame
 end
 
 function Billboards:prepare(actors, env)
@@ -685,24 +715,8 @@ function Billboards:drawBlobs(env)
   local blob = Light.blob()
   if not (cutout and blob) then return 0 end
   local g = love.graphics
-  local n = self.blobCount * 6
-  if self.reuseOn then
-    if self.blobUploaded ~= self.prepareFrame then uploadBlobs(self) end -- a caller that skipped prepare's upload
-    if not self.blobMesh then return 0 end
-  else
-    if not self.blobMesh then
-      local cap = {}
-      for i = 1, Billboards.MAX_BLOBS * 6 do cap[i] = { 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1 } end
-      local ok, m = pcall(love.graphics.newMesh, Billboards.BLOB_FORMAT, cap, "triangles", "stream")
-      if not ok then return 0 end
-      self.blobMesh = m
-      m:setTexture(blob)
-    end
-    local verts = self.blobVerts
-    for i = n + 1, #verts do verts[i] = nil end
-    self.blobMesh:setVertices(verts)
-    self.blobMesh:setDrawRange(1, n)
-  end
+  if self.blobUploaded ~= self.prepareFrame then uploadBlobs(self) end
+  if not self.blobMesh or self.blobUploaded ~= self.prepareFrame then return 0 end
   g.setDepthMode("lequal", false)
   g.setShader(cutout)
   Shaders.frame(cutout, env, 0.0)

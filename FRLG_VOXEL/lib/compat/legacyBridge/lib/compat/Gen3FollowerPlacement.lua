@@ -141,7 +141,7 @@ function M.install(V,Host)
  local original=F.wildsDeploy
  local function deploy(self,W,mon,target)
   local s=self:session();local game=Runtime._game;local w=V.mod.find('wilds_of_hoenn')
-  if not(w and w.version=='1.10.1'and w.exports==W and s and s.version=='firered'and game and game.phase=='field')then return original(self,W,mon,target)end
+  if not(w and (w.version=='1.10.1' or w.version=='2.1.2')and w.exports==W and s and s.version=='firered'and game and game.phase=='field')then return original(self,W,mon,target)end
   local fa,patch=W.followerAdapter,W.enginePatch;local n=Native.current();local origin=target and target.origin
   if not(fa and patch and type(patch.canEnterWhy)=='function'and type(patch.isWarpCell)=='function'
    and origin and finite(origin[1])and finite(origin[3])and healthy(mon)and member(s,mon)

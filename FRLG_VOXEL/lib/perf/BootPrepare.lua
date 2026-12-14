@@ -14,22 +14,25 @@ function B.new(ctx)
   return self
 end
 function B:reset()
+  if self.game then self.game._questBootCacheJit = false end
   if self.host then pcall(self.host.release,self.host,self.r) end
   if self.screen then self.screen:release() end
   self.screen, self.game, self.boot, self.host, self.r, self.lastCanvas = nil, nil, nil, nil, nil, nil
   self.selected,self.lastComposedFrame = nil,nil
   self.painted, self.finished, self.done, self.bPressed, self.lastFrame = false, false, false, false, nil
   self.error,self.errorWas,self.bBlocked=nil,nil,nil
+  self.neutralSince=nil
   self.battleDone=false
   self.runtimeResources=nil
   self.ctx.ready(false)
 end
 function B:_complete()
+  if self.game then self.game._questBootCacheJit = false end
   self.done = true
   self.ctx.ready(true)
   if self.screen then self.screen:release(); self.screen=nil end
 end
-function B:hold(game)
+function B:hold(game, drawing)
   if not game or game.phase ~= "boot" then return false end
   if self.game ~= game or self.boot ~= game.boot then
     self:reset(); self.game,self.boot=game,game.boot
@@ -55,9 +58,25 @@ function B:hold(game)
     return true
   end
   if self.finished then
-    -- Do not let an A/B held during loading skip the first native instruction.
-    -- Preserve source ownership: wait for neutral rather than resetting Input.
-    for _,key in ipairs(buttons) do if isDown(input,key) or pressed(input,key) then return true end end
+    -- Only after all preparation has finished. Give a normal release priority.
+    -- Quest Continue can otherwise wait forever for a stick or a lost key-up.
+    local blocked
+    for _,key in ipairs(buttons) do
+      if isDown(input,key) or pressed(input,key) then blocked=key; break end
+    end
+    if blocked then
+      if drawing or not self.ctx.resourcesOnly or self.selected ~= "continue"
+          or not input.deferBootHolds then return true end
+      local now=self.ctx.clock()
+      if not self.neutralSince then
+        self.neutralSince=now
+        self.ctx.log("boot release waiting key="..blocked)
+      end
+      if now-self.neutralSince < 1 then return true end
+      -- Run only on a fixed step, after Input:step, never while drawing.
+      input:deferBootHolds(buttons)
+      self.ctx.log("boot release deferred key="..blocked)
+    end
     self:_complete()
     return false
   end
@@ -80,7 +99,7 @@ function B:_paint(canvas,w,h)
   if not ok then error(err,0) end
 end
 function B:draw(game,w,h,frame)
-  if not self:hold(game) then return false end
+  if not self:hold(game,true) then return false end
   self.screen=self.screen or self.ctx.screen.new()
   local canvas
   if self.error then
@@ -93,12 +112,13 @@ function B:draw(game,w,h,frame)
     canvas=self.lastCanvas
   elseif not self.painted then
     -- No world resources, scene, cache validation or map planning before this first paint.
-    canvas=self.screen:canvas(960,640,{phase="check",done=0,total=0,frac=0},self.ctx.clock())
+    canvas=self.screen:canvas(960,640,{phase=self.ctx.resourcesOnly and "battle" or "check",done=0,total=0,frac=0},self.ctx.clock())
   else
     local ok,err=pcall(function()
     self.r=self.r or self.ctx.renderer()
-    self.host=self.host or self.ctx.host()
-    if not self.host then
+    -- Quest streaming retains battle preparation but never enters the full-world driver.
+    if not self.ctx.resourcesOnly then self.host=self.host or self.ctx.host() end
+    if not self.ctx.resourcesOnly and not self.host then
       -- The normal field path remains available if first-load caching is unavailable.
       error("First-load cache driver unavailable",0)
     else
@@ -132,9 +152,11 @@ function B:draw(game,w,h,frame)
           self.battleDone=true; prepared=true
         end
       end
-      local active=self.host:frame(self.r,game,false,false,false,{preintro=true,bootB=b,bootPressed=self.bPressed})
+      local active=self.host and self.host:frame(self.r,game,false,false,false,{preintro=true,bootB=b,bootPressed=self.bPressed})
       self.bPressed=false
-      if active then canvas=self.host:canvas(960,640)
+      if active then
+        if self.host.Screen then self.host.Screen.observeStage(self.host.prog,self.host.prep) end
+        canvas=self.host:canvas(960,640)
       elseif not prepared then
         canvas=self.screen:canvas(960,640,{phase="battle",done=completed,total=total,
           frac=total>0 and completed/total or 0,canSkip=true,
@@ -145,7 +167,7 @@ function B:draw(game,w,h,frame)
     if not ok then
       self.error,self.errorWas=tostring(err),nil
       self.ctx.log("Boot preparation failed: " .. self.error)
-      if not self.host then
+      if not self.ctx.resourcesOnly and not self.host then
         local got,h=pcall(self.ctx.host)
         if got then self.host=h end
       end
@@ -159,6 +181,14 @@ function B:draw(game,w,h,frame)
   end
   if not canvas then error("Boot preparation screen unavailable",0) end
   self:_paint(canvas,w,h)
+  -- Renew only after a successful paint of the actual bulk world preparation.
+  -- A failure, skip, other preparation or missing paint relinquishes the foreground VM.
+  if self.host and self.host.ctx and self.host.ctx.android then
+    local p = self.host.prep
+    local phase = p and p.phase
+    local bulk = phase == "run" or phase == "tiles" or phase == "cpu"
+    game._questBootCacheJit = self.host.shown and not self.error and not self.finished and bulk and self.boot or false
+  end
   self.lastFrame,self.lastCanvas=frame,canvas
   -- Native artwork uses a 240x160 canvas. It is only a backing placeholder;
   -- the final render.compose pass paints this same screen at panel resolution.

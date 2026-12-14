@@ -455,6 +455,27 @@ function HostApi:suppressMask(controls, menuOpen)
 end
 
 ------------------------------------------------------------ world queries
+-- Called once per precipitation update. A transition, live mesher, cave
+-- projection or replacement sampler falls back to the exact point query.
+function HostApi:rainHeightBound()
+  local scene = self.scene
+  if not scene or not scene.placed or scene._caveFreePlacements ~= scene.placed then return nil end
+  if rawget(scene, "heightAt") or rawget(scene, "nativeHeightAt") then return nil end
+  for _, placement in ipairs(scene.placed) do
+    if not placement.border then
+      local rec = scene.cache[placement.key]
+      if rec and not rec.failed and not rec.empty then
+        if not rec.rainHeightBound or rec.heightFn ~= rec.rainHeightSource or rec.heights or rec.compiledCaveQuery then return nil end
+        local x, z = placement.ox, placement.oy
+        if x ~= math.floor(x) or z ~= math.floor(z) then return nil end
+        -- nativeHeightAt selects the first matching placement. Inside this
+        -- rectangle later placements cannot contribute, even if they overlap.
+        return rec.rainHeightBound, x, z, x + rec.w, z + rec.h
+      end
+    end
+  end
+end
+
 function HostApi:heightAt(wx, wz)
   if not self.scene then return nil end
   local ok, v = pcall(self.scene.heightAt, self.scene, wx, wz)
@@ -481,7 +502,7 @@ function HostApi:locate(wx, wz)
       if w and h then
         local lx, lz = cx - p.ox, cz - p.oy
         if lx >= 0 and lz >= 0 and lx < w and lz < h then
-          return p.id, lx, lz, p.def
+          return p.id, lx, lz, p.def, rec
         end
       end
     end
@@ -545,6 +566,14 @@ function HostApi:vegetationAt(wx, wz)
   end
   if known then return math.min(1, count / 12) end
   return nil -- Unknown is distinct from a genuinely tree-free street.
+end
+
+-- Same placed record and origin as the ordinary world queries.
+function HostApi:barrierTop(wx, wz)
+  local id, x, z, _, rec = self:locate(wx, wz)
+  if not id or id ~= self.scene.rootId or not rec or rec.failed or rec.empty then return nil end
+  local caps = rec.occluders and rec.occluders.throwTops
+  if caps then return caps[z * rec.w + x + 1] end
 end
 
 function HostApi:isWater(wx, wz)
@@ -942,6 +971,7 @@ end
 ------------------------------------------------------------ exports table
 function HostApi:_buildExports()
   local self_ = self
+  local function heightAt(wx, wz) return self_:heightAt(wx, wz) end
   return {
     api = HostApi.API,
     version = HostApi.VERSION,
@@ -966,10 +996,14 @@ function HostApi:_buildExports()
       forceHour = function(hour) return self_:debugForceHour(hour) end, -- worker "atmos"
     },
     world = {
-      heightAt = function(wx, wz) return self_:heightAt(wx, wz) end,
+      heightAt = heightAt,
+      rainHeightBound = function(active)
+        if active == heightAt and self_.heightAt == HostApi.heightAt then return self_:rainHeightBound() end
+      end,
       locate = function(wx, wz) return self_:locate(wx, wz) end,
       isWater = function(wx, wz) return self_:isWater(wx, wz) end,
       vegetationAt = function(wx, wz) return self_:vegetationAt(wx, wz) end,
+      barrierTop = function(wx, wz) return self_:barrierTop(wx, wz) end,
       isWalkable = function(wx, wz) return self_:isWalkable(wx, wz) end,
       behavior = function(wx, wz) return self_:behavior(wx, wz) end,
       elevation = function(wx, wz) return self_:elevation(wx, wz) end,

@@ -16,7 +16,8 @@
 --     MIN_MS..MAX_MS;
 --   * starts a cycle explicitly only once the heap passes START_RATIO x the heap
 --     right after the last cycle (no step at all below that: zero cost);
---   * above CEIL_KB steps aggressively (AGGRESSIVE_MS), and above OVERFLOW_KB
+--   * spreads catch-up over the approach to CEIL_KB and ramps to full
+--     recovery work only under sustained pressure. Above OVERFLOW_KB it
 --     hands the collector back to the automatic one (stepmul restored) until the
 --     cycle ends, so falling behind can never run the process out of memory;
 --   * restores the automatic collector (restart + the saved stepmul) on release.
@@ -46,6 +47,13 @@ M.START_RATIO = 1.7
 M.CEIL_KB = 600 * 1024
 M.START_CEILING_FRACTION = 0.75 -- reserve headroom for normal-budget collection
 M.MIN_RESTART_GROWTH_KB = 32 * 1024 -- avoid continuous cycles on large live heaps
+-- 3343 walked up to 600 MiB before jumping directly from 0.5 to 6 ms.
+-- Use the preceding 60 MiB for incremental work. Keep the same emergency
+-- service rate with 96 MiB of runway before the automatic safety handoff.
+M.RAMP_KB = 540 * 1024
+M.RAMP_RESTART_KB = 24 * 1024
+M.CEIL_MS = 1.25
+M.RECOVERY_KB = 672 * 1024
 M.AGGRESSIVE_MS = 6.0
 M.OVERFLOW_KB = 768 * 1024
 M.MAX_CALLS = 4096        -- hard bound on chunks per frame
@@ -151,10 +159,21 @@ function M:noteWait(waitMs)
 end
 
 function M:budget(heapKB)
-  if heapKB and heapKB >= M.CEIL_KB then return M.AGGRESSIVE_MS end
   local b = self.idleEmaMs - M.MARGIN_MS
   if b < M.MIN_MS then b = M.MIN_MS elseif b > M.MAX_MS then b = M.MAX_MS end
-  return b
+  if not heapKB or heapKB <= M.RAMP_KB then return b end
+  if heapKB >= M.RECOVERY_KB then return M.AGGRESSIVE_MS end
+  local floor
+  if heapKB < M.CEIL_KB then
+    local t = (heapKB - M.RAMP_KB) / (M.CEIL_KB - M.RAMP_KB)
+    floor = M.MIN_MS + (M.CEIL_MS - M.MIN_MS) * t
+  else
+    -- Bounded for brief overshoots. Persistent growth still accelerates
+    -- the sweep well before the watchdog hands back control at 768 MiB.
+    local t = (heapKB - M.CEIL_KB) / (M.RECOVERY_KB - M.CEIL_KB)
+    floor = M.CEIL_MS + (M.AGGRESSIVE_MS - M.CEIL_MS) * t * t
+  end
+  return math.max(b, floor)
 end
 
 -- A completed cycle (any source): remember the post-cycle heap.
@@ -230,7 +249,11 @@ function M:step()
     local post = self.postCycleKB or kb
     -- A large live baseline can put the ratio threshold above the emergency
     -- ceiling. Begin ordinary bounded work before reaching that ceiling.
-    local headroomStart = math.max(M.CEIL_KB * M.START_CEILING_FRACTION, post + M.MIN_RESTART_GROWTH_KB)
+    -- A completed incremental sweep may still include allocations made
+    -- during that cycle. At pressure, require less new growth before marking
+    -- again, while leaving a genuinely quiet live heap alone.
+    local growth = post >= M.RAMP_KB and M.RAMP_RESTART_KB or M.MIN_RESTART_GROWTH_KB
+    local headroomStart = math.max(M.CEIL_KB * M.START_CEILING_FRACTION, post + growth)
     local startAt = math.min(post * M.START_RATIO, headroomStart)
     if kb < startAt and not ceiling then return 0 end -- nothing to do: no cost
     self.cycleActive = true
@@ -242,12 +265,14 @@ function M:step()
   local t0 = clock()
   local limit = t0 + budget / 1000
   local calls, maxChunk, done = 0, 0, false
+  -- One boundary read per chunk. The measured span includes loop bookkeeping.
+  local previous = t0
   repeat
-    local c0 = clock()
     local ok, complete = pcall(gc, "step", M.CHUNK_KB)
     pcall(gc, "stop") -- re-stop after EVERY step: LUA_GCSTEP re-arms the trigger
     local c1 = clock()
-    if c1 - c0 > maxChunk then maxChunk = c1 - c0 end
+    if c1 - previous > maxChunk then maxChunk = c1 - previous end
+    previous = c1
     calls = calls + 1
     if not ok then self.total.errors = self.total.errors + 1; break end
     if complete == true then done = true; break end
@@ -287,11 +312,11 @@ function M:windowLine(frames)
   local w = self.win
   local n = math.max(1, w.stepFrames)
   local heapMin = w.heapMin == math.huge and 0 or w.heapMin
-  local line = ("pacer gc-slack n=%d owned=%d stepFrames=%d stepMs avg=%.3f max=%.3f chunkMaxMs=%.3f budgetMs avg=%.2f idleEmaMs=%.2f heapMB min=%.1f max=%.1f postCycleMB=%.1f cycles=%d started=%d ceilingHits=%d overflows=%d releases=%d acquires=%d rearmed=%d errors=%d stepmul=%d chunkKB=%d startRatio=%.2f ceilMB=%d")
+  local line = ("pacer gc-slack n=%d owned=%d stepFrames=%d stepMs avg=%.3f max=%.3f chunkMaxMs=%.3f budgetMs avg=%.2f idleEmaMs=%.2f heapMB min=%.1f max=%.1f postCycleMB=%.1f cycles=%d started=%d ceilingHits=%d overflows=%d releases=%d acquires=%d rearmed=%d errors=%d stepmul=%d chunkKB=%d startRatio=%.2f ceilMB=%d rampMB=%d recoverMB=%d ceilMs=%.2f")
     :format(frames or w.frames, w.ownedFrames, w.stepFrames, w.stepSum / n, w.stepMax, w.chunkMax,
       w.budgetSum / n, self.idleEmaMs, heapMin / 1024, w.heapMax / 1024, (self.postCycleKB or 0) / 1024,
       w.cycles, w.started, w.ceilingHits, w.overflows, w.releases, w.acquires, w.rearmed, self.total.errors,
-      M.STEPMUL, M.CHUNK_KB, M.START_RATIO, M.CEIL_KB / 1024)
+      M.STEPMUL, M.CHUNK_KB, M.START_RATIO, M.CEIL_KB / 1024, M.RAMP_KB / 1024, M.RECOVERY_KB / 1024, M.CEIL_MS)
   self:_newWindow()
   return line
 end

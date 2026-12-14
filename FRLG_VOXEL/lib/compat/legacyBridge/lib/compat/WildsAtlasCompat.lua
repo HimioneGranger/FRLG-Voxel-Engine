@@ -44,7 +44,7 @@ M.MEMO_SLOTS = 2          -- decoded shards kept by the synchronous path (Lab 58
 M.MEMO_MAX_BYTES = 14 * 1024 * 1024
 M.TILE = 128              -- getPixel misses crop an aligned TILE x TILE tile of the shard
 M.WILDS_VERSION = "1.5.0" -- legacy public pin
-M.SUPPORTED_VERSIONS = { ["1.5.0"] = true, ["1.7.1"] = true, ["1.10.1"] = true }
+M.SUPPORTED_VERSIONS = { ["1.5.0"] = true, ["1.7.1"] = true, ["1.10.1"] = true, ["2.1.2"] = true }
 M.WORKER = true           -- Lab 60: decode warm jobs on a love.thread worker when the thread API is reachable
 M.WORKER_IDLE_S = 4       -- the worker exits after this long without work (restarted on demand)
 M.WORKER_TIMEOUT_S = 30   -- an in-flight request older than this is treated as a hung worker
@@ -441,6 +441,30 @@ local function wrapAtlas(s)
   if not(a and type(a.image)=='function')then return end
   local raw=a.image
   s.atlasHooks={}
+  -- Transfer ownership of a ready packed crop, never lend an LRU reference
+  -- to the independent recent-sheets owner. A miss performs no I/O here.
+  local function takePacked(owner,key,x,y,w,h)
+    if S~=s or not s.on or owner~=s.wmod or not key:match("^assets/atlas/combat/") then return end
+    local file=owner.assets:path(key)
+    local list=s.rects[file]
+    if not list then return end
+    for i=1,#list do
+      local r=list[i]
+      if r.x==x and r.y==y and r.w==w and r.h==h then
+        table.remove(list,i)
+        if #list==0 then s.rects[file]=nil end
+        if s.fileLast[file]==r then s.fileLast[file]=nil end
+        s.nCrops,s.bytes=s.nCrops-1,s.bytes-r.bytes
+        s.packedHits=(s.packedHits or 0)+1
+        print("[Quest3346] packed hit="..s.packedHits.." "..key)
+        return r.data
+      end
+    end
+  end
+  if a.takePacked==nil then
+    s.atlasHooks[#s.atlasHooks+1]={name='takePacked',raw=nil,wrapper=takePacked}
+    a.takePacked=takePacked
+  end
   local function image(owner,path,...)
     if S~=s or not s.on or owner~=s.wmod or type(path)~='string'then return raw(owner,path,...)end
     local e=s.images[path]

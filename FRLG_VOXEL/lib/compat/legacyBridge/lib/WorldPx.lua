@@ -50,6 +50,13 @@ function WorldPx.new(getVrHost)
     return h.world.isWater(px / PX, pz / PX)
   end
 
+  function M.barrierTop(px, pz)
+    local h = vh()
+    if not (h and h.world.barrierTop) then return nil end
+    local y = h.world.barrierTop(px / PX, pz / PX)
+    if type(y) == 'number' then return y * PX end
+  end
+
   function M.isWalkable(px, pz)
     local h = vh()
     if not h then return nil end

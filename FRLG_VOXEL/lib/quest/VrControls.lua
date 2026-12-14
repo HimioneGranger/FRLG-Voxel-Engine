@@ -65,6 +65,7 @@ M.SPECS = {
 -- and OFF only. The old `quality` profile choice stays readable and is carried over once (migrateDisplay).
 M.DISPLAY_GROUP = { id = "group.vrdisplay", label = "VR DISPLAY" }
 M.REFRESH_BASE = { 72, 80, 90 }
+local STREAM = { id = "frlgvoxel:map-stream", key = "perf_next_map_stream", label = "MAP STREAM", kind = "toggle", default = true }
 M.DISPLAY_SPECS = {
   { id = "frlgvoxel:eye-res", key = "eye_res", label = "RESOLUTION", kind = "number",
     min = 70, max = 130, step = 10, default = 100, suffix = "%" },
@@ -82,7 +83,7 @@ M.PERF_SPECS = {
   { id = "frlgvoxel:gc-render-test", key = "perf_gc_render", label = "GC RENDER TEST", kind = "toggle", default = false },
   -- Lab 49 (lib/quest/FlatRate.lua): same key, choices and default as main.lua's schema
   { id = "frlgvoxel:flat-rate", key = "perf_flat_rate", label = "FLAT DRAW RATE", kind = "choice",
-    choices = { { "EVERY FRAME", "1" }, { "HALF", "2" }, { "THIRD", "3" } }, default = "3" },
+    choices = { { "EVERY FRAME", "1" }, { "HALF", "2" }, { "ADAPTIVE", "3" } }, default = "3" },
   -- Lab 51: same keys and defaults as main.lua's schema
   { id = "frlgvoxel:skip-present", key = "perf_skip_present", label = "SKIP PRESENT", kind = "toggle", default = true },
   { id = "frlgvoxel:alloc-trim", key = "perf_alloc_trim", label = "ALLOC TRIM", kind = "toggle", default = true },
@@ -103,7 +104,7 @@ M.LOOK_SPECS = {
     choices = { { "MOVING", "moving" }, { "FIXED", "fixed" }, { "OFF", "off" } }, default = "fixed" },
 }
 M.LOOK_SPECS[#M.LOOK_SPECS+1]={id="frlgvoxel:voxel-trees",key="fr_trees",label="TREES",kind="choice",
- choices={{"CARDS","sheet"},{"VOXEL","voxel"},{"VOXEL LOW RES","voxel_low"}},default="sheet"}
+ choices={{"CARDS","sheet"},{"VOXEL","voxel"},{"VOXEL LOW RES","voxel_low"},{"VOXEL NATIVE TEST","voxel_native_test"}},default="sheet"}
 M.SPEED_GROUP = { id = "group.vroutspeed", label = "OUTDOOR SPEED" }
 M.SPEED_SPECS = {
   { id = "frlgvoxel:frame-hoist", key = "perf_frame_hoist", label = "FRAME HOIST", kind = "toggle", default = true },
@@ -156,7 +157,7 @@ local STATUS_ID = "frlgvoxel:display-apply"
 local function isOurs(id)
   if id == M.GROUP.id or id == M.DISPLAY_GROUP.id or id == M.PERF_GROUP.id or id == STATUS_ID then return true end
   if id == M.LOOK_GROUP.id or id == M.SPEED_GROUP.id then return true end -- Lab 55
-  if id == M.WORLD_GROUP.id or id == WORLD_SIZE_ID then return true end -- Lab 57
+  if id == M.WORLD_GROUP.id or id == WORLD_SIZE_ID or id == STREAM.id then return true end -- Lab 57
   for _, spec in ipairs(M.SPECS) do if spec.id == id then return true end end
   for _, spec in ipairs(M.DISPLAY_SPECS) do if spec.id == id then return true end end
   for _, spec in ipairs(M.PERF_SPECS) do if spec.id == id then return true end end
@@ -260,7 +261,7 @@ end
 
 local function buildRow(env, spec)
   return {
-    id = spec.id, label = spec.label,
+    id = spec.id, label = (env.streamActive and spec.key == "perf_precache_first_load") and "PREPARE FX" or spec.label,
     value = function() return display(spec, current(env, spec), env) end,
     step = function(c, dir)
       local nv, changed = stepped(spec, current(env, spec), dir, env)
@@ -428,6 +429,7 @@ function M.install(env)
       for _, spec in ipairs(M.DISPLAY_SPECS) do
         if not have[spec.id] then rows[#rows + 1] = buildRow(e, spec) end
       end
+      if e.android and not have[STREAM.id] then rows[#rows + 1] = buildRow(e, STREAM) end
       for _, spec in ipairs(M.PERF_SPECS) do
         if not have[spec.id] then rows[#rows + 1] = buildRow(e, spec) end
       end
@@ -449,6 +451,7 @@ function M.install(env)
   removeOurs(Rows)
   Rows.GROUPS[#Rows.GROUPS + 1] = { id = M.GROUP.id, label = M.GROUP.label, members = memberIds() }
   local displayMembers = memberIds(M.DISPLAY_SPECS)
+  if env.android then displayMembers[#displayMembers + 1] = STREAM.id end
   displayMembers[#displayMembers + 1] = STATUS_ID
   Rows.GROUPS[#Rows.GROUPS + 1] = { id = M.DISPLAY_GROUP.id, label = M.DISPLAY_GROUP.label,
     members = displayMembers }

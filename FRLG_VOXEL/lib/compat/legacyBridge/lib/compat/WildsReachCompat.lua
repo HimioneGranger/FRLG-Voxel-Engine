@@ -479,7 +479,7 @@ function M.install(ctx)
     local reach = self.reach
     local outside = false
     if reach and px and not st.keyBad then outside = reach[py * 65536 + px] ~= true end -- the stock set's key (Reachability.key)
-    local stale = ctx.version == "1.10.1" and reach and type(self._reachStale) == "function" and self:_reachStale()
+    local stale = (ctx.version == "1.10.1" or ctx.version == "2.1.2") and reach and type(self._reachStale) == "function" and self:_reachStale()
     if outside or stale or (not reach and self.reachAge >= FIRST_MEASURE_TICKS) then
       startJob(st, self, reach ~= nil)
     end
@@ -565,7 +565,7 @@ function M.install(ctx)
   -- 1.10.1 already owns a cached view used directly by randomCell/refill.
   -- Preserve that view and its unrestricted ambient-water eligibility.
   local prevEligible = st.prevEligible
-  if ctx.version ~= "1.10.1" then
+  if (ctx.version ~= "1.10.1" and ctx.version ~= "2.1.2") then
   setOverride(st, source, "eligibleCells", function(self, terrain)
     if S ~= st or self ~= st.source then return prevEligible(self, terrain) end
     local list = self.cells and self.cells[terrain]

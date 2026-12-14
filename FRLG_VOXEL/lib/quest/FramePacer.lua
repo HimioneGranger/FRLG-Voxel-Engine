@@ -321,7 +321,12 @@ function FramePacer.new(opts)
     sample=function(id,t0,token,code,delta,period)
       if not self:_xrOwned() or token~=self.frameNo or not self.xrRecords[id] then return false end
       local r=self.xrRecords[id]
-      r.completed=r.completed+1;r.elapsed=r.elapsed+getTime()-t0
+      local elapsed = getTime() - t0
+      r.completed=r.completed+1;r.elapsed=r.elapsed+elapsed
+      if id == 1 then
+        -- Only a successful native wait offers slack. xrBeginFrame can do real work.
+        self.nativeWaitForGc = (self.nativeWaitForGc or 0) + (code == 0 and elapsed or 0)
+      end
       if code~=0 then r.errors=r.errors+1 end
       if id==1 and code==0 then r.delta,r.period=delta,period end
       return true
@@ -402,6 +407,8 @@ function FramePacer:_bindXrTiming()
     self.xrRegistry,self.xrPrevious=r,r.xrObserver;r.xrObserver=self.xrObserver
   end
 end
+local packRow = "%s,%.3f,%s,%s,%.3f,%.3f,%.3f,%s,%s,%s,%s,%s,%.3f,%.3f,%.3f,%s,%s,%.3f,%s,%.3f,%s,%.3f,%s,%s,%.3f,%s,%s,%s,%s,%s,%s,%s,%s,%.3f"
+local unpackRow = table.unpack or unpack
 function FramePacer:_recordChronology(index,wall,atomicObserved)
   if not self.cpuEnabled then return end
   local row=self.chronology[index]
@@ -427,6 +434,8 @@ function FramePacer:_recordChronology(index,wall,atomicObserved)
   row[30],row[31],row[32]=scope and scope.entryRunning or -1,scope and scope.duringRunning or -1,scope and scope.exitRunning or -1
   row[33]=valid and scope.renderOK or -1
   row[34]=valid and scope.heapDeltaKiB or -1
+  -- Keep the log wire format, but never format 10,200 fields on one XR tick.
+  self.chronoParts[index]=packRow:format(unpackRow(row,1,34))
 end
 function FramePacer:_logChronology(n)
   if not self.cpuEnabled then return end
@@ -434,20 +443,16 @@ function FramePacer:_logChronology(n)
   self.log("pacer chronology v=2 rows="..count.." omitted="..math.max(0,n-count)
     .." missing=-1 pauseStage=0:normal,1:base,2:stopped scopePhase=0:off,1:settle,2:A1,3:B,4:A2,5:invalid scopeSpan=inclusive-policy-and-callback gcStepKB="..FramePacer.GC_STEP_KB.." fields="..CHRONO_FIELDS)
   local prefix="pacer chronology-data v=2 rows="
-  local line=prefix
+  local parts, first, bytes = self.chronoParts, 1, #prefix
   for i=1,count do
-    local row=self.chronology[i]
-    for j=1,34 do
-      local v=row[j]
-      if j==2 or (j>=5 and j<=7) or j==13 or j==14 or j==15 or j==18 or j==20 or j==22 or j==25 or j==34 then
-        self.chronoParts[j]=("%.3f"):format(v)
-      else self.chronoParts[j]=tostring(v) end
+    local size=#parts[i]
+    if i>first and bytes+1+size>CHRONO_LINE_BYTES then
+      self.log(prefix .. table.concat(parts,";",first,i-1))
+      first,bytes=i,#prefix
     end
-    local encoded=table.concat(self.chronoParts,",")
-    if #line+#encoded+1>CHRONO_LINE_BYTES and #line>#prefix then self.log(line);line=prefix end
-    line=line..(#line>#prefix and ";" or "")..encoded
+    bytes=bytes+size+(i>first and 1 or 0)
   end
-  if #line>#prefix then self.log(line) end
+  if first<=count then self.log(prefix .. table.concat(parts,";",first,count)) end
 end
 
 function FramePacer:_fieldInnerOwned()
@@ -1176,6 +1181,7 @@ function FramePacer:_wrapXR(xr)
         waitFrame = function(...)
           pacer:_slackBeforeWait() -- Lab 51: GC MODE SLACK steps in the idle time (no-op otherwise)
           local t0 = getTime()
+          pacer.nativeWaitForGc = nil
           return pacer:_waitDone(t0, XR.waitFrame(...))
         end,
         endFrame = function(...)
@@ -1220,7 +1226,10 @@ function FramePacer:_waitDone(t0, ...)
   local cur = self.cur
   cur.wait = cur.wait + dt
   local s = self.slack
-  if s and self.gcMode == "slack" then s:noteWait(dt * 1000) end
+  if s and self.gcMode == "slack" then
+    -- Hosts without native timing retain the wrapper estimate.
+    s:noteWait((self.nativeWaitForGc or dt) * 1000)
+  end
   return ...
 end
 

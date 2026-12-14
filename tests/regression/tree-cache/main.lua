@@ -61,7 +61,7 @@ local function run()
   return{}
  end}
  local PC=module(OVER..'perf/FrPrecache.lua',V)
- local pc=setmetatable({},PC)
+ local pc=setmetatable({clock=love.timer.getTime},PC)
  local meta={full='fixture|vt=1',key='fixture',w=2,h=2,originX=0,originY=0,pair=raw.pair,mesher='FrlgMesher',tris=0,maskKind=0,alphaState=0,layers={},voxelTreeMode=true,voxelTrees=stored,parts=parts}
  local function header(m)local s=pc:_encodeHeader(m);return s..love.data.hash('md5',s)end
  check('actual header roundtrip includes voxel payload',function()local m=pc:_decodeHeader(header(meta),meta.full);assert(m.voxelTreeMode and equal(m.voxelTrees,stored))end)
@@ -72,9 +72,19 @@ local function run()
  -- Run the unmodified renderer's record constructor with counted GPU stubs.
  local allocations,releases=0,0
  love.graphics={newMesh=function(fmt,rows)
-  allocations=allocations+1;return{release=function()releases=releases+1 end}
+  allocations=allocations+1;return{setVertexMap=function(_,indices)
+   assert(#indices>0 and #indices%3==0)
+   for _,index in ipairs(indices)do assert(index>=1 and index<=#rows)end
+  end,release=function()releases=releases+1 end}
  end}
- local R=module(BASE..'render/FrlgVoxelTrees.lua',{require=function()return{}end})
+ local testHost={}
+ function testHost.require(n)
+  if n=='render/FrlgForestCopies' or n=='render/FrlgLandscapeDetail' then
+   return module(BASE..n..'.lua',testHost)
+  end
+  return {}
+ end
+ local R=module(BASE..'render/FrlgVoxelTrees.lua',testHost)
  local renderer=R.new();local rec={}
  check('actual batch reconstruction preserves placements and LOD references',function()
   assert(renderer:build(rec,restored)==2);assert(#rec.frVoxelTrees==2 and #rec.frVoxelTreeGroups==2)

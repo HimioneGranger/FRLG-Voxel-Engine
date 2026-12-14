@@ -26,6 +26,8 @@ local InteriorDoorLive = V.require("render/InteriorDoorLive")
 local okFurnitureSupport,NativeFurnitureSupport=pcall(V.require,"mesh/interiors/props/NativeFurnitureSupport")
 local Mat4 = V.require("render/Mat4")
 local Perf = V.require("render/OutdoorPerf") -- Lab 55
+local Stream=V.require("perf/FrStream")
+local function streaming() return Perf.nextMapStreaming==true end
 local Shaders = V.require("render/Shaders")
 local Shrubs = V.require("render/FrShrubView")
 local TreeView=V.require("render/FrlgTreeView")
@@ -75,6 +77,30 @@ Scene.DEFER_HOLD_TRIS = 400000 -- geometry held for deferred masks (tris, all pe
 
 local function now()
   return (love and love.timer and love.timer.getTime and love.timer.getTime()) or os.clock()
+end
+
+-- Retain only this pump's longest contiguous stage. A resumed coroutine gets
+-- its previous label back, so time suspended across frames is never counted.
+local questPump=love.system and love.system.getOS and love.system.getOS()=="Android"
+local function pumpStage(self,label,key)
+  local t=self._pumpTiming
+  if not t or not t.active then return end
+  local clock=now()
+  local span=clock-t.since
+  if span>t.max then t.max,t.maxLabel,t.maxKey=span,t.label,t.key end
+  t.since,t.label=clock,label
+  if key~=nil then t.key=key end
+end
+
+local function finishPump(self)
+  local t=self._pumpTiming
+  if not t or not t.active then return end
+  pumpStage(self,"end")
+  t.active=false
+  if t.since-t.start>=.009 then
+    self.log(("slow map pump root=%s totalMs=%.2f maxStageMs=%.2f stage=%s job=%s"):format(
+      tostring(self.rootId),1000*(t.since-t.start),1000*t.max,t.maxLabel,tostring(t.maxKey or "-")))
+  end
 end
 
 -- Lab 58 speed items owned by the sea/layout worker (flags "seaview", "layoutpoll"); nil = absent = Lab 57 paths.
@@ -928,6 +954,7 @@ end
 
 local function releaseRecord(rec)
   if not rec then return end
+  if rec.cachePartReader then rec.cachePartReader:close();rec.cachePartReader=nil end
   InteriorDoorLive.release(rec.interiorDoorState);rec.interiorDoorState=nil
   Shrubs.release(rec)
   RockOutline.release(rec.rockOutline);rec.rockOutline=nil
@@ -966,6 +993,11 @@ local function releaseRecord(rec)
   if rec.solarField and rec.solarField.release then pcall(rec.solarField.release, rec.solarField) end
   rec.solarField = nil
   rec.shadowData = nil
+  if rec.parkedSun then
+    local image=rec.parkedSun.image
+    if image~=rec.poolsOnly then pcall(image.release,image) end
+    rec.parkedSun=nil
+  end
   if rec.poolsOnly and rec.poolsOnly.release then pcall(rec.poolsOnly.release,rec.poolsOnly) end
   rec.poolsOnly=nil
   if rec.lightRecord then rec.lightRecord:release();rec.lightRecord=nil end
@@ -1176,7 +1208,13 @@ function Scene:_mask(rec, geom, input)
     -- (Solar never re-marches it), so the record is complete as built.
     opts.direction = Solar.FIXED
     opts.ownData = function(d) rec.solarInitialData=d end
-    okS, mask, maxHeight = pcall(Light.shadowMask, geom, input.width, input.height, opts)
+    if geom.streamShadow then
+      local r=geom.streamShadow
+      okS,mask,maxHeight,hidden,capped=true,r.mask,r.top,r.hidden,r.capped
+      rec.solarInitialData=mask
+    else
+      okS, mask, maxHeight = pcall(Light.shadowMask, geom, input.width, input.height, opts)
+    end
     if not okS and rec.solarInitialData then rec.solarInitialData:release();rec.solarInitialData=nil end
     rec.solarWant = want
     rec.solarBucket = (okS and mask) and Solar.FIXED.bucket or nil
@@ -1199,13 +1237,14 @@ function Scene:_mask(rec, geom, input)
     rec.solarFieldAttempted = true
     rec.shadowKind = "sun"
   end
+  local hasPools=false
   if okS and mask then rec.shadowRes = Light.RES end
   -- worker "atmos" (GW-P4, DESIGN.md 4.7): bake warm door-front ground
   -- pools into the mask's free B channel, static per map. Never on indoor/
   -- cave maps (contactMask has no sun-facing "door front" concept).
   if okS and mask and not sunless(input) then
     local okP, grid, gw, gh = pcall(LightPools.bake, geom, input, MB, { want = want })
-    if okP and grid then LightPools.writeIntoMask(mask, grid, gw, gh) end
+    if okP and grid then hasPools=LightPools.writeIntoMask(mask, grid, gw, gh) end
   end
   rec.shadowAlpha = alpha and { hidden = hidden, capped = capped } or false
   if okS and mask then
@@ -1224,6 +1263,24 @@ function Scene:_mask(rec, geom, input)
     self.log("shadow mask failed for " .. tostring(rec.key) .. ": " .. tostring(mask))
   end
   rec.shadowMs = (now() - t1) * 1000
+  return hasPools
+end
+
+-- Far fixed-sun records keep their small prepared texture, never the mesh
+-- input or height field. Only expose door light while the far policy skips
+-- shadows. Changing placement then needs just a transfer of ownership.
+local function promoteSun(scene,rec)
+  local pending=rec.parkedSun
+  if not pending or pending.bucket~=Solar.FIXED.bucket then return false end
+  rec.shadow,rec.shadowData=pending.image,pending.data
+  rec.shadowKind,rec.solarBucket="sun",pending.bucket
+  rec.maskPlan,rec.poolsOnly,rec.parkedSun=nil,nil,nil
+  scene.log("stream3342 promoted fixed sun "..rec.key)
+  return true
+end
+
+local function compatiblePlan(job,plan)
+  return job.plan==plan or (job.plan=="skip" and plan=="now" and job.preparedSun)
 end
 
 -- Tour review R2: per 4x4-cell block, how many cells exist and how many are
@@ -1294,7 +1351,28 @@ function Scene.waterSummary(input, geom)
            seaY = seaY, seaPx = seaPx, seaRects=seaRects }
 end
 
-function Scene:_build(key, input)
+local function uploadStream(bytes,image,owner)
+  local out={}
+  owner.opaque=out
+  assert(Scene.CHUNK==16)
+  for _,c in ipairs(bytes.buckets)do
+    assert(c.bytes:getSize()==96*c.tris)
+    local mesh=love.graphics.newMesh(Shaders.FORMAT,c.bytes,'triangles','static')
+    
+    c.mesh=mesh;c.bytes=nil
+    out[#out+1]=c;mesh:setTexture(image)
+    if c.emission then
+      local e=love.graphics.newMesh(EMIT_FORMAT,c.emission,'triangles','static')
+      c.emitMesh=e;mesh:attachAttribute('VertexEmit',e)
+      c.emitMesh=e;c.emission=nil
+    end
+    yieldPoint()
+  end
+  return out
+end
+
+
+function Scene:_build(key, input, job)
   InteriorRoomStyle.bindStyle(self,key,input) -- same admission on fresh and warm records
   if input and not input.isBorder and okFurnitureSupport and type(NativeFurnitureSupport)=="table" and type(NativeFurnitureSupport.bind)=="function" then NativeFurnitureSupport.bind(input) end -- bind live admission before cache hydration too
   local solarBuild = Solar.available(self) and not sunless(input)
@@ -1309,7 +1387,9 @@ function Scene:_build(key, input)
     signState = SignRuntime.prepare(input, yieldPoint, signOwner)
   end
   self._pcPainted = false
-  local pcCtx = input.kind~="cave" and self:_pcBegin(key, input, signState) or nil -- accepted cave resources are never restored from older persistent geometry -- Lab 57: nil when the world cache is off / bypassed
+  local hostT = input.kind~="cave" and self:_pcHost() or nil
+  local pcCtx = hostT and self:_pcBegin(key, input, signState, hostT) or nil -- accepted cave resources are never restored from older persistent geometry -- Lab 57: nil when the world cache is off / bypassed
+  if pcCtx and pcCtx.cancelled then return nil,"world-cache load cancelled" end
   if pcCtx and pcCtx.rec then
     local hit = pcCtx.rec
     if signOwner then -- the cache load uploaded the sign faces: the hit record owns the prepared sign resources
@@ -1319,12 +1399,23 @@ function Scene:_build(key, input)
     end
     return hit
   end
-  local hostT = self._pcHostT
   if signOwner and hostT and hostT.signConsumed then -- a hit failed after using the sign state: prepare it again for the live build
     hostT.signConsumed = false
     signState = SignRuntime.prepare(input, yieldPoint, signOwner)
   end
-  local geom, mesherName, err = self.mesher(input)
+  local geom,mesherName,err
+  if streaming() and Stream.admit(self,job,input,self.shadows and self:_maskPlan(key,input) or nil,Solar.mode()) then
+    pumpStage(self,"neighbor-worker",key)
+    job.preparedSun=job.plan=="skip" and job.mode=="fixed" and not (self._evenIndoor and self._evenIndoor[key])
+    geom=Stream.collect(self,job,input,(job.plan=="now" or job.preparedSun) and Solar.FIXED or nil,yieldPoint)
+    mesherName="FrlgMesher"
+    pcCtx=nil -- never publish a partial CPU representation as a cache file
+    pumpStage(self,"neighbor-upload",key)
+  else
+    pumpStage(self,"foreground-mesh",key)
+    geom,mesherName,err=self.mesher(input)
+    pumpStage(self,"foreground-upload",key)
+  end
   if not geom then
     if signOwner then releaseRecord(signOwner) end
     return nil, err or "mesher returned nothing"
@@ -1386,7 +1477,9 @@ function Scene:_build(key, input)
   local sliceEvery = sliceOn() and Scene.SLICE_TRIS or nil -- Lab 59: window flags are checkpointed too (output-neutral)
   local emitOpaqueList = wins and windowFlagsFor(geom.opaque, nil, hitsOpaque, wins, sliceEvery) or nil
   local e1, e2, e3
-  rec.opaque, e1 = chunked(geom.opaque, geom.compiledCaveImage or atlas.image, Scene.CHUNK, rec.aoOpaque and ao.opaque or nil, emitOpaqueList,rec.buildOwner and rec,"opaque")
+  if geom.streamBuffer then rec.opaque=uploadStream(geom.streamBuffer,atlas.image,rec) else
+    rec.opaque, e1 = chunked(geom.opaque, geom.compiledCaveImage or atlas.image, Scene.CHUNK, rec.aoOpaque and ao.opaque or nil, emitOpaqueList,rec.buildOwner and rec,"opaque")
+  end
   if rec.opaque then
     local emitUnderList = wins and windowFlagsFor(geom.cutoutUnder, nil, hitsUnder, wins, sliceEvery) or nil
     rec.under, e2 = chunked(geom.cutoutUnder, atlas.image, Scene.CHUNK, rec.aoUnder and ao.cutoutUnder or nil, emitUnderList,rec.buildOwner and rec,"under")
@@ -1459,7 +1552,7 @@ function Scene:_build(key, input)
       self.log("room shell not drawn for " .. tostring(key) .. ": " .. tostring(okS and errS or sh))
     end
   end
-  rec.tris = math.floor((#(geom.opaque or {}) + #(geom.cutoutUnder or {})
+  rec.tris = math.floor(((geom.streamBuffer and geom.streamBuffer.n or #(geom.opaque or {})) + #(geom.cutoutUnder or {})
     + #(geom.cutoutOver or {}) + #(geom.cutoutKeyed or {})) / 3)
   if rec.shrubCards then rec.tris=rec.tris+#rec.shrubCards*4 end
   if signState then rec.tris = rec.tris + (signState.tris or 0) end -- Lab 57 SIGNS
@@ -1476,7 +1569,7 @@ function Scene:_build(key, input)
     end
     -- W6 r2 (battle cutaway, lib/battle/BattleOccluders.lua): what stands on
     -- this map, map-local cells; plain tables the mesher already built
-    rec.occluders = { trees = geom.treeOccluders,
+    rec.occluders = { trees = geom.treeOccluders, throwTops = geom.throwTops,
       buildings = geom.stats and geom.stats.buildingInfo or nil,
       blocks = geom.stats and geom.stats.blockInfo or nil }
   end
@@ -1485,6 +1578,7 @@ function Scene:_build(key, input)
     local okW, water = pcall(Scene.waterSummary, input, geom)
     if okW then rec.water = water end
   end
+  pumpStage(self,"build-light",key)
   rec.meshMs = tMesh
   rec.shadowMs = 0
   -- Lab 55: "now" = Lab 52 (mask inline); far maps / border rings under
@@ -1496,7 +1590,17 @@ function Scene:_build(key, input)
     plan = "deferDropped" -- too much geometry already held: this one stays maskless
   end
   -- sun shadow mask (render/Light.lua); skipped while shadows are off
-  if self.shadows and plan == "now" then
+  if geom.streamBuffer then
+    assert(compatiblePlan(job,plan) and job.mode==Solar.mode() and Stream.valid(self,job),'shadow policy changed')
+  end
+  if geom.streamShadow and job.preparedSun and plan=="skip" then
+    local pools=self:_mask(rec,geom,input)
+    assert(rec.shadow and rec.shadowData,"fixed shadow unavailable")
+    rec.parkedSun={image=rec.shadow,data=rec.shadowData,bucket=rec.solarBucket}
+    if pools then rec.poolsOnly=rec.shadow end
+    rec.shadow,rec.shadowData,rec.shadowKind,rec.solarBucket=nil,nil,nil,nil
+    rec.maskPlan=plan
+  elseif self.shadows and plan == "now" then
     self:_mask(rec, geom, input)
   elseif not sunless(input) then
     if plan then rec.maskPlan = plan end
@@ -1520,6 +1624,7 @@ function Scene:_build(key, input)
       end
     end
   end
+  pumpStage(self,"build-detail",key)
   if pcCtx then self:_pcAfterMask(pcCtx, rec, input) end -- Lab 57
   if self.retroGrass then
     local tGrass=now()
@@ -1574,12 +1679,15 @@ function Scene:_atlasData(pair)
 end
 
 function Scene:_pcHost()
-  local h = self._pcHostT
-  if not h then
-    h = { yield = yieldPoint, releaseRecord = releaseRecord, now = now }
-    self._pcHostT = h
+  -- A seamless-root load can interrupt a suspended neighbor load.
+  local host={yield=yieldPoint,releaseRecord=releaseRecord,now=now}
+  if questPump then
+    host.markStage=function(stage)
+      host.cacheStage=stage
+      pumpStage(self,stage)
+    end
   end
-  return h
+  return host
 end
 
 -- Settings that change the bytes of a record (the cheap part of its key).
@@ -1613,7 +1721,7 @@ function Scene:_pcSignDigest(input)
   return d
 end
 
-function Scene:_pcBegin(key, input, signState)
+function Scene:_pcBegin(key, input, signState, host)
   local pc = pcLive(self)
   if not pc then return nil end
   local treeGeneration=VoxelTrees.generation()
@@ -1632,11 +1740,12 @@ function Scene:_pcBegin(key, input, signState)
       busy = (self.isBusy and self.isBusy()) and true or false, retro = self.retroGrass ~= nil,
       maskPlan = (plan ~= nil and plan ~= "now") and plan or nil,
       sunMode = (not sunless(input)) and Solar.mode() or nil }
-    local host = self:_pcHost()
+    host = host or self:_pcHost()
     host.signState, host.signConsumed = signState, false
     host.voxelTreeMode=voxelTreeMode
     if SignRuntime then host.signUpload, host.signRelease = SignRuntime.upload, SignRuntime.release end
-    local rec = pc:tryLoad(self, rk, full, input, plan, host)
+    local rec,why = pc:tryLoad(self, rk, full, input, plan, host)
+    if why==PCmod.CANCELLED then return {cancelled=true} end
     if rec then SilphStone.attach(rec,input,V.require);RockOutline.attach(rec,input,nil,V.require) end
     if rec then rec.interiorDoorState=InteriorDoorLive.new(input.atlas) end
     host.signState = nil
@@ -1722,8 +1831,12 @@ function Scene:_pcFinish(ctx, rec, input, plan)
 end
 
 function Scene:_buildJob(job, game)
+  pumpStage(self,job.border and "border-input" or "map-input",job.key)
   local input, err
   if job.border then
+    if job.prime and job.rootId==self.rootId then
+      Stream.prime(self,yieldPoint)
+    end
     input, err = self.source:borderInput(job.rootId, job.rootDef, Scene.BORDER, job.covered)
     if not input then
       local old = self.borders[job.key]
@@ -1739,8 +1852,16 @@ function Scene:_buildJob(job, game)
     if not input then return nil, err end
   end
   yieldPoint()
-  local rec, berr = self:_build(job.key, input)
+  pumpStage(self,"world-build",job.key)
+  local rec, berr = self:_build(job.key, input, job)
   if not rec then return nil, berr end
+  if job.stream then
+    local finalPlan=self.shadows and self:_maskPlan(job.key,input) or nil
+    assert(Stream.valid(self,job) and job.mode==Solar.mode() and compatiblePlan(job,finalPlan),'discard changed neighbor')
+    if finalPlan=="now" and rec.parkedSun then assert(promoteSun(self,rec)) end
+    self.log("stream3342 commit "..job.key.." adopted="..tostring(job.adopted==true))
+  end
+  pumpStage(self,"publish-record",job.key)
   self:_commit(job, rec)
   return true
 end
@@ -1751,7 +1872,11 @@ end
 function Scene:_commit(job, rec)
   local store = job.border and self.borders or self.cache
   local old = store[job.key]
+  if job.border then rec.edgeRects=job.edgeRects end
   store[job.key] = rec
+  if not job.border and (rec.compiledCaveQuery or (old and old.compiledCaveQuery)) then
+    CavePlacement.refreshPlacements(self)
+  end
   if rec.buildOwner then self.inflight[rec]=nil;rec.buildOwner=nil end
   Solar.unreserve(self,rec) -- now counted in committed cache, not reservation
   if old then releaseRecord(old) end   -- only after its successor exists
@@ -1880,7 +2005,7 @@ function Scene:_borderJob()
   local rects = coveredRects(self.placed, self.rootId)
   local sig = self:_borderSig(self.rootDef, rects)
   return { key = tostring(self.rootId) .. "#border", border = true, rootId = self.rootId,
-           rootDef = self.rootDef, covered = coveredFn(rects), sig = sig, ox = 0, oy = 0 }
+           rootDef = self.rootDef, covered = coveredFn(rects), edgeRects=rects, sig = sig, ox = 0, oy = 0 }
 end
 
 local function queued(queue, key)
@@ -1891,6 +2016,119 @@ local function maskQueued(queue, key)
   for _, j in ipairs(queue) do if j.key == key and j.maskOnly then return true end end
   return false
 end
+
+-- Idle Quest slices can prepare an arriving map's own surround. Restrict
+-- admission to observed mainland crossings and their immediate approaches.
+local Edge = {
+  FR_ROUTE_1=true, FR_ROUTE_2=true, FR_ROUTE_3=true, FR_ROUTE_4=true,
+  FR_PEWTER_CITY=true, FR_VIRIDIAN_CITY=true, FR_CERULEAN_CITY=true,
+  FR_ROUTE_22=true, FR_ROUTE_23=true, FR_ROUTE_24=true, FR_ROUTE_25=true,
+  FR_ROUTE_5=true, FR_ROUTE_9=true, FR_ROUTE_8=true, FR_LAVENDER_TOWN=true,
+  FR_ROUTE_15=true, FR_ROUTE_17=true, FR_ROUTE_18=true, FR_ROUTE_19=true,
+  FR_FUCHSIA_CITY=true
+}
+function Edge.next(self,game,focus)
+  if not (focus and streaming() and Edge[self.rootId]==true and self:ready()
+      and self.rootDef and farMode()=='off' and Solar.mode()=='fixed') then return end
+  local t=now()
+  if t<(self._edgeCheck or 0) then return end
+  self._edgeCheck=t+.20
+  local center=self.rootDef.midLayout
+  if not center or (self.residentTris or 0)>=Scene.RESIDENT_TRIS then return end
+  local best,dist=nil,16*16
+  for _,p in ipairs(self.placed) do
+    if not p.border and p.key~=self.rootId and Edge[p.key]==true then
+      local L=p.def and p.def.midLayout
+      local cached=self.cache[p.key]
+      if L and cached and not cached.failed and not cached.empty then
+        local dx=math.max(p.ox-focus.x,0,focus.x-p.ox-L.width)
+        local dz=math.max(p.oy-focus.z,0,focus.z-p.oy-L.height)
+        local d=dx*dx+dz*dz
+        if d<dist and (p.ox==center.width or p.oy==center.height or
+           p.ox+L.width==0 or p.oy+L.height==0) then best,dist=p,d end
+      end
+    end
+  end
+  if not best or self._edgeTried==best.key then return end
+  self._edgeTried=best.key
+  local key=best.key..'#border'
+  if queued(self.queue,key) then return end
+  -- Use the same sorted placement signature as sync(). The old root's
+  -- offsets are not a valid coverage mask for the destination.
+  local entries,def=self.source:worldEntries(game,best.key,Scene.REACH)
+  if not entries or not def then return end
+  local projected={}
+  for _,e in ipairs(entries) do
+    projected[#projected+1]={key=e.id,def=e.def,ox=e.ox,oy=e.oy}
+  end
+  local rects=coveredRects(projected,best.key)
+  local sig=self:_borderSig(def,rects)
+  local rec=self.borders[key]
+  if rec and not rec.failed and rec.sig==sig then return end
+  self.log('edges3344 preparing '..best.key..' from '..self.rootId)
+  return {key=key,rootId=best.key,rootDef=def,border=true,ox=0,oy=0,
+    sig=sig,covered=coveredFn(rects),edgeRects=rects,warmBorder=true}
+end
+
+-- Keep the old land in its own world-space position only where every
+-- intersecting playable rectangle was carved out of that exact mesh.
+-- Never append a second gameplay placement or pair two land surrounds.
+function Edge.safe(self,owner,land)
+  if not (land and land.edgeRects and land.water and land.water.total>0
+      and land.water.waterCells==0 and land.originX and land.originY
+      and land.w and land.h and self.cache[owner.key]) then return false end
+  for _,p in ipairs(self.placed) do
+    if not p.border and p.key~=owner.key then
+      local L=p.def and p.def.midLayout
+      if not L then return false end
+      local x,z=p.ox-owner.ox,p.oy-owner.oy
+      local x1,z1=x+L.width,z+L.height
+      if x<land.originX+land.w and x1>land.originX and
+          z<land.originY+land.h and z1>land.originY then
+        local cut=false
+        for _,r in ipairs(land.edgeRects) do
+          if x>=r[1] and z>=r[2] and x1<=r[3] and z1<=r[4] then cut=true;break end
+        end
+        if not cut then return false end
+      end
+    end
+  end
+  return true
+end
+function Edge.link(self,previous)
+  self._shore=nil
+  if not (previous and streaming() and Edge[self.rootId]==true and Edge[previous]==true) then return end
+  for _,p in ipairs(self.placed) do
+    if p.key==previous then
+      local key=previous..'#border'
+      local land=self.borders[key]
+      if Edge.safe(self,p,land) then
+        self._shore={key=key,sig=land.sig,ox=p.ox,oz=p.oy,owner=previous}
+      end
+      return
+    end
+  end
+end
+function Edge.draw(self,env,t,visible,pairSet)
+  local shore=self._shore
+  if not shore or not streaming() then return end
+  local water=self.borders[self.rootId..'#border']
+  if water and not water.failed then
+    if water.empty or not water.water or water.water.total==0 or
+        water.water.waterCells~=water.water.total then return end
+  end
+  local land=self.borders[shore.key]
+  if not (land and land.sig==shore.sig and land.edgeRects and not land.failed and
+      not land.empty and self.cache[shore.owner] and land.water.waterCells==0) then return end
+  local ox,oz=shore.ox+land.originX,shore.oz+land.originY
+  local dx=math.max(ox-env.camX,0,env.camX-ox-land.w)
+  local dz=math.max(oz-env.camZ,0,env.camZ-oz-land.h)
+  if dx*dx+dz*dz>env.far*env.far then return end
+  land.used,land.ox,land.oz=t,ox,oz
+  if land.pair then pairSet[land.pair]=true end
+  visible[#visible+1]=land
+end
+
 
 -- ---------------------------------------------------------------- sync
 
@@ -1907,6 +2145,21 @@ function Scene:sync(game)
     for _, e in ipairs(entries) do
       if e.id == self.rootId then shiftX, shiftZ = e.ox, e.oy end
     end
+    if streaming() then
+      self.streamGeneration=(self.streamGeneration or 0)+1
+      local a=self.active
+      if a and a.job.speculative then
+        if shiftX~=nil and rootId==a.job.key and not self.cache[rootId] then
+          a.job.adopted=true;a.job.root=true;a.job.ox=0;a.job.oy=0
+          a.job.generation=self.streamGeneration
+        else
+          Stream.close(self)
+          self.active=nil;self:_releaseInflight(a.co);Solar.cancelReservations(self,a.co)
+        end
+      end
+    end
+    local previous=shiftX~=nil and self.rootId or nil
+    self._edgeCheck,self._edgeTried=nil,nil
     self.rootId, self.rootDef = rootId, rootDef
     self.placed = {}
     -- Lab 55: deferred mask jobs survive a root change (their records stay
@@ -1927,16 +2180,38 @@ function Scene:sync(game)
           w = L.width or 0, h = L.height or 0, root = i == 1, staleRoot = stale or nil }
       end
     end
+    if self.active and self.active.job.adopted then
+      local dup=queued(self.queue,rootId)
+      if dup then table.remove(self.queue,dup) end
+    end
     local bjob = self:_borderJob()
     self.placed[#self.placed + 1] = { key = bjob.key, border = true, ox = 0, oy = 0 }
+    Edge.link(self,previous)
+    local pending=self.active
+    local inProgress=false
+    if pending and pending.job.warmBorder then
+      if pending.job.key==bjob.key and pending.job.sig==bjob.sig then
+        pending.job.warmBorder=nil
+        inProgress=true
+        self.log("edges3344 adopt "..rootId)
+      else
+        self.active=nil
+        self:_releaseInflight(pending.co)
+        Solar.cancelReservations(self,pending.co)
+      end
+    end
     local brec = self.borders[bjob.key]
-    if not (brec and not brec.failed and brec.sig == bjob.sig) then
+    if previous and Edge[rootId]==true and streaming() then
+      self.log("edges3344 cross "..rootId.." ready="..tostring(brec~=nil and not brec.failed and brec.sig==bjob.sig).." retained="..tostring(self._shore~=nil))
+    end
+    if not inProgress and not (brec and not brec.failed and brec.sig == bjob.sig) then
       -- right after the root (the root job, when queued, is first)
       local at = (self.queue[1] and self.queue[1].root and not self.queue[1].staleRoot) and 2 or 1
       table.insert(self.queue, math.min(at, #self.queue + 1), bjob)
     end
     for _, j in ipairs(keptMasks) do self.queue[#self.queue + 1] = j end
     self:_evict()
+    CavePlacement.refreshPlacements(self)
     return shiftX, shiftZ, true
   end
   -- a script swapped metatiles in the root map (setmetatile, switches);
@@ -1983,6 +2258,7 @@ function Scene:_nextJob(focus, far)
       local dx = math.max(j.ox - fx, 0, fx - (j.ox + j.w))
       local dz = math.max(j.oy - fz, 0, fz - (j.oy + j.h))
       d = math.sqrt(dx * dx + dz * dz)
+      if streaming() and d<=limit then d=Stream.rank(self.streamMotion,j,d) end
     elseif j.border then
       d = 0.5
     end
@@ -1997,6 +2273,15 @@ function Scene:_finish(job, ok, done, err, co)
     self:_releaseInflight(co)
     Solar.cancelReservations(self,co)
     local reason = tostring(ok and err or done)
+    if job.stream then
+      Stream.close(self)
+      self.streamErrors=(self.streamErrors or 0)+1
+      if self.streamErrors>=2 then self.streamingDisabled=true end
+      self.log("stream3342 fallback "..job.key.." "..reason:sub(1,420))
+      job.stream=nil;job.nativeRetry=true;job.root=job.key==self.rootId
+      if not queued(self.queue,job.key) then table.insert(self.queue,1,job) end
+      return
+    end
     self.log("build failed for " .. tostring(job.key) .. ": " .. reason)
     local store = job.border and self.borders or self.cache
     local old=store[job.key]
@@ -2008,11 +2293,15 @@ function Scene:_finish(job, ok, done, err, co)
       store[job.key] = { key = job.key, failed = true, reason = reason, used = now(), sig = job.sig }
     end
   end
+  if job.warmBorder then self:_evict() end
   if job.key == self.rootId then self.lastRootBuild = now() end
 end
 
 function Scene:_resume(a)
+  pumpStage(self,a.pumpStage or "job-start",a.job.key)
   local ok, done, err = coroutine.resume(a.co)
+  if self._pumpTiming then a.pumpStage=self._pumpTiming.label end
+  pumpStage(self,"job-finish",a.job.key)
   if not ok or coroutine.status(a.co) == "dead" then
     self.active = nil
     self:_finish(a.job, ok, done, err, a.co)
@@ -2045,9 +2334,18 @@ end
 -- far (cells) }. Returns dx, dz, rootChanged from sync.
 function Scene:pump(game, opts)
   opts = opts or {}
+  if questPump then
+    local t=self._pumpTiming or {}
+    self._pumpTiming=t
+    t.start=now()
+    t.since,t.max,t.label,t.key,t.active=t.start,0,"solar-and-paint",false,true
+    t.maxLabel,t.maxKey=t.label,t.key
+  end
   Solar.poll(self) -- cheap native gate even while geometry jobs consume budget
   if self.precache and PCmod then pcall(self.precache.samplePaint, self.precache) end -- Lab 57: watch the RTC atlas repaint
+  pumpStage(self,"placement-sync")
   local sx, sz, changed = self:sync(game)
+  pumpStage(self,"placement-reconcile")
   self:_reconcileRetroPlaced()
   -- A native clock arriving after a legacy pre-bake load needs ONE normal
   -- bounded build to capture a trustworthy height field, never one per bucket.
@@ -2066,9 +2364,21 @@ function Scene:pump(game, opts)
       end
     end
   end
+  if streaming() then Stream.track(self,opts.focus,changed) end
   if changed then
     local rec = self.cache[self.rootId]
-    if not rec and opts.deferRoot and sx == nil then -- a hard re-root only: a seamless shift (walking over a connection) is never deferred
+    if streaming() and not rec and sx==nil and opts.deferRoot then
+      for _,j in ipairs(self.queue) do if j.border and j.rootId==self.rootId then j.prime=true end end
+    end
+    if streaming() and sx~=nil and not rec then
+      -- Preserve the normal readiness check. An unfinished connection owns
+      -- one coroutine, even when the player arrives early.
+      local adopted=self.active and self.active.job.adopted
+      self.log('stream3342 late '..self.rootId..' adopted='..tostring(adopted==true))
+      if not adopted and not queued(self.queue,self.rootId) then
+        table.insert(self.queue,1,{key=self.rootId,id=self.rootId,root=true})
+      end
+    elseif not rec and opts.deferRoot and sx == nil then -- a hard re-root only: a seamless shift (walking over a connection) is never deferred
       -- Lab 60 (main.lua sets it only while the Loading screen is on): the root job stays queued, first, and is built
       -- sliced from the next frame on, so a Loading frame is submitted BEFORE the long build (the synchronous build below
       -- blocked the frame for 0.2-1.1 s). Nothing draws a root without geometry (View:prepare answers "building").
@@ -2085,6 +2395,7 @@ function Scene:pump(game, opts)
     end
     -- nothing else this frame: the root step and the queue pump never share one
     if self.precache and PCmod then pcall(self.precache.sampleNew, self.precache) end -- Lab 57 R1d
+    finishPump(self)
     return sx, sz, changed
   end
   -- Lab 55: react to FAR SHADOWS / SUN SHADOWS changes (main.lua also calls
@@ -2096,7 +2407,8 @@ function Scene:pump(game, opts)
   end
   if self._maskDirty then self:_maskUpgrade() end
   local budget = (opts.budgetMs or 6) / 1000
-  local stop = now() + budget
+  local started=now()
+  local stop = started + budget
   deadline = stop
   local guard = 0
   local ok, err = pcall(function()
@@ -2105,21 +2417,52 @@ function Scene:pump(game, opts)
       local a = self.active
       if not a then
         local job = self:_nextJob(opts.focus, opts.far)
+        if not job and questPump and opts.budgetMs==6 and not changed then
+          job=Edge.next(self,game,opts.focus)
+        end
         if not job then
+          pumpStage(self,"idle-solar-and-cache",false)
           Solar.pump(self, yieldPoint)
           -- Lab 57: cache writes (and deletes) run only in frames with no build job, one write per frame
           if self.precache and PCmod then pcall(self.precache.pump, self.precache, self, stop) end
           break
         end
+        if streaming() and job.w and not(job.root or job.run or job.maskOnly or job.border or job.lowPri) then
+          job.speculative=true
+        end
         a = self:_start(job, game)
       end
+      -- Live neighboring records share the player's frame. Keep a nonzero
+      -- slice while distant; preserve the original urgency at the boundary,
+      -- on hard loads, for a missing root and for border/recovery jobs.
+      local j,p=a.job,opts.focus
+      if questPump and opts.budgetMs==6 and streaming() and j.border and not j.prime
+          and p and self:ready() then
+        stop=math.min(stop,math.max(self._pumpTiming.start+.0015,started+.0005))
+        deadline=stop
+      end
+      if questPump and opts.budgetMs==6 and (streaming() or not opts.deferRoot) and p and j.w and j.h
+          and not (j.root or j.border or j.run or j.maskOnly) and j.key~=self.rootId then
+        local root=self.cache[self.rootId]
+        local dx=math.max(j.ox-p.x,0,p.x-(j.ox+j.w))
+        local dz=math.max(j.oy-p.z,0,p.z-(j.oy+j.h))
+        if root and not root.failed and (streaming() or dx*dx+dz*dz>=144) then
+          -- Include setup already spent in this pump, preserving a half-ms
+          -- lease when setup was expensive so queued work always advances.
+          stop=math.min(stop,math.max(self._pumpTiming.start+(streaming() and .0015 or .002),started+.0005))
+          deadline=stop
+        end
+      end
       self:_resume(a)
+      if self.streamWaiting then break end
     until now() >= stop or guard > 256
   end)
   deadline = nil
   if not ok then error(err, 0) end
+  pumpStage(self,"resident-and-cache-maintenance",false)
   if sliceOn() and self._residentDirty then self:_evictBudget(opts.focus, opts.far) end -- Lab 55
   if self.precache and PCmod then pcall(self.precache.sampleNew, self.precache) end -- Lab 57 R1d: before draw
+  finishPump(self)
   return sx, sz, changed
 end
 
@@ -2237,7 +2580,9 @@ function Scene:_maskUpgrade()
       local need, low = false, false
       if rec.maskPlan and not rec.shadow then
         -- built pools-only by policy ("skip" / "defer" / "deferDropped")
-        if want == "now" then need = true
+        if want == "now" then
+          need=not (sunMode=="fixed" and rec.parkedSun and rec.layoutVersion==self.source.layoutVersion(p.def.midLayout)
+            and promoteSun(self,rec))
         elseif want == "defer" and rec.maskPlan == "skip" then need, low = true, true end
       elseif sunMode == "fixed" and rec.shadowKind == "sun" and rec.shadow
           and rec.solarBucket ~= Solar.FIXED.bucket and not rec.solarField then
@@ -2268,7 +2613,9 @@ function Scene:setShadows(on)
   if not on then return end
   for _, p in ipairs(self.placed) do
     local rec = p.border and self.borders[p.key] or self.cache[p.key]
-    if rec and not rec.failed and not rec.empty and not rec.shadow
+    if rec and rec.parkedSun and Solar.mode()=="fixed" then
+      self._maskDirty=true
+    elseif rec and not rec.failed and not rec.empty and not rec.shadow
         and not queued(self.queue, p.key) then
       if p.border then
         self.queue[#self.queue + 1] = self:_borderJob()
@@ -2364,7 +2711,26 @@ function Scene:buildsDue(focus, far)
     end
   end
   local a = self.active
-  if a and a.job and not a.job.maskOnly then n = n + 1 end
+  if a and a.job and not a.job.maskOnly and not a.job.warmBorder then n = n + 1 end
+  return n
+end
+
+-- A far speculative map cannot own a hard-loading screen.
+function Scene:criticalDue(focus,far)
+  if not streaming() then return self:buildsDue(focus,far) end
+  local n=0
+  local function count(j)
+    if not j or j.maskOnly or j.staleRoot or j.lowPri or j.run then return end
+    if j.key==self.rootId or j.key==self.rootId..'#border' then n=n+1;return end
+    if j.w and j.h and not j.border and focus then
+      local dx=math.max(j.ox-focus.x,0,focus.x-j.ox-j.w)
+      local dz=math.max(j.oy-focus.z,0,focus.z-j.oy-j.h)
+      if dx*dx+dz*dz<=64 then n=n+1 end
+    end
+  end
+  if not self.rootId then return self:buildsDue(focus,far) end
+  for _,j in ipairs(self.queue) do count(j) end
+  count(self.active and self.active.job)
   return n
 end
 
@@ -2676,6 +3042,7 @@ function Scene:prepareFrame(env)
       end
     end
   end
+  if self._shore then Edge.draw(self,env,t,visible,pairSet) end
   animatePairs(pairSet)
   local caveNT,caveTA=modules()
   for _,rec in ipairs(visible)do
@@ -2715,6 +3082,40 @@ function Scene:prepareFrame(env)
   return #visible
 end
 
+-- The static chunk lists are immutable after upload/restore. Cache the range
+-- broad phase for a four-cell camera square across both eyes and small moves.
+-- Keep partial chunks in source order and perform their original range test.
+-- Every surviving chunk still gets this eye's exact six-plane frustum test.
+-- Quest's arm64 interpreter benefits from sharing this work. Desktop keeps
+-- its JIT-compiled direct loop, which is quicker for dense nearby layers.
+local shareRange = love and love.system and love.system.getOS() == "Android"
+local rangeLists = setmetatable({}, {__mode = "k"})
+local function rangeList(chunks, ox, oz, env)
+  local cx, cz = math.floor(env.camX / 4) * 4, math.floor(env.camZ / 4) * 4
+  local list = rangeLists[chunks]
+  if list and list.cx == cx and list.cz == cz and list.ox == ox and list.oz == oz
+      and list.far == env.far and list.size == #chunks then return list end
+  if not list then list = {inside = {}}; rangeLists[chunks] = list end
+  list.cx, list.cz, list.ox, list.oz = cx, cz, ox, oz
+  list.far, list.size = env.far, #chunks
+  local far2, n = env.far * env.far, 0
+  for i = 1, #chunks do
+    local ch = chunks[i]
+    local x0, z0, x1, z1 = ch.x0 + ox, ch.z0 + oz, ch.x1 + ox, ch.z1 + oz
+    local dx = math.max(x0 - (cx + 4), 0, cx - x1)
+    local dz = math.max(z0 - (cz + 4), 0, cz - z1)
+    if dx * dx + dz * dz <= far2 then
+      n = n + 1
+      list[n] = ch
+      dx = math.max(x0 - cx, 0, cx + 4 - x1)
+      dz = math.max(z0 - cz, 0, cz + 4 - z1)
+      list.inside[n] = dx * dx + dz * dz <= far2
+    end
+  end
+  for i = n + 1, #list do list[i], list.inside[i] = nil, nil end
+  return list
+end
+
 -- One eye. env = { vp, light = {sun, fill, terms, hscale}, fog = {start,
 -- end, max} (metres), fogColor, shadows = bool, camX, camZ, far (cells) }
 -- Chunks are culled against this eye's frustum and the far (haze) radius.
@@ -2725,12 +3126,21 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
     if chunks and #chunks > 0 then
       local sent = false
       local ox, oz = rec.ox, rec.oz
-      for _, ch in ipairs(chunks) do
+      local inside
+      if shareRange and layer ~= "shellDraw" and #chunks >= 4 then
+        chunks = rangeList(chunks, ox, oz, env)
+        inside = chunks.inside
+      end
+      local far2 = env.far * env.far
+      for i, ch in ipairs(chunks) do
         local x0, z0, x1, z1 = ch.x0 + ox, ch.z0 + oz, ch.x1 + ox, ch.z1 + oz
-        local dx = math.max(x0 - env.camX, 0, env.camX - x1)
-        local dz = math.max(z0 - env.camZ, 0, env.camZ - z1)
-        if dx * dx + dz * dz <= env.far * env.far
-            and boxVisible(planes, x0, ch.y0, z0, x1, ch.y1, z1) then
+        local inRange = inside and inside[i]
+        if not inRange then
+          local dx = math.max(x0 - env.camX, 0, env.camX - x1)
+          local dz = math.max(z0 - env.camZ, 0, env.camZ - z1)
+          inRange = dx * dx + dz * dz <= far2
+        end
+        if inRange and boxVisible(planes, x0, ch.y0, z0, x1, ch.y1, z1) then
           if not sent then
             sent = true
             Shaders.send(shader, "u_mvp", "row", rec.mvp)
@@ -2792,7 +3202,12 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
             Shaders.ao(shader, not env.unshadedIndoor and aoOn)
           end
           local t = tex(rec)
-          if t and ch.mesh:getTexture() ~= t then ch.mesh:setTexture(t) end
+          -- These private meshes have one live atlas writer. The material can
+          -- change after preparation (mips, doors, animated atlas replacement).
+          if t and (ch.boundAtlas ~= t or ch.boundAtlasMesh ~= ch.mesh) then
+            if ch.mesh:getTexture() ~= t then ch.mesh:setTexture(t) end
+            ch.boundAtlas, ch.boundAtlasMesh = t, ch.mesh
+          end
           if sizes and t ~= lastTex then
             lastTex = t
             Shaders.texSize(shader, t)
@@ -2844,13 +3259,10 @@ function Scene:draw(env)
     -- reused table never carries the other eye's matrix into a draw.
     planes = planesInto(self._drawPlanes or {}, env.vp)
     self._drawPlanes = planes
-    local tr = self._drawTranslate
-    if not tr then tr = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }; self._drawTranslate = tr end
     for _, rec in ipairs(self.visible or {}) do
-      tr[4], tr[8], tr[12] = rec.ox, 0, rec.oz
       local m = rec._mvpScratch
       if not m then m = {}; rec._mvpScratch = m end
-      rec.mvp = mulInto(m, env.vp, tr)
+      rec.mvp = Mat4.placeInto(m, env.vp, rec.ox, 0, rec.oz, 1)
     end
     counters = self._drawCounters
     if not counters then counters = {}; self._drawCounters = counters end
@@ -2926,7 +3338,9 @@ function Scene:stats()
            key = Mip.keyStatus() }
 end
 
+
 function Scene:release()
+  Stream.close(self)
   if self.precache then pcall(self.precache.flush, self.precache) end -- Lab 57
   self.active=nil;self:_releaseInflight()
   if self.retroGrass then self.retroGrass:release() end
@@ -2942,6 +3356,7 @@ function Scene:release()
     end
   end
   if SignRuntime then SignRuntime.shutdown() end -- Lab 57 SIGNS: idle shared textures and fonts
+  self._caveFreePlacements = nil
   self.placed, self.queue, self.rootId, self.rootDef, self.visible = {}, {}, nil, nil, {}
 end
 

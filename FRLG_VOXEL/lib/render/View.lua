@@ -326,11 +326,13 @@ function View:prepare(game, dt, headPose, opts)
   -- indoors leaves the last outdoor grade published forever, since nothing
   -- else ever clears it.
   self.atmos = nil
+  self.weatherHour, self.weatherClockSource = nil, nil
   if outdoor then
     local hour, hostApi = 12, self.hostApi
     if hostApi then
-      local r = hostApi:resolveClock()
+      local r, provider = hostApi:resolveClock()
       if r and type(r.hour) == "number" then hour = r.hour end
+      self.weatherHour, self.weatherClockSource = hour, (r and r.source) or provider or "none"
     end
     local okA, atmos = pcall(AtmosState.compute, V.require("render/Gen3StormGrade").context(self, hour))
     if okA and atmos then
@@ -716,6 +718,7 @@ local function renderBody(self, canvas, eye, opts)
     -- layer slot below, which only runs on Quest/side-by-side.
     local weatherEyeX, weatherEyeY, weatherEyeZ = cam:eyeWorld(eye.pose, opts.pitch)
     local weatherEye = { vp = vp, pos = { x = weatherEyeX, y = weatherEyeY, z = weatherEyeZ } }
+    weatherEye.weatherHour, weatherEye.weatherClockSource = self.weatherHour, self.weatherClockSource
     -- Lab 8 (sun/moon): a real per-eye focus, but only for an eye that drew
     -- the sky above (outdoors, battles included); indoors and in caves it
     -- stays nil (focus = eye), so no sun, moon or stars are drawn there.
@@ -732,7 +735,11 @@ local function renderBody(self, canvas, eye, opts)
     if self.weatherHost and not (env.dark and env.dark.enabled) then
       local facade=self.weatherHost.hostLib._modules.Voxel3D
       facade.horizonCloudLift=Horizons.active(self.scene.rootId,self.outdoor) and 480 or nil
+      if env.gpuDetail=="weatherSky" then pcall(gpuTimer.beginGpuPass,"weatherSky",opts.eyeIndex) end
+      facade.questSkyFrame = opts.eyeIndex and self.frame or nil
       self.weatherHost:sky(weatherEye, weatherEnv)
+      facade.questSkyFrame = nil
+      if env.gpuDetail=="weatherSky" then pcall(gpuTimer.endGpuPass,"weatherSky",opts.eyeIndex) end
       facade.horizonCloudLift=nil
     end
     if t0 then pt.sample(PASS_WSKY, t0) end
@@ -774,7 +781,11 @@ local function renderBody(self, canvas, eye, opts)
     if mrProps then Mr.s:propsEnd(opts.eyeIndex, mrProps) end
     if EL then EL.setPhase("weatherLate") end
     t0 = pt and pt.clock()
-    if self.weatherHost and not (env.dark and env.dark.enabled) then self.weatherHost:late(weatherEye, weatherEnv) end
+    if self.weatherHost and not (env.dark and env.dark.enabled) then
+      if env.gpuDetail=="weatherLate" then pcall(gpuTimer.beginGpuPass,"weatherLate",opts.eyeIndex) end
+      self.weatherHost:late(weatherEye, weatherEnv)
+      if env.gpuDetail=="weatherLate" then pcall(gpuTimer.endGpuPass,"weatherLate",opts.eyeIndex) end
+    end
     if t0 then pt.sample(PASS_WLATE, t0) end
   end
   if gpuTimer and opts.eyeIndex then pcall(gpuTimer.endGpuPass,"world",opts.eyeIndex) end

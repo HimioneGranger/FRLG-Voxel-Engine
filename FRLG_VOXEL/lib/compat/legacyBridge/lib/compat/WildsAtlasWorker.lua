@@ -1,3 +1,4 @@
+if jit and jit.on then pcall(jit.on) end
 -- WildsAtlasWorker (Lab 60, item 3): the decode thread of WildsAtlasCompat.
 --
 -- This file runs in a love.thread state, not in the mod sandbox (a fresh Lua state with the full standard library; it
@@ -40,6 +41,33 @@ local function main()
       return
     end
     local t0 = clock()
+    -- Decode self-contained RGBA PNGs without expanding an entire family.
+    -- Reuse the bounded crop queue, including its epoch and timeout guards.
+    if file:match("/assets/atlas/combat/[%w_%-]+%.bin$") then
+      local ok,bytes=pcall(love.filesystem.read,file)
+      local cut=0
+      if ok and type(bytes)=="string" then
+        for i=1,#rects-3,4 do
+          local x,y,w,h=rects[i],rects[i+1],rects[i+2],rects[i+3]
+          if x>=0 and y>0 and x+y<=#bytes then
+            local loaded,f=pcall(love.filesystem.newFileData,bytes:sub(x+1,x+y),"combat.png")
+            if loaded and f then
+              local valid,id=pcall(love.image.newImageData,f)
+              f:release()
+              if valid and id then
+                local width,height=id:getDimensions()
+                if width==w and height==h then
+                  outCh:push({id=msg.id,file=file,x=x,y=y,w=w,h=h,data=id})
+                  cut=cut+1
+                else id:release() end
+              end
+            end
+          end
+        end
+      end
+      outCh:push({id=msg.id,file=file,done=true,ms=(clock()-t0)*1000,n=cut})
+      return
+    end
     local okD, shard = pcall(love.image.newImageData, file)
     if not okD or not shard then
       outCh:push({ id = msg.id, file = file, done = true, err = tostring(shard) })

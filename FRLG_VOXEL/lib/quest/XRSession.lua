@@ -116,6 +116,7 @@ function XRSession:start()
   end
   self.started = true
   self.state = "session-created"
+  self.panelScaleFailed = false
   self:_queueRefresh(profile.refreshRate)
   self.foveation = foveation
   pcall(vr.XR.setFixedFoveatedRendering, foveation)
@@ -140,7 +141,12 @@ function XRSession:_queueRefresh(wanted)
 end
 
 function XRSession:_pollRefresh(vr)
-  if not self._refreshPending then return end
+  local focusedRate = vr.XR.focusedDisplayRate
+  -- Recheck occasionally after startup. The extension can report the selected
+  -- rate before the compositor switches, or the display can revert on focus.
+  if not self._refreshPending then
+    if not focusedRate or (self._refreshAttempts or 0) >= 4 or self.frames % 120 ~= 0 then return end
+  end
   local now = refreshClock()
   if now < (self._refreshAt or 0) then return end
   self._refreshAt = now + 1
@@ -154,10 +160,24 @@ function XRSession:_pollRefresh(vr)
       return value
     end
   end
-  local actual = observe()
+  local actual
+  if focusedRate then
+    local ok, hz = pcall(focusedRate)
+    if not ok or type(hz) ~= "number" or not (hz >= 50 and hz <= 150) then return end
+    actual = math.floor(hz * 10 + 0.5) / 10
+    self.actualRefreshRate, self.refreshRate = actual, actual
+    if not self._refreshPending then
+      -- Respect an externally boosted rate; the live option handler can still
+      -- apply an explicit lower selection. Bound retries for a rejected target.
+      if hz >= wanted - 0.1 then return end
+      self._refreshPending = true
+    end
+  else
+    actual = observe()
+  end
   if actual and math.abs(actual - wanted) < 0.1 then
     self._refreshPending = false
-    self.log(("[FRLG_VOXEL] refresh verified: requested %.0f Hz, runtime %.0f Hz"):format(wanted, actual))
+    self.log(("[FRLG_VOXEL] refresh verified: requested %.0f Hz, %s %.0f Hz"):format(wanted, focusedRate and "focused display" or "runtime", actual))
     return
   end
   if self._refreshAttempts >= 4 then
@@ -167,7 +187,8 @@ function XRSession:_pollRefresh(vr)
   end
   self._refreshAttempts = self._refreshAttempts + 1
   local ok, accepted, detail = pcall(vr.XR.requestRefreshRate, wanted)
-  actual = observe() or actual
+  -- Read the focused frame period again on the next poll after a request.
+  if not focusedRate then actual = observe() or actual end
   self.log(("[FRLG_VOXEL] refresh request %d: wanted %.0f Hz, accepted=%s, runtime=%s Hz, detail=%s")
     :format(self._refreshAttempts, wanted, tostring(ok and accepted == true), tostring(actual or "unknown"), tostring(ok and detail or accepted)))
   if actual and math.abs(actual - wanted) < 0.1 then self._refreshPending = false end
@@ -240,7 +261,14 @@ function XRSession:_assertFrameCap()
   -- Keep the prior requested-rate ceiling while an asynchronous switch is
   -- pending; otherwise a stale 72 Hz observation briefly caps a 90 Hz session.
   local rate = math.max(self.refreshRate or 72, self.requestedRefreshRate or 72)
-  local want = rate >= 110 and 130 or (rate >= 90 and 100 or 75)
+  local want = 75
+  if rate >= 110 then
+    want = 130
+  elseif rate >= 90 then
+    want = 100
+  elseif rate > 75 then
+    want = 90
+  end
   if self.capSaved == nil then self.capSaved = FrameCap.current end
   if FrameCap.current ~= want then FrameCap.current = want end
 end
@@ -315,14 +343,17 @@ function XRSession:_panelPose(views, reset)
   }
 end
 
-function XRSession:_copyQuad(canvas, views, reset)
+function XRSession:_copyQuad(canvas, views, reset, nativeScale)
   local vr = self:handle()
   local ok, tex, tw, th = pcall(vr.XR.acquireQuad)
   if not ok or not tex then return nil end
   local token = self:_token(canvas)
   local sw, sh = pixelDimensions(canvas)
   local okB, copied = false, false
-  if token then okB, copied = pcall(vr.GL.blitToTexture, token, sw, sh, tex, tw, th) end
+  if token then
+    local blit = nativeScale and vr.GL.blitPanelToTexture or vr.GL.blitToTexture
+    okB, copied = pcall(blit, token, sw, sh, tex, tw, th)
+  end
   pcall(vr.XR.releaseQuad)
   if not (okB and copied) then return nil end
   return self:_panelPose(views, reset)
@@ -419,11 +450,19 @@ function XRSession:frame(hooks)
   local mrCard = hooks.mr and hooks.mr:card(XRSession.QUAD_W, XRSession.QUAD_H) -- PORTAL_MR P1: the setup card replaces the panel
   if mrCard then wantPanel = false end
   if shouldRender and wantPanel and hooks.panelCanvas then
-    local okC, canvas = pcall(hooks.panelCanvas)
+    local okC, canvas, nativeScale = pcall(hooks.panelCanvas, not self.panelScaleFailed and type(vr.GL.blitPanelToTexture) == "function")
     if okC and canvas then
       local reset = not self.panelShown
       if not reset and hooks.panelFollow then reset = self:_panelFar(views) end -- Lab 60 (Loading screen)
-      quad = self:_copyQuad(canvas, views, reset)
+      quad = self:_copyQuad(canvas, views, reset, nativeScale == true)
+      if not quad and nativeScale == true then
+        -- Let the existing canvas path handle a different swapchain size
+        -- or a native read failure, with the same pose and release pairing.
+        self.panelScaleFailed = true
+        self.log("[FRLG_VOXEL] Native panel scaling unavailable; using the composed quad for this session")
+        okC, canvas = pcall(hooks.panelCanvas, false)
+        if okC and canvas then quad = self:_copyQuad(canvas, views, reset) end
+      end
     end
   end
   if mrCard and mrCard.canvas and shouldRender and self:_copyQuad(mrCard.canvas, views, true) then quad = mrCard.pose end -- PORTAL_MR P1

@@ -710,7 +710,7 @@ function M.installFollowerBackend(ctx)
     if not(ok and id=='wilds_of_hoenn')then return raw(self)end
     local w=self.deps.find and self.deps.find('wilds_of_hoenn')
     local ex=w and w.exports
-    if not(w and (w.version or (ex and ex.version))=='1.10.1' and ex
+    if not(w and ((w.version or (ex and ex.version))=='1.10.1' or (w.version or (ex and ex.version))=='2.1.2') and ex
       and type(ex.vrFollowerOverride)=='function' and type(ex.vrFollowerState)=='function')then return raw(self)end
     self.wex,self.wMissAt,self.reason=ex,nil,'bound (wilds_of_hoenn)'
     self.override,self.approach,self.encounter,self.deployed,self.recallAt=nil,nil,nil,nil,nil

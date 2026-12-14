@@ -1,6 +1,20 @@
 -- A single explicit native/world crossing; engine collision remains native.
 local M={}
+local empty = {}
+
+-- Scene calls this when connected placements change or a cave record is replaced.
+-- Only remember a negative answer. Live cave projection keeps its original order.
+function M.refreshPlacements(scene)
+  scene._caveFreePlacements = nil
+  for _, placement in ipairs(scene.placed) do
+    local record = not placement.border and scene.cache[placement.key]
+    if record and not record.failed and record.compiledCaveQuery then return end
+  end
+  scene._caveFreePlacements = scene.placed
+end
+
 local function records(scene)
+ if scene.placed and scene._caveFreePlacements == scene.placed then return empty end
  local out={}
  for _,p in ipairs(scene.placed or {})do
   local r=not p.border and scene.cache[p.key]
@@ -26,6 +40,9 @@ function M.worldToNative(scene,x,z)
  return x,z
 end
 function M.heightAt(scene,x,z)
+ if scene.placed and scene._caveFreePlacements == scene.placed then
+   return scene:nativeHeightAt(x,z)
+ end
  for _,v in ipairs(records(scene))do
   local p,q=v[1],v[2];local nx,nz=q.unproject(x-p.ox,z-p.oy)
   if nx then return q.liftAt(nx,nz)end

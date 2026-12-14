@@ -12,6 +12,11 @@ local state = { active=false, presented=false, sticky={} }
 -- battle-ui (2026-10-01): the Gear surface bridge the component was installed with, for available()
 local bound = { bridge=nil }
 local nativeSourceFresh
+local function retainedWatchWidget(b)
+  local id = b.watchWidgetId
+  return type(id) == "string" and id ~= "map_widget" and b.copiedWatchWidget == id
+    and b.presentation ~= nil and b.copiedWatchPresentation == b.presentation
+end
 -- FlatRate brackets only compose replay. Nil is the ordinary/native path;
 -- the setter is atomic and returns the previous mode for protected cleanup.
 function M.navigationSourceMode(fresh)
@@ -26,7 +31,12 @@ local function guardNavigationSource(bridge)
     -- A replay can discover new clock/overlay content arbitrarily late.
     -- Leave the stable map and ALL pending/retry flags untouched until the
     -- next native frame, instead of copying an older native position mirror.
-    if nativeSourceFresh==false then return end
+    if nativeSourceFresh==false then
+      if self.deviceMode == "watch" and retainedWatchWidget(self) then
+        return original(self, true)
+      end
+      return
+    end
     return original(self,...)
   end
   rawset(bridge,'_redrawBorrowedSurface',wrapped)
@@ -63,12 +73,29 @@ local function navigationBinding(bindings,name)
   if not(binding and type(binding.get)=='function')then return nil end
   local ok,value=pcall(binding.get,binding);if ok then return value end
 end
+-- The Pokédex draws on Gear's own canvas. Its scanner uses the tablet's
+-- stereo camera feed. Neither surface samples native field pixels.
+function M.pokedexOwnsSurface()
+  local b = bound.bridge
+  if not (state.presented and state.active and not state.renderFailed and b
+      and b.available and b.presentation and b.deviceMode == "tablet"
+      and not b.renderError and not b.retryPending and not b.pendingTouch
+      and (b.pressFollowLeft or 0) <= 0) then return false end
+  if navigationBinding(b.bindings, "active") ~= true
+      or navigationBinding(b.bindings, "screenMode") ~= "active"
+      or navigationBinding(b.bindings, "page") ~= "POKEDEX" then return false end
+  local runtime = navigationBinding(b.bindings, "displayRuntime")
+  return type(runtime) == "table" and type(runtime.drawPokedex) == "function"
+    and not runtime.overlayHidden and not (runtime.motion and runtime.motion.started)
+    and not b.motionRefreshPending
+end
+
 -- Optional FRLG flat-source contract. Pose and compose still run every XR
 -- frame; an idle watch map only needs a fresh native FieldView while its
 -- existing bridge has new content pending. Unknown state returns
 -- nil, preserving FlatRate's original full-rate visibility safety gate.
 -- Fixed diagnostic buckets; only reporting formats strings or allocates tables.
-M.NAVIGATION_REASON_KEYS = {'stateActive','stateCandidate','statePresented','watchNotReady','guardMissing','guardOwnership','bridgeMissing','bridgeUnavailable','deviceMode','presentation','widget','renderError','retry','touch','pressFollow','bindingActive','bindingScreen','bindingPage','runtimeType','dirtyType','overlayHidden','homeType','homeEditing','homeLibrary','homeHelp','motion','motionPending','lastScreen','startup','timerMissing','timerInvalid','hudShape','hudCall','overlayMissing','overlayCall','admitted','needed','idle'}
+M.NAVIGATION_REASON_KEYS = {'stateActive','stateCandidate','statePresented','watchNotReady','guardMissing','guardOwnership','bridgeMissing','bridgeUnavailable','deviceMode','presentation','widget','retainedWidget','freshWidgetDue','renderError','retry','touch','pressFollow','bindingActive','bindingScreen','bindingPage','runtimeType','dirtyType','overlayHidden','homeType','homeEditing','homeLibrary','homeHelp','motion','motionPending','lastScreen','startup','timerMissing','timerInvalid','hudShape','hudCall','overlayMissing','overlayCall','admitted','needed','idle'}
 local contractCounts,sourceCounts={},{}
 for i=1,#M.NAVIGATION_REASON_KEYS do local k=M.NAVIGATION_REASON_KEYS[i];contractCounts[k]=0;sourceCounts[k]=0 end
 local function navigationResult(value,key,contractOnly)
@@ -86,6 +113,9 @@ function M.takeNavigationCounts()
   end
   return take(contractCounts),take(sourceCounts)
 end
+function M.retainedWidgetHeartbeat()
+  return bound.bridge and retainedWatchWidget(bound.bridge)
+end
 function M.navigationMapNeeded(contractOnly)
   local b=bound.bridge
   if state.active then return navigationResult(nil,'stateActive',contractOnly) end
@@ -98,7 +128,8 @@ function M.navigationMapNeeded(contractOnly)
   if b.available~=true then return navigationResult(nil,'bridgeUnavailable',contractOnly) end
   if b.deviceMode~='watch' then return navigationResult(nil,'deviceMode',contractOnly) end
   if not b.presentation then return navigationResult(nil,'presentation',contractOnly) end
-  if b.watchWidgetId~='map_widget' then return navigationResult(nil,'widget',contractOnly) end
+  local retained = retainedWatchWidget(b)
+  if b.watchWidgetId~='map_widget' and not retained then return navigationResult(nil,'widget',contractOnly) end
   if b.renderError then return navigationResult(nil,'renderError',contractOnly) end
   if b.retryPending then return navigationResult(nil,'retry',contractOnly) end
   if b.pendingTouch then return navigationResult(nil,'touch',contractOnly) end
@@ -113,6 +144,14 @@ function M.navigationMapNeeded(contractOnly)
   if runtime.overlayHidden then return navigationResult(nil,'overlayHidden',contractOnly) end
   local home=runtime.home
   if type(home)~='table' then return navigationResult(nil,'homeType',contractOnly) end
+  if retained then
+    local entries = runtime.homeCatalog and runtime.homeCatalog.surfaces
+    local entry = type(entries) == 'table' and entries[b.watchWidgetId]
+    if type(entry) ~= 'table' or entry.kind ~= 'widget' or type(entry.widget) ~= 'string'
+        or type(b.revision) ~= 'number' or b.revision < 1 then
+      return navigationResult(nil,'widget',contractOnly)
+    end
+  end
   if home.editing then return navigationResult(nil,'homeEditing',contractOnly) end
   if home.library then return navigationResult(nil,'homeLibrary',contractOnly) end
   if home.help then return navigationResult(nil,'homeHelp',contractOnly) end
@@ -126,6 +165,16 @@ function M.navigationMapNeeded(contractOnly)
   local deadline=tonumber(b.nextRefreshAt)
   if not ok or type(now)~='number' or now~=now or not deadline or deadline~=deadline
       or math.abs(now)==math.huge or math.abs(deadline)==math.huge then return navigationResult(nil,'timerInvalid',contractOnly) end
+  if retained then
+    -- Only reuse an already-published wrist surface while its native copy
+    -- deadline is safely in the future. Every elapsed or unknown deadline
+    -- and every binding transition still takes the game's normal draw path.
+    local pending = dirty or b.refreshPending or b.overlayPending or b.pumpContentAsk
+    if not contractOnly and (b.needsFreshWatchSource or (pending and now + 1/72 >= deadline)) then
+      return navigationResult(true,'freshWidgetDue',contractOnly)
+    end
+    return navigationResult(false,'retainedWidget',contractOnly)
+  end
   if contractOnly==true then return navigationResult(false,'admitted',contractOnly) end
   local pending=dirty or b.refreshPending==true or b.overlayPending==true or b.pumpContentAsk==true
   -- The bridge can discover a badge/overlay change inside compose itself.
@@ -264,17 +313,19 @@ local function installGen3Touch(interaction, kit)
     if pointerBound == ptr then pointerBound = nil end
   end, ptr
 end
+local watchSide=function()return 'left' end
+local tabletSide=function()return 'right' end
 local function wrapInteraction(interaction)
   if type(interaction)~='table' or rawget(interaction,'_gen3TouchWrapped') then return nil end
   local original=interaction.update
   local rawOriginal=rawget(interaction,'update')
   if type(original)~='function' then return nil end
   local wrapped=function(self,controls,hands,reservedHands,dt)
-    local left=type(hands)=='table' and hands.left or nil
+    local left=type(hands)=='table' and hands[watchSide()] or nil
     local model=type(left)=='table' and left.model or nil
     local swapped=false
     if M.TOUCH_POSE=='drawn' and self.mode=='tablet' and type(model)=='table' and not rawget(self,'gen3Touch')
-        and (tonumber(type(controls)=='table' and controls.gripL) or 0)<.35 then
+        and (tonumber(type(controls)=='table' and controls[watchSide()=='left' and 'gripL' or 'gripR']) or 0)<.35 then
       local posed=M.touchModel(model)
       if posed~=model then left.model=posed;swapped=true end
     end
@@ -384,15 +435,22 @@ function M.install(component, interaction, bridge, kit)
       restoreTilt=function() if restoreTilt0 then restoreTilt0() end;rawset(I,'TABLET_GRIP_PITCH',I._gripPitchBase) end
     end
   end
+  watchSide=interaction.pointerSideForTablet or watchSide
+  tabletSide=interaction.tabletSide or tabletSide
   local unwrapTouch=wrapInteraction(interaction)
   for _,ext in ipairs(M.extensions) do pcall(ext,component,interaction,bridge) end
   local lastTouch=nil
   local lastRayDown=false
   local update,draw,owns,invalidate,dispose=component.update,component.draw,component.ownsHand,component.invalidate,component.dispose
   function component:update(context)
+    if ptr and ptr.side~=watchSide() then
+      ptr:reset()
+      ptr.side,ptr.holderSide=watchSide(),tabletSide()
+      ptr.basisOk,ptr.basisAge=false,math.huge
+    end
     local result=update(self,context)
     if ptr then ptr:endFrame(context and context.dt) end
-    local holder=context and context.hands and context.hands.right
+    local holder=context and context.hands and context.hands[tabletSide()]
     local scene=result and result.interaction
     state.watchReady=watchReady(scene,bridge)
     state.candidate=scene~=nil and scene.mode=='tablet' and holder~=nil and holder.tracked==true
@@ -437,7 +495,7 @@ function M.install(component, interaction, bridge, kit)
     return ok
   end
   function component:ownsHand(side)
-    return owns(self,side) or (side=='left' and state.active)
+    return owns(self,side) or (side==watchSide() and state.active)
   end
   function component:invalidate(...) clear();if skip then skip:reset() end;if ptr then ptr:reset() end;return invalidate(self,...) end
   function component:dispose(...)
@@ -457,14 +515,18 @@ end
 function M.prepareFrame(frame,raw)
   if not state.active or type(frame.controls)~='table' or type(raw)~='table' then return end
   local controls={};for k,v in pairs(frame.controls)do controls[k]=v end
-  controls.triggerL=raw.triggerL
-  controls.gripR=raw.gripR
+  local trigger=watchSide()=='left' and 'triggerL' or 'triggerR'
+  local grip=tabletSide()=='right' and 'gripR' or 'gripL'
+  controls[trigger]=raw[trigger]
+  controls.gripL,controls.gripR=raw.gripL,raw.gripR
   frame.controls=controls
 end
 function M.suppress(mask,controls)
-  for key,off in pairs({triggerL=.35,gripR=.45})do
+  local trigger=watchSide()=='left' and 'triggerL' or 'triggerR'
+  local grip=tabletSide()=='right' and 'gripR' or 'gripL'
+  for key,off in pairs({triggerL=.35,triggerR=.35,gripR=.45,gripL=.45})do
     if controls~=nil and (tonumber(controls[key]) or 0)<=off then state.sticky[key]=nil end
-    if state.active or state.sticky[key] then
+    if (state.active and (key==trigger or key=="gripL" or key=="gripR")) or state.sticky[key] then
       mask[key]=true
       if controls and (tonumber(controls[key]) or 0)>off then state.sticky[key]=true end
     end

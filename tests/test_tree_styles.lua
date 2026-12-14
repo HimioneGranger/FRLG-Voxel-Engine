@@ -25,6 +25,8 @@ local tree={enabled=true}
 local function loadRenderer(path)
  return assert(loadfile(path))({require=function(n)
   if n=='render/Shaders'then return S elseif n=='grass/GrassDeform'then return{disable=function()end}
+  elseif n=='render/FrlgForestCopies' or n=='render/FrlgLandscapeDetail' then
+   return loadRenderer(O..'lib/'..n..'.lua')
   elseif n=='mesh/FrlgVoxelTree'then return tree end;error(n)
  end})
 end
@@ -37,7 +39,7 @@ local function stamp(tris)
  return{under=a,over={},tris=tris,radius=1,height=3}
 end
 local output={pair='test',stamps={near=stamp(10),far=stamp(2)},trees={}}
-for _,x in ipairs{0,17,23,60}do output.trees[#output.trees+1]={x=x,y=0,z=0,near='near',far='far'}end
+for _,x in ipairs{0,M.NEAR_CELLS,M.TRANSITION_END_CELLS+5,60}do output.trees[#output.trees+1]={x=x,y=0,z=0,near='near',far='far'}end
 local renderer=M.new();local rec={ox=0,oz=0,mvp={},liveTex={}}
 renderer:build(rec,output)
 local countCreated=created
@@ -64,8 +66,8 @@ check(highAgain.tris==high.tris and highAgain.calls==high.calls,'detail restores
 local legacy=render(M,true,true)
 check(legacy.tris==low.tris,'older shader still gets coarse only')
 local legacyHigh=render(M,false,true)
-check(legacyHigh.tris==22,'original fallback near18-cell selection retained')
-env.camX=23;local moved=render(M,true)
+check(legacyHigh.tris==22,'fallback honors the near-cell threshold')
+env.camX=M.TRANSITION_END_CELLS+5;local moved=render(M,true)
 check(moved.tris==6,'low works from changed viewer position with unchanged culling')
 env.far=1;env.camX=0;local close=render(M,true)
 check(close.tris==2,'draw range still culls distant tree bounds')
@@ -77,7 +79,7 @@ for _,s in ipairs(options.LOOK_SPECS)do check(s.key~='fr_tree_low','retired row 
 check(spec and spec.kind=='choice'and spec.default=='sheet'and spec.label=='TREES','one native TREES choice')
 check(options.current({get=function()end},spec)=='sheet','default preserves original Cards')
 local value='sheet'
-for i,label in ipairs{'VOXEL','VOXEL LOW RES','CARDS'}do
+for i,label in ipairs{'VOXEL','VOXEL LOW RES','VOXEL NATIVE TEST','CARDS'}do
  value=options.stepped(spec,value,1,{})
  check(options.display(spec,value)==label,'native choices cycle in requested order '..i)
 end
@@ -104,13 +106,13 @@ check(not options.migrateTrees({id='FRLG_VOXEL'},{mods={modOptions={FRLG_VOXEL=s
 require=original
 local main=read(O..'main.lua')
 local branch=assert(main:match('elseif p.key == "fr_trees" then\n(.-)    elseif p.key == "voxel_view"'))
-local changed,active
+local changed,active,native
 local chunk=assert(loadstring('return function(V,p,R) '..branch..' end'))()
-for _,case in ipairs{{'sheet',false,false},{'voxel',false,true},{'voxel_low',true,true}}do
- chunk({require=function(n)check(n=='render/FrlgVoxelTrees');return{setLowQuality=function(on)changed=on end}end},{value=case[1]},{scene={setVoxelTrees=function(_,on)active=on end}})
- check(changed==case[2]and active==case[3],'live mode routes geometry and quality '..case[1])
+for _,case in ipairs{{'sheet',false,false},{'voxel',false,true},{'voxel_low',true,true},{'voxel_native_test',false,true}}do
+ chunk({require=function(n)check(n=='render/FrlgVoxelTrees');return{setForestCopies=function(on)native=on end,setLowQuality=function(on)changed=on end}end},{value=case[1]},{scene={setVoxelTrees=function(_,on)active=on end}})
+ check(native==(case[1]=='voxel_native_test') and changed==case[2]and active==case[3],'live mode routes geometry and quality '..case[1])
 end
-chunk({require=function()return{setLowQuality=function(on)changed=on end}end},{value='voxel_low'},nil)
+chunk({require=function()return{setForestCopies=function(on)native=on end,setLowQuality=function(on)changed=on end}end},{value='voxel_low'},nil)
 check(changed==true,'selection works before renderer exists')
 M.setActive(true);local oldGen=M.generation();M.setLowQuality(false);check(not M.setActive(true),'Voxel remains active')
 M.setLowQuality(true);check(not M.setActive(true)and M.generation()==oldGen,'switching Voxel modes never changes map generation')

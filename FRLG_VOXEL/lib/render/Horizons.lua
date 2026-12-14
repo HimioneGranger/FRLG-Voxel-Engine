@@ -4,6 +4,9 @@ local V=...
 local H={stats={}}
 local Style=V.require('render/NativeHorizonStyle')
 local shader,items,positions,sourceRoot,regions
+local maxX,maxY,maxZ=0,0,0
+local uniformState
+local identityGrade,zeroGrade,offsetValue={1,1,1},{0,0,0},{}
 local format={{'VertexPosition','float',3},{'VertexTexCoord','float',2}}
 local code=[[
 uniform mat4 u_vp;
@@ -14,6 +17,7 @@ uniform vec3 u_mul;
 uniform vec3 u_add;
 uniform float u_m;
 uniform float u_coastal;
+uniform float u_reserve;
 varying vec3 v_world;
 #ifdef VERTEX
 vec4 position(mat4 unused, vec4 p){
@@ -26,7 +30,7 @@ vec4 position(mat4 unused, vec4 p){
 #ifdef PIXEL
 vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc){
  vec4 art=Texel(tex,tc);
- art.rgb=nativeHorizonColor(tex,tc,art);
+ if(u_reserve<0.5)art.rgb=nativeHorizonColor(tex,tc,art);else art.rgb/=max(art.a,0.001);
  if(art.a<0.01)discard;
  float distanceM=length(v_world.xz-u_eye.xz)*u_m;
  // Sky scenery has a height-thinning atmosphere. Terrain keeps the exact
@@ -54,12 +58,50 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc){
 }
 #endif
 ]]
+-- Warp charts register each actual doorway on the same preserve.
+-- Local coordinates east and south. Adjacent openings are one cell apart.
+local charts={CENTER=true,WEST=true,EAST=true,NORTH=true}
+-- Continuous map coordinates. Each three-tile path has a rigid landing.
+local function register(area,eye)
+ local x,z=eye[1]-.5,eye[3]-.5
+ local function ramp(t) return math.max(0,math.min(1,t)) end
+ if area=='CENTER' then return {0,0} end
+ if area=='NORTH' then return {-5,-30} end
+ if area=='EAST' then return {36,-8-3*ramp((z-12)/13)} end
+ -- The two northern paths are seven tiles apart here and ten in North.
+ local k=ramp((z-7)/18)
+ return {(-25+3*ramp((x-32)/5))*(1-k)-33*k,-9*k}
+end
+local reserve={}
+local function prepareReserve()
+ local g=love.graphics
+ for i,radius in ipairs({118,91,78}) do
+  local name='reserve'..i..'.png'
+  local file=love.filesystem.newFileData(assert(V.mod:read('assets/horizons/'..name)),name)
+  local image=g.newImage(file,{mipmaps=true});file:release()
+  image:setWrap('repeat','clamp');image:setFilter('linear','linear');image:setMipmapFilter('linear',.85)
+  local points={}
+  for j=0,256 do
+   local a=(j%256)*math.pi/128
+   local x,z=25+radius*math.sin(a),7-radius*math.cos(a)
+   for _,v in ipairs({0,1})do
+    points[#points+1]={x,.75+(195-v*256)*radius*math.pi/2048,z,j/256,v}
+   end
+  end
+  local mesh=g.newMesh(format,points,'strip','static');mesh:setTexture(image)
+  reserve[i]={mesh=mesh,image=image}
+ end
+end
+
 local function init()
  local config=assert(load(assert(V.mod:read('assets/horizons/placements.lua')), '@horizon-placements'))()
  positions=config.positions;regions=config.regions
  local Fog=V.require('render/FogBackdrop')
  shader=love.graphics.newShader(Fog.GLSL..code:gsub('#ifdef PIXEL',function()return '#ifdef PIXEL\n'..Style.GLSL end,1));Style.sendPalette(shader)
+ shader:send('u_coastal',1)
+ uniformState={}
  items={}
+ maxX,maxY,maxZ=0,0,0
  for _,c in ipairs(config.cards)do
   local bytes=assert(V.mod:read('assets/horizons/'..c.asset))
   local data=love.filesystem.newFileData(bytes,c.asset)
@@ -67,26 +109,83 @@ local function init()
   local w,h=image:getDimensions();local span=math.sqrt((c.x2-c.x1)^2+(c.z2-c.z1)^2)
   local height=span*h/w;local base=c.base or .75
   local top=base+height*c.groundUV;local bottom=top-height
+  maxX=math.max(maxX,math.abs(c.x1),math.abs(c.x2))
+  maxY=math.max(maxY,math.abs(top),math.abs(bottom))
+  maxZ=math.max(maxZ,math.abs(c.z1),math.abs(c.z2))
   local a={c.x1,top,c.z1,0,0};local b={c.x2,top,c.z2,1,0}
   local cc={c.x2,bottom,c.z2,1,1};local dd={c.x1,bottom,c.z1,0,1}
   local mesh=love.graphics.newMesh(format,{a,b,cc,a,cc,dd},'triangles','static');mesh:setTexture(image)
-  items[#items+1]={mesh=mesh,image=image,config=c,colors=Style.get(c.asset,image)}
+  items[#items+1]={mesh=mesh,image=image,config=c,colors=Style.get(c.asset,image),
+   top=top,bottom=bottom}
+ end
+ for area in pairs(charts)do
+  local k='FR_SAFARI_ZONE_'..area
+  positions[k]={0,0};regions[k]='reserve'
  end
  Style.finishBake()
  H.Fog=Fog
 end
+-- The horizon shader modifies clip Z. Test only the left and right planes
+-- of this eye, which the vertex shader leaves intact, including on a headset
+-- with different fields of view per eye. A card straddling a plane is drawn.
+local function outsideHorizontal(item,plane)
+ local c=item.config
+ local a,b,d=plane[1],plane[2],plane[3]
+ return math.max(a*c.x1+d*c.z1,a*c.x2+d*c.z2)
+    +b*(b>=0 and item.top or item.bottom)+plane[4] < 0
+end
+local leftPlane,rightPlane={},{}
+-- Private shader. LÖVE keeps its uniforms across graphics pushes and layer
+-- switches. Compare values because the frame reuses its fog and grade tables.
+local function sendThree(name,t)
+ local s=uniformState[name]
+ if s and t[1]==s[1] and t[2]==s[2] and t[3]==s[3] then return end
+ if not s then s={};uniformState[name]=s end
+ s[1],s[2],s[3]=t[1],t[2],t[3]
+ shader:send(name,s)
+end
+local function sendOne(name,v)
+ if uniformState[name]~=v then shader:send(name,v);uniformState[name]=v end
+end
+local function horizontalPlanes(vp,offset)
+ for i=1,4 do
+  local w,x=vp[12+i],vp[i]
+  leftPlane[i],rightPlane[i]=w+x,w-x
+ end
+ -- Bound float32 error in its separate W/X products, the vertex, the
+ -- matrix and vertex minus map-offset subtraction. Pad outwards at edges.
+ local pad=.00001*(1+(math.abs(vp[1])+math.abs(vp[13]))*(maxX+math.abs(offset[1]))
+    +(math.abs(vp[2])+math.abs(vp[14]))*maxY
+    +(math.abs(vp[3])+math.abs(vp[15]))*(maxZ+math.abs(offset[2]))+math.abs(vp[4])+math.abs(vp[16]))
+ leftPlane[4]=leftPlane[4]+pad-leftPlane[1]*offset[1]-leftPlane[3]*offset[2]
+ rightPlane[4]=rightPlane[4]+pad-rightPlane[1]*offset[1]-rightPlane[3]*offset[2]
+end
 local function draw(vp,eye,m,env,mapId)
- local offset=positions[mapId];local g=love.graphics
+ local area=mapId:match('^FR_SAFARI_ZONE_(%u+)$')
+ local safari=charts[area]
+ if safari and not reserve[1] then prepareReserve() end
+ local offset=safari and register(area,eye) or positions[mapId];local g=love.graphics
  g.setShader(shader);g.setDepthMode();g.setMeshCullMode('none');g.setColor(1,1,1,1);g.setBlendMode('alpha')
- shader:send('u_vp','row',vp);shader:send('u_offset',{offset[1],0,offset[2]});shader:send('u_eye',eye)
- shader:send('u_fog',env.fog);shader:send('u_m',m)
- local grade=env.grade or {};shader:send('u_mul',grade.mul or {1,1,1});shader:send('u_add',grade.add or {0,0,0})
+ shader:send('u_vp','row',vp);shader:send('u_eye',eye)
+ offsetValue[1],offsetValue[2],offsetValue[3]=offset[1],0,offset[2]
+ sendThree('u_offset',offsetValue)
+ sendThree('u_fog',env.fog);sendOne('u_m',m)
+ local grade=env.grade
+ sendThree('u_mul',grade and grade.mul or identityGrade);sendThree('u_add',grade and grade.add or zeroGrade)
  local b=env.fogBackdrop
  if b then
-  shader:send('u_fogSkyOn',1);shader:send('u_fogSkyEye',eye)
-  shader:send('u_fogSkyZenith',b.zenith);shader:send('u_fogSkyHorizon',b.horizon);shader:send('u_fogSkyBands',b.image)
+  sendOne('u_fogSkyOn',1);shader:send('u_fogSkyEye',eye)
+  sendThree('u_fogSkyZenith',b.zenith);sendThree('u_fogSkyHorizon',b.horizon);sendOne('u_fogSkyBands',b.image)
  else
-  shader:send('u_fogSkyOn',0);shader:send('u_fogSkyHorizon',{env.fogColor[1],env.fogColor[2],env.fogColor[3]})
+  sendOne('u_fogSkyOn',0);sendThree('u_fogSkyHorizon',env.fogColor)
+ end
+ sendOne('u_reserve',safari and 1 or 0)
+ if safari then
+  shader:send('u_nativeColors',items[1].colors)
+  g.setDepthMode('lequal',true)
+  for _,part in ipairs(reserve)do g.draw(part.mesh)end
+  H.stats={map=mapId,fog=env.fog,fogColor=env.fogColor,grade=grade or {},eye=eye,offset=offset,cards=3,radii={118,91,78}}
+  return 3
  end
  local worldX,worldZ=eye[1]+offset[1],eye[3]+offset[2]
  for _,item in ipairs(items)do
@@ -94,16 +193,27 @@ local function draw(vp,eye,m,env,mapId)
   item.distance2=dx*dx+dz*dz
  end
  table.sort(items,function(a,b)return a.distance2>b.distance2 end)
- local rendered=0;for _,item in ipairs(items)do if item.config.region==regions[mapId] then g.setDepthMode('lequal',true);shader:send('u_coastal',1);shader:send('u_nativeColors',item.colors);g.draw(item.mesh);rendered=rendered+1 end end
- H.stats={map=mapId,fog=env.fog,fogColor=env.fogColor,grade=grade,eye=eye,offset=offset,cards=rendered,
+ horizontalPlanes(vp,offset)
+ g.setDepthMode('lequal',true)
+ local rendered=0
+ for _,item in ipairs(items)do
+  if item.config.region==regions[mapId]
+      and not outsideHorizontal(item,leftPlane) and not outsideHorizontal(item,rightPlane) then
+   shader:send('u_nativeColors',item.colors)
+   g.draw(item.mesh)
+   rendered=rendered+1
+  end
+ end
+ H.stats={map=mapId,fog=env.fog,fogColor=env.fogColor,grade=grade or {},eye=eye,offset=offset,cards=rendered,
   atmosphere='Live fog range/palette; whole-landform attenuation and low mist; native terrain unchanged'}
  return rendered
 end
 function H.release()
+ for _,v in ipairs(reserve)do v.mesh:release();v.image:release()end;reserve={}
  for _,item in ipairs(items or {}) do item.mesh:release();item.image:release() end
  Style.release()
  if shader then shader:release() end
- shader,items,positions=nil,nil,nil
+ shader,items,positions,uniformState=nil,nil,nil,nil
  H.stats={};H.failed=nil
 end
 function H.coastal(mapId)

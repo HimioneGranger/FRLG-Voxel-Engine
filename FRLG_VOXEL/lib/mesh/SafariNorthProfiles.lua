@@ -35,7 +35,35 @@ local function guard(input,atlas)
  end
  return true
 end
+-- Additional verified copies of the North flat deck. West has different
+-- UNDER pixels along its rear cliff. Its OVER course is identical.
+local restSites={FR_SAFARI_ZONE_CENTER={28,22,52,36,{{736,0,3,0,1},{737,0,3,0,1},{737,0,3,0,1},{737,0,3,0,1},{738,0,3,0,1},{700,7,0,0,0},{701,7,0,0,0},{701,7,0,0,0},{701,7,0,0,0},{702,7,0,0,0},{708,7,0,0,0},{695,7,0,0,0},{709,7,0,0,0},{709,7,0,0,0},{710,7,0,0,0},{716,7,0,0,0},{703,113,0,105,1},{711,7,0,0,0},{711,7,0,0,0},{718,7,0,0,0}}},FR_SAFARI_ZONE_EAST={39,11,54,36,{{736,0,3,0,1},{737,0,3,0,1},{737,0,3,0,1},{737,0,3,0,1},{738,0,3,0,1},{700,7,0,0,0},{701,7,0,0,0},{701,7,0,0,0},{701,7,0,0,0},{702,7,0,0,0},{708,7,0,0,0},{695,7,0,0,0},{709,7,0,0,0},{709,7,0,0,0},{710,7,0,0,0},{716,7,0,0,0},{703,113,0,105,1},{717,7,0,0,0},{717,7,0,0,0},{718,7,0,0,0}}},FR_SAFARI_ZONE_WEST={18,15,48,36,{{748,7,0,0,0},{743,7,0,0,0},{743,7,0,0,0},{743,7,0,0,0},{751,7,0,0,0},{700,7,0,0,0},{701,7,0,0,0},{701,7,0,0,0},{701,7,0,0,0},{702,7,0,0,0},{708,7,0,0,0},{695,7,0,0,0},{709,7,0,0,0},{709,7,0,0,0},{710,7,0,0,0},{716,7,0,0,0},{703,113,0,105,1},{717,7,0,0,0},{717,7,0,0,0},{718,7,0,0,0}}}}
+local restArt={[695]={1832243108,1475535721},[700]={1847008231,372171728},[701]={1919699102,1671507377},[702]={1847008231,404196309},[703]={1915535108,0},[708]={1832243108,1009703175},[709]={556348727,1036988221},[710]={1832243108,1696967352},[711]={1365956312,0},[716]={1391365125,0},[717]={302301492,0},[718]={734688326,0},[736]={1445334281,1465117213},[737]={1115945942,829958232},[738]={1498697253,449065362},[743]={1369142683,829958232},[748]={788645702,1465117213},[751]={1369142683,449065362}}
+local function matchRest(input,comp,atlas)
+ local site=restSites[input.mapId]
+ if not site or input.isBorder or input.pair~=native.pair or input.width~=site[3] or input.height~=site[4]
+    or atlas.w~=native.atlasW or atlas.h~=native.atlasH or type(atlas.texels)~='function' then return end
+ local x,y=site[1],site[2]
+ if comp.minX~=x or comp.maxX~=x+4 or comp.maxY~=y+3 or comp.minY~=(input.mapId=='FR_SAFARI_ZONE_WEST' and y or y+1) then return end
+ local seen={}
+ for j,row in ipairs(site[5])do
+   local c=input.cellAt(x+(j-1)%5,y+math.floor((j-1)/5))
+   local m=row[1]
+   if not c or c.mid~=m or c.collision~=row[2] or c.elevation~=row[3]
+       or c.behavior~=row[4] or c.walkable~=(row[5]==1) then return end
+   if not seen[m] then
+     local a=restArt[m]
+     if hash(atlas.texels(m,'under'))~=a[1] or hash(atlas.texels(m,'over'))~=a[2]
+        or not rect(atlas.underRect,m) or (a[2]~=0 and not rect(atlas.overRect,m)) then return end
+     seen[m]=true
+   end
+ end
+ return {name='safari-rest-native-flat',wallRows=1,partialFacadePixels=8,
+   flatRoof=true,topArtVerified=true,nativeSafariNorth=true,roofSourceYMin=y+.5}
+end
+
 function P.match(input,comp,atlas)
+ if restSites[input.mapId] then return matchRest(input,comp,atlas) end
  if comp.minX==42 and comp.maxX==46 and comp.minY==6 and comp.maxY==8 and guard(input,atlas)then
   return {name='safari-north-native-flat',wallRows=1,partialFacadePixels=8,
    flatRoof=true,topArtVerified=true,nativeSafariNorth=true,roofSourceYMin=5.5}

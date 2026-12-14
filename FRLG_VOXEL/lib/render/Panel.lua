@@ -91,11 +91,12 @@ local function ordinaryCaptureState()
 end
 
 function Panel:composeFlat(ctx, frame, defer, deferred)
-  -- Only a verified ordinary field frame may defer this copy. Its native
-  -- field/UI sources still render normally; panels, previews and menus use
-  -- the original eager capture. Snapshot fields, not the mutable hook ctx.
-  if defer == true and type(frame) == "number" and ctx.worldActive == true
-      and ctx.worldCanvas and ctx.uiCanvas and ordinaryCaptureState() then
+  -- The immersive battle consumes the live UI. Only the unused flat
+  -- fallback can wait. Retain the original field admission separately.
+  local battleOnly=defer=="battle" and ctx.worldActive==false
+  if type(frame)=="number" and ctx.uiCanvas
+      and (battleOnly or (defer==true and ctx.worldActive==true and ctx.worldCanvas))
+      and ordinaryCaptureState() then
     local pending=self.pendingFlat or {};self.pendingFlat=pending
     pending.worldActive,pending.worldCanvas,pending.uiCanvas=ctx.worldActive,ctx.worldCanvas,ctx.uiCanvas
     self.pendingFrame=frame
@@ -106,6 +107,7 @@ function Panel:composeFlat(ctx, frame, defer, deferred)
   if not self.flat then self.flat = newCanvas(Panel.W, Panel.H) end
   local flat = self.flat
   if not flat then return false end
+  self.opaqueForPanel = ctx.worldActive ~= true and ordinaryCaptureState()
   local ok, err = guarded(composeBody, flat, ctx, deferred)
   if not ok then return false, err end
   self.composedFrame = frame
@@ -133,10 +135,17 @@ function Panel:flatCanvas(frame)
   return self.flat
 end
 
-function Panel:quadCanvas(frame, qw, qh)
+function Panel:quadCanvas(frame, qw, qh, nativeScale)
   local src = self:flatCanvas(frame)
   if not src then return nil end
   qw, qh = qw or Panel.W * 4, qh or Panel.H * 4
+  -- The native flat capture is already backed by opaque black. Its integer
+  -- upscale and swapchain copy can be one nearest-neighbor framebuffer blit.
+  if nativeScale == true and self.opaqueForPanel and src == self.flat and self.composedFrame == frame
+      and qw == Panel.W * 4 and qh == Panel.H * 4 and ordinaryCaptureState()
+      and love.graphics.getBlendMode() == "alpha" then
+    return src, true
+  end
   if not self.quad or self.quad:getWidth() ~= qw or self.quad:getHeight() ~= qh then
     if self.quad then pcall(self.quad.release, self.quad) end
     self.quad = newCanvas(qw, qh)

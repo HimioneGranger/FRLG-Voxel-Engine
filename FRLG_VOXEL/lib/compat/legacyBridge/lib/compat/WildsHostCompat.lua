@@ -26,7 +26,7 @@
 local M = {}
 
 M.VERSION = "1.5.0" -- legacy public pin
-M.SUPPORTED_VERSIONS = { ["1.5.0"] = true, ["1.7.1"] = true, ["1.10.1"] = true }
+M.SUPPORTED_VERSIONS = { ["1.5.0"] = true, ["1.7.1"] = true, ["1.10.1"] = true, ["2.1.2"] = true }
 M.MAX_TOTAL_VISIBLE = 8 -- was Config.MAX_TOTAL_VISIBLE
 M.ATLAS_MAX_SHARDS = 2 -- decoded atlas shards kept at once (was Config.ATLAS_MAX_SHARDS)
 M.ATLAS_MAX_IMAGES = 48 -- sliced sheets kept at once (was Config.ATLAS_MAX_IMAGES)
@@ -125,7 +125,7 @@ function M.install(ctx)
       return false, "wilds_of_hoenn 1.7.1 generic compatibility hooks missing"
     end
   end
-  if version == "1.10.1" then
+  if (version == "1.10.1" or version == "2.1.2") then
     if type(sm.source) ~= "table" or type(sm.source.randomCell) ~= "function"
         or type(sm.source.eligibleCount) ~= "function" or type(sm._reachStale) ~= "function"
         or type(ex.spriteAtlas.sheetData) ~= "function" then
@@ -162,6 +162,20 @@ function M.install(ctx)
 
   local Snapshot = ctx.parts and ctx.parts.snapshot or nil
   local Reach = ctx.parts and ctx.parts.reach or nil
+
+  -- Safari temporarily suppresses deployment without changing the saved role
+  -- or the VR override. The native follower lifecycle removes its NPC when
+  -- shouldSpawn returns false and recreates it normally after the visit.
+  local function safariActive()
+    local ep = ex.enginePatch
+    return ep and type(ep.safariActive) == "function" and ep.safariActive() == true
+  end
+  wrap(rec, fa, "shouldSpawn", function(orig)
+    return function(self, ...)
+      if S == rec and safariActive() then return false end
+      return orig(self, ...)
+    end
+  end)
 
   -- ------------------------------------------------------------ helpers over engine modules
   local followerModule
@@ -219,7 +233,7 @@ function M.install(ctx)
 
   -- 1.10.1 owns ambient sky/water/local scenes and Sweet Scent callbacks.
   -- Its main closes over these live instances, so gate those instances too.
-  if version == "1.10.1" then
+  if (version == "1.10.1" or version == "2.1.2") then
     for _, aux in ipairs({ ex.skyFlyers, ex.waterLife, ex.localScenes }) do
       if type(aux) == "table" then
         for _, method in ipairs({ "tick", "onMapEntered", "collectActors" }) do
@@ -250,7 +264,7 @@ function M.install(ctx)
     wrap(rec, obj, "reflections", function(orig)
       return function(self, list, ...)
         if S == rec then
-          if not st.enabled then return end
+          if not st.enabled or (self == fa and safariActive()) then return end
           if type(ctx.voxelActive) == "function" and ctx.voxelActive() == true then return end
         end
         return orig(self, list, ...)
@@ -294,7 +308,7 @@ function M.install(ctx)
   end)
   wrap(rec, fa, "collectActors", function(orig)
     return function(self, actors)
-      if S == rec and not st.enabled then return end
+      if S == rec and (not st.enabled or safariActive()) then return end
       return orig(self, actors)
     end
   end)
@@ -306,7 +320,7 @@ function M.install(ctx)
   end)
   wrap(rec, fi, "tryStart", function(orig)
     return function(self, game)
-      if S == rec and not st.enabled then return false end
+      if S == rec and (not st.enabled or safariActive()) then return false end
       return orig(self, game)
     end
   end)
@@ -395,6 +409,17 @@ function M.install(ctx)
     return function(self)
       if S ~= rec then return orig(self) end
       if not st.enabled then return end
+      if safariActive() then
+        if not rec.safariSuspended then
+          rec.safariSuspended = true
+          if type(fi.abort) == "function" then fi:abort() end
+          if type(self.cancelAction) == "function" then self:cancelAction() end
+          self:resetBehaviors()
+          self:resetDisplay()
+        end
+        return
+      end
+      rec.safariSuspended = nil
       settleFaintedFollower()
       local c = rawget(self, "companion")
       -- an earlier tick that threw left the stand-in installed: put the real companion back first
@@ -701,6 +726,7 @@ function M.install(ctx)
   setExport("vrCollectActors", function(actors)
     if not st.enabled then return end
     sm:collectActors(actors)
+    if safariActive() then return end
     local npc = currentFollower()
     if npc and not npc.hidden and npc.sprite == rawget(fa, "renderer") then
       local F = followerModule
@@ -718,7 +744,7 @@ function M.install(ctx)
   -- Allocation-free follower state for a VR host: fills `out`, returns true; false while the gate is off or the engine
   -- follower is not drawn by us.
   setExport("vrFollowerState", function(out)
-    if not st.enabled or type(out) ~= "table" then return false end
+    if not st.enabled or safariActive() or type(out) ~= "table" then return false end
     local renderer = rawget(fa, "renderer")
     if not renderer then return false end
     local npc = currentFollower()
@@ -785,13 +811,13 @@ function M.install(ctx)
   end
   -- 1.10.1 enables its own module cache by default. Do not own or disable
   -- that upstream setting on uninstall. Older versions still need this shim.
-  if patchHook and version ~= "1.10.1" then
+  if patchHook and (version ~= "1.10.1" and version ~= "2.1.2") then
     if version ~= "1.5.0" then rec.patchHook = patchHook end
     local ok, err = pcall(patchHook.cacheModules, true)
     if ok and err ~= false then rec.patchHook = patchHook
     elseif version ~= "1.5.0" then return abortPart("engine module cache", nil, err)
     else log("wilds host compat: enginePatch.cacheModules failed: " .. tostring(err)) end
-  elseif version ~= "1.10.1" then
+  elseif (version ~= "1.10.1" and version ~= "2.1.2") then
     log("wilds host compat: this Wilds has no enginePatch.cacheModules hook; engine lookups stay uncached")
   end
 

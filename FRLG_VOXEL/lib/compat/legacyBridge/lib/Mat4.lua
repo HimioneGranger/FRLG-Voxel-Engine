@@ -28,16 +28,20 @@ function Mat4.identity()
 end
 
 -- a * b, both row-major
+local function productRow(a, b, i)
+  local x, y, z, w = a[i], a[i+1], a[i+2], a[i+3]
+  return x*b[1] + y*b[5] + z*b[9]  + w*b[13],
+         x*b[2] + y*b[6] + z*b[10] + w*b[14],
+         x*b[3] + y*b[7] + z*b[11] + w*b[15],
+         x*b[4] + y*b[8] + z*b[12] + w*b[16]
+end
+
 function Mat4.mul(a, b)
-  local o = {}
-  for r = 0, 3 do
-    local a0, a1 = a[r * 4 + 1], a[r * 4 + 2]
-    local a2, a3 = a[r * 4 + 3], a[r * 4 + 4]
-    for c = 1, 4 do
-      o[r * 4 + c] = a0 * b[c] + a1 * b[4 + c] + a2 * b[8 + c] + a3 * b[12 + c]
-    end
-  end
-  return o
+  local a1, a2, a3, a4 = productRow(a, b, 1)
+  local b1, b2, b3, b4 = productRow(a, b, 5)
+  local c1, c2, c3, c4 = productRow(a, b, 9)
+  local d1, d2, d3, d4 = productRow(a, b, 13)
+  return {a1,a2,a3,a4, b1,b2,b3,b4, c1,c2,c3,c4, d1,d2,d3,d4}
 end
 
 function Mat4.translate(x, y, z)

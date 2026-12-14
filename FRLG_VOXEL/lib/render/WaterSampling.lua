@@ -4,6 +4,8 @@
 local V=...
 local M={smoothFog=true,secondarySampling=true}
 local tiles={}
+-- Identity is only needed to spot replacement atlases within a render frame.
+local sources=setmetatable({},{__mode='kv'})
 local masks=setmetatable({},{__mode='k'})
 local states=setmetatable({},{__mode='k'})
 -- Native border donors measured at Water Labyrinth, Tanoby and Kanto coasts.
@@ -104,10 +106,23 @@ local function nativeTile(pair,src,x,y,w,h,frame)
   local image=love.graphics.newImage(data,{mipmaps=true})
   image:setFilter('linear','nearest',math.min(4,love.graphics.getSystemLimits().textureanisotropy or 1))
   image:setMipmapFilter('linear',0);image:setWrap('repeat','repeat')
-  t={data=data,image=image,rect={x/w,y/h,(x+16)/w,(y+16)/h}};tiles[key]=t
+  t={data=data,image=image,frame=frame,pixels=data:getString()};tiles[key]=t
+  sources[t]=src
  end
- if t.frame~=frame then
-  t.data:paste(src,0,0,x,y,16,16);t.image:replacePixels(t.data);t.frame=frame
+ if t.frame~=frame or sources[t]~=src then
+  -- The atlas can change through animation, palette edits or replacement.
+  -- Compare the actual 16x16 donor, including alpha, before uploading mipmaps.
+  t.data:paste(src,0,0,x,y,16,16)
+  local pixels=t.data:getString()
+  if pixels~=t.pixels then
+   t.image:replacePixels(t.data)
+   t.pixels=pixels
+  end
+  t.frame,sources[t]=frame,src
+ end
+ if t.w~=w or t.h~=h then
+  t.w,t.h=w,h
+  t.rect={x/w,y/h,(x+16)/w,(y+16)/h}
  end
  return t
 end
@@ -138,7 +153,8 @@ function M.bind(shader,env,rec)
   end
   shader:send('u_nativeWaterMask',mask);shader:send('u_nativeWaterY',rec.water.seaY or -999)
  end
- if s.tile~=t then shader:send('u_nativeWaterTile',t.image);shader:send('u_nativeWaterRect',t.rect);s.tile=t end
+ if s.tile~=t then shader:send('u_nativeWaterTile',t.image);s.tile=t end
+ if s.rect~=t.rect then shader:send('u_nativeWaterRect',t.rect);s.rect=t.rect end
  local donor=coastal and M.secondarySampling and borderDonors[rec.pair]
  local secondary
  if donor and (donor[1]~=x or donor[2]~=y) and donor[1]+16<=w and donor[2]+16<=h then
@@ -149,9 +165,8 @@ function M.bind(shader,env,rec)
    end
   end
  end
- if secondary and s.borderTile~=secondary then
-  shader:send('u_nativeWaterBorderTile',secondary.image);shader:send('u_nativeWaterBorderRect',secondary.rect);s.borderTile=secondary
- end
+ if secondary and s.borderTile~=secondary then shader:send('u_nativeWaterBorderTile',secondary.image);s.borderTile=secondary end
+ if secondary and s.borderRect~=secondary.rect then shader:send('u_nativeWaterBorderRect',secondary.rect);s.borderRect=secondary.rect end
  borderOn(shader,s,secondary and 1 or 0)
  M.diagnostic={pair=rec.pair,px=px,frame=frame,secondaryPx=secondary and donor or nil,
   secondaryEnabled=secondary~=nil,mode='isolated native tile mipmaps; nearest magnification'}
@@ -159,7 +174,7 @@ end
 function M.release()
  for _,t in pairs(tiles)do t.image:release();t.data:release()end
  for _,im in pairs(masks)do im:release()end;masks=setmetatable({},{__mode='k'})
- tiles={};states=setmetatable({},{__mode='k'})
+ tiles={};sources=setmetatable({},{__mode='kv'});states=setmetatable({},{__mode='k'})
 end
 return M
 

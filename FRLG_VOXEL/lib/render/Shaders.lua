@@ -165,6 +165,25 @@ uniform mediump float u_poolGain;
 uniform mediump vec3 u_poolColor;
 uniform mediump float u_waterDark;
 uniform mediump float u_waterFade;
+// Regrade the Safari vegetation before time of day, shadows and fog.
+// A live record can share the very same animated atlas with Fuchsia.
+uniform bool u_safariPalette;
+mediump vec3 safariColor(mediump vec3 base) {
+  mediump float mask = clamp(16.0 * (base.g - max(base.r, base.b)), 0.0, 1.0);
+  // Both painted rest-house greens share a 16 or 17 / 255 B-R gap.
+  mask *= smoothstep(0.015, 0.053, abs((base.b-base.r) - 0.065));
+  // The lawn is cool mint. Distinguish that ramp from the yellow-green
+  // upper leaves, including filtered texels between palette entries.
+  mediump float turf = clamp((base.b - base.r) * 4.0 + 0.43, 0.0, 1.0);
+  mediump vec3 crown = vec3(0.88*base.r + 0.13*base.g - 0.012,
+                             0.85*base.g - 0.004, 0.74*base.b + 0.059);
+  // Preserve the lighter crowns and pale sun-facing leaf tips.
+  crown.r += 0.07*smoothstep(0.57,0.73,base.r);
+  mediump vec3 lawn = vec3(0.65*base.r + 0.49*base.g + 0.029,
+                            0.89*base.g + 0.010, 0.51*base.b + 0.075);
+  return mix(base, mix(crown, lawn, turf), mask);
+}
+
 uniform bool u_darkOn;
 uniform highp vec2 u_darkC;
 uniform highp float u_darkR;
@@ -195,6 +214,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
     pool = TEX_HI(u_shadow, v_suv).b;
   }
   mediump float shade = min(v_base + v_sun * lit, 1.04);
+  if (u_safariPalette) c.rgb = safariColor(c.rgb);
   mediump vec3 graded = c.rgb * shade * u_gradeMul + u_gradeAdd;
   // coordinator review round 2 (2026-09-28): open water (ponds, the Sea.lua
   // plane -- both draw through this same OPAQUE shader) stayed vivid,
@@ -380,6 +400,25 @@ uniform mediump float u_poolGain;
 uniform mediump vec3 u_poolColor;
 uniform mediump float u_waterDark;
 uniform mediump float u_waterFade;
+// Regrade the Safari vegetation before time of day, shadows and fog.
+// A live record can share the very same animated atlas with Fuchsia.
+uniform bool u_safariPalette;
+mediump vec3 safariColor(mediump vec3 base) {
+  mediump float mask = clamp(16.0 * (base.g - max(base.r, base.b)), 0.0, 1.0);
+  // Both painted rest-house greens share a 16 or 17 / 255 B-R gap.
+  mask *= smoothstep(0.015, 0.053, abs((base.b-base.r) - 0.065));
+  // The lawn is cool mint. Distinguish that ramp from the yellow-green
+  // upper leaves, including filtered texels between palette entries.
+  mediump float turf = clamp((base.b - base.r) * 4.0 + 0.43, 0.0, 1.0);
+  mediump vec3 crown = vec3(0.88*base.r + 0.13*base.g - 0.012,
+                             0.85*base.g - 0.004, 0.74*base.b + 0.059);
+  // Preserve the lighter crowns and pale sun-facing leaf tips.
+  crown.r += 0.07*smoothstep(0.57,0.73,base.r);
+  mediump vec3 lawn = vec3(0.65*base.r + 0.49*base.g + 0.029,
+                            0.89*base.g + 0.010, 0.51*base.b + 0.075);
+  return mix(base, mix(crown, lawn, turf), mask);
+}
+
 uniform bool u_darkOn;
 uniform highp vec2 u_darkC;
 uniform highp float u_darkR;
@@ -420,6 +459,7 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
     pool = TEX_HI(u_shadow, v_suv).b;
   }
   mediump float shade = min(v_base + v_sun * lit, 1.04);
+  if (u_safariPalette) c.rgb = safariColor(c.rgb);
   mediump vec3 graded = c.rgb * shade * u_gradeMul + u_gradeAdd;
   // coordinator review round 2: see Shaders.OPAQUE's matching comment.
   if (u_waterFade != 0.0) {
@@ -840,7 +880,21 @@ local radialUniform = {0,0,0,0}
 -- through a translated MVP. Other passes start at root origin, never inherit
 -- the previous map's cut origin. Ordinary field shaders receive nothing.
 local cutOrigin={0,0,0}
+local safariZones={FR_SAFARI_ZONE_NORTH=true,FR_SAFARI_ZONE_CENTER=true,
+                   FR_SAFARI_ZONE_WEST=true,FR_SAFARI_ZONE_EAST=true}
+-- The four separately drawn canopy borders share their root's grade.
+do
+  for _,area in ipairs({"CENTER","EAST","NORTH","WEST"}) do
+    safariZones["FR_SAFARI_ZONE_"..area.."#border"]=true
+  end
+end
+local safariState=setmetatable({},{__mode='k'})
 function Shaders.dark(shader,env,rec)
+  local on=rec and safariZones[rec.key] or nil
+  if safariState[shader]~=on then
+    Shaders.send(shader,'u_safariPalette',on==true)
+    safariState[shader]=on
+  end
   V.require('render/WaterSampling').bind(shader,env,rec)
   FogBackdrop.send(shader,env,rec)
   local cut=Shaders.override

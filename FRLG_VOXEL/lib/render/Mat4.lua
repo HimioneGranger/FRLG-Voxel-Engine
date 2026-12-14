@@ -13,15 +13,38 @@ function Mat4.identity()
   return { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }
 end
 
+local function productRow(a, b, i)
+  local x, y, z, w = a[i], a[i+1], a[i+2], a[i+3]
+  return x*b[1] + y*b[5] + z*b[9]  + w*b[13],
+         x*b[2] + y*b[6] + z*b[10] + w*b[14],
+         x*b[3] + y*b[7] + z*b[11] + w*b[15],
+         x*b[4] + y*b[8] + z*b[12] + w*b[16]
+end
+
 function Mat4.mul(a, b)
-  local r = {}
-  for i = 0, 3 do
-    local a1, a2, a3, a4 = a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3], a[i * 4 + 4]
-    for j = 1, 4 do
-      r[i * 4 + j] = a1 * b[j] + a2 * b[4 + j] + a3 * b[8 + j] + a4 * b[12 + j]
-    end
+  local a1, a2, a3, a4 = productRow(a, b, 1)
+  local b1, b2, b3, b4 = productRow(a, b, 5)
+  local c1, c2, c3, c4 = productRow(a, b, 9)
+  local d1, d2, d3, d4 = productRow(a, b, 13)
+  return {a1,a2,a3,a4, b1,b2,b3,b4, c1,c2,c3,c4, d1,d2,d3,d4}
+end
+
+-- Post-multiply by translate(x,y,z) and uniform scale. These transforms
+-- only affect the translation column and the three basis columns respectively.
+-- Rows are independent, so out may be the source matrix.
+function Mat4.placeInto(out, a, x, y, z, scale)
+  for i = 1, 16, 4 do
+    local u, v, w = a[i], a[i+1], a[i+2]
+    out[i+3] = u*x + v*y + w*z + a[i+3]
+    out[i], out[i+1], out[i+2] = u*scale, v*scale, w*scale
   end
-  return r
+  return out
+end
+
+-- A fresh matrix for public callbacks that may keep a reference after the draw.
+function Mat4.scaleBasis(a, s)
+  return {a[1]*s,a[2]*s,a[3]*s,a[4], a[5]*s,a[6]*s,a[7]*s,a[8],
+          a[9]*s,a[10]*s,a[11]*s,a[12], a[13]*s,a[14]*s,a[15]*s,a[16]}
 end
 
 -- a * b * c * ...

@@ -293,9 +293,9 @@ local frlgOptionRows = mod.options:define({
   -- Lab 49: lib/quest/FlatRate.lua (also on the OPTION screen under VR PERFORMANCE)
   {
     key = "perf_flat_rate", type = "choice", label = "FLAT DRAW RATE",
-    choices = { { "EVERY FRAME", "1" }, { "HALF", "2" }, { "THIRD", "3" } },
+    choices = { { "EVERY FRAME", "1" }, { "HALF", "2" }, { "ADAPTIVE", "3" } },
     default = "3",
-    help = "Quest: how often the hidden flat 2D game frame is redrawn while you walk the 3D world with no menu or text open. Menus, text, battles and the flat panel always draw every frame. EVERY FRAME is the old behaviour.",
+    help = "Quest: how often the hidden flat 2D game frame is redrawn while you walk the 3D world with no menu or text open. ADAPTIVE refreshes every third frame and every twelfth while the watch is away. Menus, text, battles and the flat panel draw every frame. EVERY FRAME is the old behaviour.",
   },
   -- W2 (cam34): 3/4 VIEW angle and zoom, applied live (render/Camera.lua)
   {
@@ -309,8 +309,8 @@ local frlgOptionRows = mod.options:define({
 })
 local RetroGrass = V.require("grass/RetroGrass")
 frlgOptionRows[#frlgOptionRows+1]={key="fr_trees",type="choice",label="TREES",
- choices={{"CARDS","sheet"},{"VOXEL","voxel"},{"VOXEL LOW RES","voxel_low"}},default="sheet",
- help="CARDS: flat native-art trees. VOXEL: detailed 3D trees. VOXEL LOW RES: coarser 3D trees for slower systems. Changing between the two voxel modes applies immediately; changing to or from Cards rebuilds nearby maps."}
+ choices={{"CARDS","sheet"},{"VOXEL","voxel"},{"VOXEL LOW RES","voxel_low"},{"VOXEL NATIVE TEST","voxel_native_test"}},default="sheet",
+ help="CARDS: flat native-art trees. VOXEL: detailed 3D trees. VOXEL LOW RES: coarser 3D trees for slower systems. VOXEL NATIVE TEST uses detailed trees with native opaque repeats combined in Viridian Forest. Select VOXEL for the control or for GPU-edited tree materials. Changing between voxel modes applies immediately; changing to or from Cards rebuilds nearby maps."}
 frlgOptionRows[#frlgOptionRows+1]={key="fr_grass_shape",type="choice",label="GRASS SHAPE",choices={{"UPRIGHT","upright"},{"WIDE + LAYERED","layered"}},default="upright",help="Grass shape. Applies live; grass bends when you walk through it."}
 local grassRenderer
 local function opt(key)
@@ -493,6 +493,19 @@ if S.android then
     if key == "mouse_keyboard" or key == "mouse_sensitivity" then table.remove(frlgOptionRows, i) end
   end
 end
+-- Quest 3342: latch the map path once. Never change ownership of an in-flight map.
+if S.android then
+  frlgOptionRows[#frlgOptionRows+1] = {
+    key = "perf_next_map_stream", type = "toggle", label = "MAP STREAM", default = true,
+    help = "Experimental. Prepare nearby maps as you play. OFF restores normal loading and your first-load cache setting. Restart the app after changing this.",
+  }
+  for _, row in ipairs(frlgOptionRows) do
+    if row.key == "perf_precache_first_load" then
+      row.help = "With MAP STREAM on, prepare battle effects only. Otherwise also prepare missing maps. Needs WORLD CACHE on. Press B to skip."
+    end
+  end
+end
+S.mapStreaming = S.android == true and opt("perf_next_map_stream") ~= false
 local mouseControls, mouseStep
 local R = nil -- lazily built renderer objects
 local saveView -- FRLG-owned save thumbnail capture
@@ -614,7 +627,11 @@ if VrControls then
   if Rows then
     local okI, res, why = pcall(VrControls.install, { Rows = Rows, id = mod.id, log = log,
       rates = function() return R and R.xr and R.xr:supportedRates() or {} end, -- VR DISPLAY: runtime-listed Hz
-      pending = function() return R and R.xr and R.xr:pendingRestart() or false end, -- VR DISPLAY: needs a restart?
+      android = S.android, streamActive = S.mapStreaming,
+      pending = function()
+        return (S.android and (opt("perf_next_map_stream") ~= false) ~= S.mapStreaming)
+          or (R and R.xr and R.xr:pendingRestart()) or false
+      end,
       get = function(key) return opt(key) end,
       cacheInfo = function() local e = mod.exports.worldCache; return e and e.info() or nil end }) -- Lab 57: WORLD CACHE size line
     if okI and res then vrRows = Rows else log("VR CONTROLS rows unavailable: " .. tostring(okI and why or res)) end
@@ -654,6 +671,12 @@ local TRIM_MODS = { "VRITK_FRLG_HOST", "VR_INTERACTIONS_BACKPACK_LAB", "FRLG_CAT
 -- shared weather mod's game-neutral setters (it can load after this mod, so
 -- the push repeats every OPTION_PUSH frames like ALLOC TRIM).
 local OutdoorPerf = V.require("render/OutdoorPerf")
+OutdoorPerf.nextMapStreaming = S.mapStreaming
+if S.mapStreaming then
+  -- BootPrepare runs before the first renderer can call applyAll. Honor previous opt-outs here too.
+  OutdoorPerf.apply("perf_world_cache", opt("perf_world_cache"))
+  OutdoorPerf.apply("perf_precache_first_load", opt("perf_precache_first_load"))
+end
 mod.exports.outdoorPerf = OutdoorPerf -- Lab 55: read-only diagnostics (switch values, epoch)
 local WEATHER_MOD = "the_world_weather_quest_lite_private"
 local function pushWeather()
@@ -818,8 +841,9 @@ local function ensureRenderer()
   if R then return R end
   grassRenderer = RetroGrass.new({shape=opt("fr_grass_shape"),ground="native"})
   local treeStyle=opt("fr_trees")
+  V.require("render/FrlgVoxelTrees").setForestCopies(treeStyle=="voxel_native_test")
   V.require("render/FrlgVoxelTrees").setLowQuality(treeStyle == "voxel_low")
-  V.require("render/FrlgVoxelTrees").setActive(treeStyle == "voxel" or treeStyle == "voxel_low")
+  V.require("render/FrlgVoxelTrees").setActive(treeStyle == "voxel" or treeStyle == "voxel_low" or treeStyle == "voxel_native_test")
   local source = Mods.WorldSource.new()
   -- Lab 57 SIGNS compat gate: lettered signs and their native-shape repairs exist only while VRITK (the
   -- VRITK_FRLG_HOST bridge) is installed AND active. Looked up through the mod registry on every map input,
@@ -906,6 +930,13 @@ local function ensureRenderer()
   pcall(R.xr.configure, R.xr, { hints = opt("perf_xr_hints") ~= false, lean = allocTrimOn() }) -- Lab 51
   pushAllocTrim() -- Lab 51
   pushOutdoorPerf() -- Lab 55
+  if S.android then
+    log(("mapstream active=%s worldCache=%s bulk=%s shadows=%s farMasks=%s sun=%s retroGrass=%s range=%s"):format(
+      tostring(S.mapStreaming), tostring(OutdoorPerf.worldCache),
+      tostring(not S.mapStreaming and OutdoorPerf.worldCache and OutdoorPerf.precacheFirstLoad),
+      tostring(R.scene.shadows), tostring(OutdoorPerf.farMasks), tostring(OutdoorPerf.sunShadows),
+      tostring(grassRenderer and grassRenderer.shape), tostring(OutdoorPerf.drawRange)))
+  end
   pushCatchBeam() -- Lab 50
   installPresentGate() -- Lab 51
   return R
@@ -1145,7 +1176,16 @@ local function flatEligible()
   -- (world, want3d: no panel/quad view, no battle)
   if not (S.worldActive == true and S.flatWorld == true) then return false, nil, nil, "world" end
   -- Lab 50: the Gear watch/tablet is not on screen (and was not for WEAR_HOLD_S)
-  if S.wearAway ~= true then return false, nil, nil, "wear" end
+  local dexTablet = false
+  if S.wearAway ~= true then
+    if S.wear.why == "tablet" then
+      local host = findMod("VRITK_FRLG_HOST")
+      local compat = host and host.exports and host.exports.compat
+      local tablet = compat and compat.tablet
+      dexTablet = tablet and tablet.pokedexOwnsSurface and tablet.pokedexOwnsSurface()
+    end
+    if not dexTablet then return false, nil, nil, "wear" end
+  end
   local game = currentGame()
   if not fieldPhase(game) then return false, nil, nil, "field" end -- field phase, runtime live, no battle transition
   if menuOpen() then return false, nil, nil, "menu" end           -- uiBusy (text, choice, menus, fades, battle), stack, help
@@ -1165,7 +1205,9 @@ local function flatEligible()
   local okS, session = false, nil
   if Runtime and Runtime.getSession then okS, session = pcall(Runtime.getSession) end
   local Map = engine("src.core.game3.map")
-  return true, okS and type(session) == "table" and session.map or nil, Map and Map.current or nil
+  local why = S.wear and S.wear.why
+  local hidden = dexTablet or why == "watch-out-of-view" or why == "watch-untracked" or why == "no-gear"
+  return true, okS and type(session) == "table" and session.map or nil, Map and Map.current or nil, hidden and "hiddenFlat" or nil
 end
 
 local function flatComposeVanilla() return false end
@@ -1183,6 +1225,9 @@ if FlatRate then
     frame = function() return S.frame end,
     -- the engine's own canvas target for render.compose (Renderer:endFrame)
     before = function()
+      -- Gear reads the native avatar mirror even when its own canvas is showing.
+      -- A failure here uses FlatRate's original full-draw fallback.
+      engine("src.core.game3.field_view").syncSessionPosition(currentGame())
       local GV = engine("src.render.GameViewport")
       if GV and GV.setTarget then GV.setTarget() end
     end,
@@ -1278,7 +1323,7 @@ end
 -- Boot loading uses the native panel before the stereo session or onboarding.
 bootPrepare = V.require("perf/BootPrepare").new({
   enabled = function() return S.bootEnabled and OutdoorPerf.precacheFirstLoad ~= false and OutdoorPerf.worldCache ~= false end,
-  host = getPrepareHost, renderer = ensureRenderer,
+  host = getPrepareHost, renderer = ensureRenderer, resourcesOnly = S.mapStreaming,
   screen = {new=function() return V.require("render/PrepareScreen").new({vr=S.android or (R and R.xr and R.xr.started==true)})end}, clock = clock,
   ready = function(value) S.preintroReady = value end,
   log = log,
@@ -1458,7 +1503,14 @@ local function onCompose(ctx)
       -- kept for the next skipped frame's compose.
       if not (flat and flat:isSkipFrame(S.frame)) then
         if flat then pcall(flat.capture, flat, ctx.renderer, ctx) end
-        R.panel:composeFlat(ctx, S.frame, flat and flat:canDeferPanel(S.frame))
+        local defer=flat and flat:canDeferPanel(S.frame)
+        if ctx.worldActive==false and S.voxelOn and not S.failed and R.battle and R.battle.want==true
+            and activeCall("src.core.game3.battle","isActive") then
+          -- No skipped native ticks. Display.mirrorFlatFrame still runs,
+          -- as do all HUD/OAM updates and both eyes of the 3D presenter.
+          defer="battle"
+        end
+        R.panel:composeFlat(ctx,S.frame,defer)
       end
       return true
     end
@@ -1612,8 +1664,22 @@ local function loadingStep(r, game, dt, want3d, battle3d, hard)
   local o = loadingO
   local pl = ActorsMod and ActorsMod.player and ActorsMod.player()
   local due, ready = 0, false
-  local okD, d = pcall(r.scene.buildsDue, r.scene, pl and { x = pl.x, z = pl.z } or nil, r.view.farCells or 60)
-  if okD then due = d else due = 0 end
+  -- The streaming scene separates missing arrival geometry from speculative work.
+  -- Never trigger a hold for the latter. Leave the original policy as the fallback.
+  local critical = S.mapStreaming and type(r.scene.criticalDue) == "function"
+  if not critical or hard or LD.holding or S.prepWhy == "building" or (S.loadGate and S.loadGate.hardAt) then
+    local focus, far = pl and { x = pl.x, z = pl.z } or nil, r.view.farCells or 60
+    local okD, d
+    if critical then
+      okD, d = pcall(r.scene.criticalDue, r.scene, focus, far)
+      if not (okD and type(d) == "number" and d >= 0 and d < math.huge) then
+        logOnce("mapstream-due", "mapstream critical check unavailable, using stock loading gate")
+        critical = false
+      end
+    end
+    if not critical then okD, d = pcall(r.scene.buildsDue, r.scene, focus, far) end
+    if okD then due = d end
+  end
   local rootError = r.scene:rootFailure()
   if rootError and not S.failed then
     fail("scene", rootError)
@@ -1626,8 +1692,16 @@ local function loadingStep(r, game, dt, want3d, battle3d, hard)
   -- Lab 60: the one-shot hard flag is latched for HARD_LATCH_S (cleared once the hold has started)
   local lg = S.loadGate
   if not lg then lg = {}; S.loadGate = lg end
-  if LoadingGate then hard = LoadingGate.effectiveHard(lg, hard == true, clock()) end
-  o.hard, o.reason, o.rootReady, o.due = hard == true, S.prepWhy, ready, due
+  local reason = S.prepWhy
+  if critical and r.streamPresented and ready and due == 0 and (hard or lg.hardAt or reason == "building") then
+    -- A previously drawn field can return to a hot root through a door. Consume
+    -- any delayed hard latch as well, even if the fade/menu ends on a later frame.
+    if hard or lg.hardAt then log("mapstream ready arrival root=" .. tostring(r.scene.rootId)) end
+    if LoadingGate then LoadingGate.consumed(lg) end
+    hard = false
+    if reason == "building" then reason = nil end
+  elseif LoadingGate then hard = LoadingGate.effectiveHard(lg, hard == true, clock()) end
+  o.hard, o.reason, o.rootReady, o.due = hard == true, reason, ready, due
   o.warmed = S.warmed == true
   local was = LD.holding
   local okU, hold, collect, warm = pcall(LD.update, LD, o)
@@ -1689,11 +1763,11 @@ local function questFrame(frame)
     -- A title may have started XR before loading; keep submitting its native panel.
     if R and R.xr.started then
       local controls = R.xr:frame({ wantWorld = false, wantPanel = true, panelFollow = true,
-        panelCanvas = function()
+        panelCanvas = function(nativeScale)
           if bootPrepare and bootPrepare.selected and not bootPrepare.done and bootPrepare.lastCanvas then
             return bootPrepare.lastCanvas
           end
-          return R.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H)
+          return R.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H, nativeScale)
         end })
       R.hostApi.lastControls = controls
       R.input:apply(controls, { menuOpen = true, faceLook = false, battleWalk = false, suppress = {} })
@@ -1752,8 +1826,8 @@ local function questFrame(frame)
         end
         return introScene.drawEyes(v)
       end,
-      panelCanvas = function()
-        return r.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H)
+      panelCanvas = function(nativeScale)
+        return r.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H, nativeScale)
       end,
     })
     r.hostApi.lastControls = controls
@@ -1785,8 +1859,12 @@ local function questFrame(frame)
   -- framebuffer 0 bound, so make the two agree before the XR frame.
   love.graphics.setCanvas()
   local dt = dtNow()
-  -- First-use cloud work waits until a loading panel has already been submitted.
-  if not cloudWarm.done and (S.preparationPresented or (OutdoorPerf.loadingScreen == false and OutdoorPerf.precacheFirstLoad == false)) then cloudPrewarm(r, frame, false) end
+  -- First-use cloud work normally follows a submitted loading panel. A hot
+  -- streaming session can also have shown the field without any loading panel.
+  if not cloudWarm.done and (S.preparationPresented or (S.mapStreaming and r.streamPresented)
+      or (OutdoorPerf.loadingScreen == false and (S.mapStreaming or OutdoorPerf.precacheFirstLoad == false))) then
+    cloudPrewarm(r, frame, false)
+  end
   local field = S.composeFrame == frame and S.worldActive and fieldPhase(game)
   -- W6: battles (and their transition) stay 3D while the voxel view is on;
   -- only the player's own toggle/option shows the flat game
@@ -1805,7 +1883,7 @@ local function questFrame(frame)
   -- Lab 59 PRECACHE ON FIRST LOAD: while the Preparing 3D world screen is up it owns the frame (no live pump, no
   -- Loading hold, panel instead of the world, no controls to the game). Nil when the switch is OFF / VRITK absent.
   local prepShow = false
-  if game and game.phase == "field" and prepareHost ~= false and (OutdoorPerf.precacheFirstLoad ~= false or (prepareHost and prepareHost.failure)) then
+  if game and game.phase == "field" and prepareHost ~= false and ((not S.mapStreaming and OutdoorPerf.precacheFirstLoad ~= false) or (prepareHost and prepareHost.failure)) then
     local ph = getPrepareHost()
     if ph then
       local okH, shown = pcall(ph.frame, ph, r, game, battle3d, loadingMenuOpen(), S.failed ~= nil)
@@ -1854,9 +1932,13 @@ local function questFrame(frame)
     collector=r.pacer:collectorBeforeFrame(field==true and want3d==true and not open and not battle3d,
       r.scene,r.scene and r.scene.rootId,mr)
   end
-  -- Lab 51: GC MODE SLACK owns the collector only for a stereo world frame (never
-  -- while the GC RENDER TEST scope runs); slackAfterFrame hands it back otherwise.
-  if r.pacer and r.pacer.slackFrame then r.pacer:slackFrame(want3d == true and collector == nil) end
+  -- A normal field menu still waits for an XR frame. Service bounded GC there,
+  -- including the first panel after walking, while the UI remains responsive.
+  local menuPanel = not want3d and open and S.voxelOn and not S.failed
+    and game and game.phase == "field" and not battle3d and not holding and not prepShow and not mr
+  if r.pacer and r.pacer.slackFrame then
+    r.pacer:slackFrame((want3d == true or menuPanel == true) and collector == nil)
+  end
   if saveView then saveView:setInXR(true) end
   local controls, views, world, reason = r.xr:frame({
     collector = collector,
@@ -1924,7 +2006,7 @@ local function questFrame(frame)
       if warming then S.warmed = true; return nil, "building" end
       return out
     end,
-    panelCanvas = function()
+    panelCanvas = function(nativeScale)
       if ControlsHelp.isOpen() then return ControlsHelp.canvas(Mods.XRSession.QUAD_W,Mods.XRSession.QUAD_H) end
       if prepareHost and prepareHost.failure then
         local c = prepareHost:canvas(Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H)
@@ -1946,7 +2028,7 @@ local function questFrame(frame)
         local okC, c = pcall(S.loading.canvas, S.loading, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H)
         if okC and c then S.loadShownFrame = frame; return c end
       end
-      return r.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H)
+      return r.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H, nativeScale)
     end,
   })
 
@@ -1977,10 +2059,13 @@ local function questFrame(frame)
     if not okPreview then logOnce("save-view-preview", "save preview unavailable: "..tostring(previewError)) end
   end
   if xrStatus then views = nil end -- never let a status string reach centerPose/hand code below
-  S.slackWorld = world == true and r.xr.started == true -- Lab 51: SLACK and SKIP WINDOW PRESENT
+  S.slackWorld = world == true and r.xr.started == true
+  S.slackMenu = menuPanel == true and world == false and not xrStatus
+    and r.xr.started == true and r.xr.panelSubmitted == true and collector == nil
   -- Lab 49: FLAT DRAW RATE may skip the next flat frame only after a frame
   -- that really showed the 3D field (no panel quad, no battle, session live)
   S.flatWorld = world == true and want3d == true and not battle3d and r.xr.started == true
+  if S.mapStreaming and S.flatWorld then r.streamPresented = true end
   -- Lab 60: `loading screen show/hide reason=...` (one line per change; the hold itself logs its start and its collect)
   if LoadingGate and S.loading then
     local lg = S.loadGate
@@ -2096,15 +2181,15 @@ local function questFrame(frame)
 end
 
 -- Lab 51: after EVERY Quest frame (also an error, an early return or a non-game
--- frame): SLACK gives the collector back unless this frame submitted the stereo
--- world, and the engine may skip the hidden window's present only after one.
+-- frame): release the GC lease after a failed or ineligible submission.
+-- Only a submitted stereo world can skip the hidden window present.
 local function afterQuestFrame()
   local world = S.slackWorld == true
   presentGate.stereo = world and presentGate.enabled
   local reg = outerLoop()
   presentGate.iteration = reg and tonumber(rawget(reg, "loopIteration")) or nil -- the engine honours this iteration only
   local r = R
-  if r and r.pacer then pcall(r.pacer.slackAfterFrame, r.pacer, world) end
+  if r and r.pacer then pcall(r.pacer.slackAfterFrame, r.pacer, world or S.slackMenu == true) end
 end
 
 mod.events:on("render.frame_drawn", function(payload)
@@ -2123,14 +2208,14 @@ mod.events:on("render.frame_drawn", function(payload)
   if not S.android then return end
   S.flatWorld = false -- Lab 49: set again by questFrame only on a shown 3D field frame
   S.wearAway = false -- Lab 50: likewise, set again only by a completed wearable check
-  S.slackWorld = false -- Lab 51: likewise, set again only after a submitted stereo world frame
+  S.slackWorld, S.slackMenu = false, false
   presentGate.stereo = false
   if not (payload and payload.kind == "game") then afterQuestFrame(); return end
   local state = graphicsState()
   local ok, err = pcall(questFrame, frame)
   if saveView then saveView:setInXR(false) end
   if not ok then
-    S.slackWorld = false
+    S.slackWorld, S.slackMenu = false, false
     unwind(state)
     fail("quest-frame", err)
     -- keep the headset alive: submit a panel-only frame next time around
@@ -2208,8 +2293,9 @@ mod.events:on("mod.options_changed", function(p)
     elseif p.key == "fr_grass_shape" and R then
       R.scene:setRetroShape(p.value)
     elseif p.key == "fr_trees" then
+      V.require("render/FrlgVoxelTrees").setForestCopies(p.value=="voxel_native_test")
       V.require("render/FrlgVoxelTrees").setLowQuality(p.value == "voxel_low")
-      if R then R.scene:setVoxelTrees(p.value == "voxel" or p.value == "voxel_low") end
+      if R then R.scene:setVoxelTrees(p.value == "voxel" or p.value == "voxel_low" or p.value == "voxel_native_test") end
     elseif p.key == "voxel_view" then
       S.voxelOn = p.value ~= false
     elseif p.key == "movement" then -- Lab 8
@@ -2239,6 +2325,8 @@ mod.events:on("mod.options_changed", function(p)
     elseif p.key == "perf_catch_beam_fast" then -- Lab 50
       pushCatchBeam()
       log("catch beam fast " .. (S.catchBeamFast and "ON" or "OFF"))
+    elseif p.key == "perf_next_map_stream" and S.android then
+      log("mapstream saved=" .. tostring(p.value ~= false) .. " active=" .. tostring(S.mapStreaming) .. " (restart to apply)")
     elseif p.key == "perf_world_cache_clear" then -- Lab 57: a momentary row; it puts itself back to NO
       if p.value == "clear" then
         local pc = getWorldCache()

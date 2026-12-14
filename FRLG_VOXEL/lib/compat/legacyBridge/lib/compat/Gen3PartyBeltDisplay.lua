@@ -11,11 +11,13 @@ function M.allowed(game)
  -- The ordinary field and battle have no modal stack layer. Start menu,
  -- party/bag/options, dialog overlays and title transitions must hide holsters.
  if stack.top()~=nil then return false end
+ local hasSafari,Safari=pcall(require,'src.core.game3.safari')
+ if hasSafari and type(Safari.isActive)=='function' and Safari.isActive() then return false end
  local found,B=pcall(require,'src.battle.BattleState')
  if not(found and type(B)=='table' and type(B.isActive)=='function')then return false end
  if B.isActive() then
   local state=type(B.current)=='function' and B.current()
-  return type(state)=='table' and not(state.demo or state.link or state.oldManTutorial
+  return type(state)=='table' and not(state.safari or state.demo or state.link or state.oldManTutorial
    or state.pokedude or (state.kinds and state.kinds.recordedLink)) and true or false
  end
  return true

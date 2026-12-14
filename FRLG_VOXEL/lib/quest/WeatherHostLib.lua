@@ -97,13 +97,14 @@ function WeatherHostLib.new(opts)
   -- WeatherHost.lua refreshes these fields once per eye; exposed as plain
   -- setters here so that file (and only that file) owns "when".
   function Voxel3D._setEye(vpCells, eyePosCells, focusCells)
-    Voxel3D.vp = vpCells and Mat4.chain(vpCells, Mat4.scale(1 / PX_PER_CELL)) or nil
+    Voxel3D.vp = vpCells and Mat4.scaleBasis(vpCells, 1 / PX_PER_CELL) or nil
     Voxel3D.eye = eyePosCells and toArrayPx(eyePosCells) or nil
     Voxel3D.focus = focusCells and toArrayPx(focusCells) or Voxel3D.eye
   end
 
-  local function currentHour() return call0(opts.getHour) or 12 end
-  local function currentSource() return call0(opts.getSource) or "none" end
+  local renderClock = {}
+  local function currentHour() return renderClock.hour or call0(opts.getHour) or 12 end
+  local function currentSource() return renderClock.source or call0(opts.getSource) or "none" end
   local function currentPreset() return call0(opts.getPreset) or AtmosTime.DEFAULT_PRESET end
 
   -- TWS's 1200-second dial, DAY_LEN 600: hour -> ((h-6) mod 24) * 50 (its
@@ -232,6 +233,7 @@ function WeatherHostLib.new(opts)
     -- Internal accessors for WeatherHost.lua (per-eye refresh, GW-P2) and
     -- for tests; not part of the `exports.lib.require` contract itself.
     _modules = modules,
+    _renderClock = renderClock,
     _setEye = Voxel3D._setEye,
   }
 end

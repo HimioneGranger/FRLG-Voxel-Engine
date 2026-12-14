@@ -108,7 +108,7 @@ function M.new()
     for _,aux in ipairs({ex.skyFlyers,ex.waterLife,ex.localScenes})do
       if aux and aux.collectActors then aux:collectActors(raw,camX,camY)end
     end
-    if ex.version=='1.10.1' and ex.followerAdapter and ex.followerAdapter.collectActors then
+    if (ex.version=='1.10.1' or ex.version=='2.1.2') and ex.followerAdapter and ex.followerAdapter.collectActors then
       ex.followerAdapter:collectActors(raw) -- native role HP, hits, readiness and EXP/status labels
     end
     -- collectActors above must still run: it advances no flight clocks, but
@@ -128,7 +128,7 @@ function M.new()
     end
     local ordered={}
     for priority=1,4 do for _,a in ipairs(raw)do
-      local action=ex.version=='1.10.1' and ACTION_Y[a.kind]~=nil
+      local action=(ex.version=='1.10.1' or ex.version=='2.1.2') and ACTION_Y[a.kind]~=nil
       local status=a.kind=='follower_popup' or a.kind=='ow_partner_fx'
       if (priority==1 and action and a.kind=='ow_health_bar')
         or (priority==2 and action and status)
@@ -138,7 +138,7 @@ function M.new()
     local actionCount=0
     for _,a in ipairs(ordered)do
       local ax,az,lift
-      if ex.version=='1.10.1' then ax,az,lift=M.actionAnchor(a)end
+      if (ex.version=='1.10.1' or ex.version=='2.1.2') then ax,az,lift=M.actionAnchor(a)end
       local action=ax~=nil
       if not owned[a] and (BODY[a.kind] or (action and actionCount<M.MAX_ACTION_CARDS)) and type(a.draw)=='function' and self.count<M.MAX_CARDS then
         self.count=self.count+1

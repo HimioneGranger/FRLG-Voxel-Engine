@@ -35,6 +35,13 @@ PxContext.PX_PER_CELL = 16
 -- camera attached yet).
 function PxContext.worldFromLocalPx(rig)
   if type(rig) ~= "table" then return nil end
+  local w = rig.worldFromLocal
+  if type(w) == "table" and #w == 16 then
+    -- HostApi already computed this transform in cells. Only its world
+    -- output changes units; keep the homogeneous row and frame ownership.
+    return {16*w[1],16*w[2],16*w[3],16*w[4],16*w[5],16*w[6],16*w[7],16*w[8],
+      16*w[9],16*w[10],16*w[11],16*w[12],w[13],w[14],w[15],w[16]}
+  end
   local a, p = rig.anchor, rig.pivot
   if type(a) ~= "table" or type(p) ~= "table" or not rig.m or rig.m == 0 then return nil end
   local pivotPx = { PxContext.PX_PER_CELL * a.x, PxContext.PX_PER_CELL * a.y, PxContext.PX_PER_CELL * a.z }
@@ -61,7 +68,6 @@ end
 -- (QuestBackpackBackend, capture_material, NativeBallFX, OpeningBeamFX which
 -- copies, VRDeviceAssets.glossVectors) all use it inside the eye's draw.
 local EYE_SCRATCH = { {}, {} }
-local VP_SCALE = Mat4.scale(1 / PxContext.PX_PER_CELL, 1 / PxContext.PX_PER_CELL, 1 / PxContext.PX_PER_CELL)
 
 function PxContext.eyeVpPxScratch(eye)
   if not (eye and type(eye.vp) == "table") then return nil end
@@ -69,7 +75,12 @@ function PxContext.eyeVpPxScratch(eye)
   if not slot then return PxContext.eyeVpPx(eye) end
   local vp = slot.vp
   if not vp then vp = {}; slot.vp = vp end
-  return Mat4.mulInto(vp, eye.vp, VP_SCALE)
+  local src = eye.vp
+  for row = 0, 3 do
+    local i = 4 * row
+    vp[i+1], vp[i+2], vp[i+3], vp[i+4] = src[i+1]/16, src[i+2]/16, src[i+3]/16, src[i+4]
+  end
+  return vp
 end
 
 function PxContext.eyePosPxScratch(eye)

@@ -1,4 +1,4 @@
-return {
+local models={
   {
     name="general tree",
     compilerProfile="general-tree",
@@ -828,3 +828,87 @@ return {
     },
   },
 }
+
+-- Guard the additional families against pair aliases and missing layers.
+-- Hash each exact 16x16 native layer before allowing the mesh to own cells.
+local function nativeLayers(pins)
+  local function digest(pixels)
+    if type(pixels)~="table" or #pixels~=256 then return nil end
+    local h=0
+    for i=1,256 do h=(h*131+pixels[i]+1)%4294967296 end
+    return h
+  end
+  return function(atlas)
+    if not (atlas.hasOver and atlas.texels) then return false end
+    for _,p in ipairs(pins) do
+      if digest(atlas.texels(p[1],"under"))~=p[2] then return false end
+      if p[3] then
+        if not atlas.hasOver(p[1]) or digest(atlas.texels(p[1],"over"))~=p[3] then return false end
+      elseif atlas.hasOver(p[1]) then return false end
+    end
+    return true
+  end
+end
+
+-- Three Island's gold broadleaf shares the crown silhouette with the
+-- Viridian tree. Its actual body, crown and shadow use different layers.
+local forest=models[2]
+local leaves={
+  -- Semantic ranks for the geometry pass only. Every mesh UV still
+  -- resolves to a native gold leaf or trunk texel in this map's atlas.
+  [0xffff94]=0xbdff8c,[0xded663]=0x84d663,
+  [0xa5a531]=0x3a9431,[0x736b31]=0x3a5200,
+  [0x423a31]=0x423a31,[0x63424a]=0x63424a,[0x846b52]=0x846b52,
+}
+models[#models+1]={
+  name="berry forest tree",fingerprint={mid=665,hash=82142408},
+  pair="general__rom_082d5004",mapId="FR_THREE_ISLAND_BERRY_FOREST",
+  matches=nativeLayers({
+    {641,3791942416,3785212196},{644,973887464,3785212196},
+    {648,1531062259,2022443579},{650,2269331293,3068626641},
+    {656,1290618755},{657,1851021580},{658,393721005},
+    {664,3976919142},{665,351765018,2581972728},{666,825017026},
+    {672,3395628583},{673,3791942416,871970868},{674,393721005},
+    {675,3089292332},{676,1622235756},{677,3334185508},
+  }),
+  tiles={[648]=true,[650]=true,[656]=true,[657]=true,[658]=true,
+    [664]=true,[665]=true,[666]=true,[672]=true,[673]=true,[674]=true,
+    [675]=true,[676]=true,[677]=true},
+  radius=forest.radius,canopyLastRow=forest.canopyLastRow,undersideRise=forest.undersideRise,
+  hemColumns=forest.hemColumns,boughModel=forest.boughModel,
+  classify=function(colour)return leaves[colour] end,
+  rows={
+    {mids={640,641,640},from=10,layer="over"},
+    {mids={648,665,650}},
+    {mids={672,673,674}},
+    {mids={675,676,677}},
+  },
+}
+
+-- Four Island's narrow conifers are one column wide. The top five
+-- pixels belong to the OVER layer on a post, never its wooden UNDER.
+local islandInk={
+  [0xbdff8c]=true,[0x84d663]=true,[0x3a9431]=true,[0x3a5a10]=true,
+  [0x423a31]=true,[0x736363]=true,
+}
+models[#models+1]={
+  name="island conifer",fingerprint={mid=27,hash=965789511},
+  mapId="FR_FOUR_ISLAND",pair="general__rom_082d5064",needsClaim=true,
+  matches=nativeLayers({{703,682176396,3682926364},{27,4226893912},{35,2138235140}}),
+  tiles={[27]=true},radius=8,scale=0.061,zOffset=1.125,
+  canopyLastRow=36,undersideRise=2,
+  classify=function(c)if islandInk[c] then return c end end,
+  rows={{mids={703},from=11,layer="over"},{mids={27}},{mids={35}}},
+  -- Authored root y=42, tip y=11. Depth and hidden sides are inferred.
+  boughModel={
+    apex=32,rootRadius=2.85,stemVisible=8,rootTop=20,
+    artBase=42,artVertical=31/32,artDepth=.44,
+    cardinalTop=true,undersideMassReturn=.2,undersideShadeStep=true,
+    masses={
+      {name="tip",x=0,z=0,h=24,rx=5.7,rz=5.7,upper=8,lower=4,drape=2,pointed=true,radialDrape=true},
+      {name="mid",x=0,z=0,h=18,rx=7.35,rz=7.35,upper=8.5,lower=4.5,drape=2.5,radialDrape=true},
+      {name="hem",x=0,z=0,h=12,rx=7.85,rz=7.85,upper=8,lower=4,drape=3,radialDrape=true},
+    }
+  }
+}
+return models

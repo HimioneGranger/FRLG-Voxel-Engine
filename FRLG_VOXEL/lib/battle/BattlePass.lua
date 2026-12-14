@@ -886,6 +886,37 @@ local function cardCorners(c)
   return { { x0, y0, z0 }, { x1, y0, z1 }, { x0, y1, z0 }, { x1, y1, z1 } }
 end
 
+local function floatingMessage(self, info)
+  if not info.battleDialogue then return nil end
+  local message = self.source:mod("message")
+  if not (message and message.isOpen() and message.frameKind() == "battle") then return nil end
+  local chrome = require("src.ui.game3.battle_chrome")
+  if not chrome._textbox then return nil end
+  local g = love.graphics
+  if not self.messageSurface then
+    self.messageSurface = g.newCanvas(240, 160, { dpiscale = 1 })
+    self.messageSurface:setFilter("nearest", "nearest")
+  end
+  g.push("all")
+  local ok, err = pcall(function()
+    g.setCanvas(self.messageSurface)
+    g.origin()
+    g.setShader()
+    g.setScissor()
+    g.setDepthMode()
+    g.setStencilTest()
+    g.setColorMask(true, true, true, true)
+    g.setBlendMode("alpha")
+    g.clear(0, 0, 0, 0)
+    chrome.drawPanel("message")
+    message.drawText()
+  end)
+  g.pop()
+  if not ok then error(err, 0) end
+  return self.messageSurface
+end
+
+
 local function prepareBody(self, view, uiCanvas)
   if self.forceError then
     local fe = self.forceError
@@ -901,7 +932,7 @@ local function prepareBody(self, view, uiCanvas)
   if timing then entryPhase(timing,'source.info') end
   local info = src:info()
   self.info = info
-  self.uiCanvas = uiCanvas
+  self.uiCanvas = floatingMessage(self, info) or uiCanvas
   local slots = {}
   local throwSlots = {}
   local tintModes = {}
@@ -1628,6 +1659,7 @@ function BattlePass:setDebugView(kind)
 end
 
 function BattlePass:release()
+  if self.messageSurface then self.messageSurface:release(); self.messageSurface = nil end
   pcall(self.releaseSeat, self)
   pcall(self.cut.release, self.cut)
   self.state, self.stage, self.frameCards = "idle", nil, nil

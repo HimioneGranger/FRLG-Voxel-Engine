@@ -473,13 +473,80 @@ function M.installCamera(vkV)
     return false, "scanner modules unavailable"
   end
   local rec = {}
+  -- Emit one record per interaction edge, and one camera summary per scan.
+  -- The wrist scanner uses a separate Scan instance and its own action log.
+  local log = vkV.mod and vkV.mod.log
+  local trace = log and type(log.info) == "function" and love and love.system
+    and love.system.getOS() == "Android" and love.timer and love.timer.getTime
+  local scanSequence, scanPhase, renderCount, renderMs, maxRenderMs
+  local function finish(reason)
+    if scanSequence == nil then return end
+    log:info("[QuestDex tablet] action=end seq=%d reason=%s renders=%d cameraSumMs=%.3f cameraMaxMs=%.3f",
+      scanSequence, reason, renderCount, renderMs, maxRenderMs)
+    scanSequence, scanPhase = nil, nil
+  end
+  if trace then
+    local okI, interaction = pcall(vkV.require, "QuestWearableInteraction")
+    if okI and type(interaction) == "table" then
+      swap(rec, interaction, "_record", function(raw)
+        return function(self, kind, detail)
+          if kind == "detach" or kind == "attach" then
+            log:info("[QuestDex tablet] action=%s", kind)
+          end
+          return raw(self, kind, detail)
+        end
+      end)
+      swap(rec, interaction, "reset", function(raw)
+        return function(self, ...)
+          if self.mode == "tablet" then log:info("[QuestDex tablet] action=dock-reset") end
+          return raw(self, ...)
+        end
+      end)
+    end
+    swap(rec, Scan, "request", function(raw)
+      return function(self, ...)
+        local started = raw(self, ...)
+        if started and self.openEntry then
+          finish("replaced")
+          scanSequence, scanPhase = self.sequence, self.state.phase
+          renderCount, renderMs, maxRenderMs = 0, 0, 0
+          log:info("[QuestDex tablet] action=request seq=%d", scanSequence)
+        end
+        return started
+      end
+    end)
+    swap(rec, Scan, "setHeld", function(raw)
+      return function(self, held)
+        if not held and scanSequence and self.openEntry then finish("hold-ended") end
+        return raw(self, held)
+      end
+    end)
+    swap(rec, Scan, "reset", function(raw)
+      return function(self, ...)
+        if scanSequence and self.openEntry then finish("reset") end
+        return raw(self, ...)
+      end
+    end)
+  end
   local ok = swap(rec, Camera, "update", function(raw)
     return function(self, st, context, dt)
       local before = self.nextAt
+      local started = scanSequence and trace()
       local changed = raw(self, st, context, dt)
       -- a render was attempted this call (the module just set clock+0.125)
       if self.nextAt ~= before and type(self.clock) == "number" and self.nextAt > self.clock then
         self.nextAt = self.clock + M.FRAME_INTERVAL
+        if started then
+          local elapsed = (trace() - started) * 1000
+          renderCount, renderMs = renderCount + 1, renderMs + elapsed
+          maxRenderMs = math.max(maxRenderMs, elapsed)
+        end
+      end
+      if started and st and st.phase ~= scanPhase then
+        scanPhase = st.phase
+        local dex = st.entry and (st.entry.dex or st.entry.number)
+        log:info("[QuestDex tablet] action=phase seq=%d phase=%s dex=%s",
+          scanSequence, tostring(scanPhase), tostring(dex or "-"))
       end
       return changed
     end

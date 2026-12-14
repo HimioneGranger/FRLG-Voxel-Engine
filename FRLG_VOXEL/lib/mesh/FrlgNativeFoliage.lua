@@ -181,6 +181,10 @@ function M:_unit(u)
     if d then self.unitCache[u]=d;return d end
     self:_decline("unvalidated-forest-source");self.unitCache[u]=false;return nil
   end
+  -- A context owns one immutable atlas. Only this six-source C88
+  -- descriptor is independent of placement. Forest units and per-unit
+  -- overrides above still have first refusal.
+  if self.c88Unit then self.unitCache[u]=self.c88Unit;return self.c88Unit end
   local a=self.flora:c88Art()
   if not a or not a.tip then self:_decline("unvalidated-native-tree");self.unitCache[u]=false;return nil end
   local desc={w=32,h=48,sources={},shadow=a.shadowRow or 48,trunk=a.trunkRows,art=a,roundHem=true}
@@ -206,7 +210,7 @@ function M:_unit(u)
     end end
     if hi>=lo then desc.barkWidth=hi-lo+1 end
   end
-  crownEnd(desc);self.unitCache[u]=desc;return desc
+  crownEnd(desc);self.c88Unit=desc;self.unitCache[u]=desc;return desc
 end
 function M:canUnit(u)
   local fresh=self.unitCache[u]==nil;local d=self:_unit(u)
@@ -384,12 +388,43 @@ function M:_sheet(desc,ax,az,gy,scale,trunked)
   end
   return tris
 end
-function M:unit(u,gy)
+-- The first instance of each size still emits normally. Capture the
+-- discarded card/trunk extents for the mesher's bounds and accounting.
+local function rememberCard(self,u,scale,ax,gy,az,n)
+  local x0,y0,z0=math.huge,math.huge,math.huge
+  local x1,y1,z1=-math.huge,-math.huge,-math.huge
+  for i,list in ipairs({self.keyed,self.opaque,self.over}) do
+    for k=u.frVoxelStarts[i]+1,#list do
+      local v=list[k]
+      x0=math.min(x0,v[1]);y0=math.min(y0,v[2]);z0=math.min(z0,v[3])
+      x1=math.max(x1,v[1]);y1=math.max(y1,v[2]);z1=math.max(z1,v[3])
+    end
+  end
+  if x0<=x1 then
+    self.cardBounds=self.cardBounds or {}
+    self.cardBounds[scale]={x0-ax,y0-gy,z0-az,x1-ax,y1-gy,z1-az,n}
+  end
+end
+function M:unit(u,gy,voxels)
   local d=self:_unit(u);if not d then return false end
   local ax,az=d.ax or u.x+u.w*.5,d.az or (u.forest3 and u.y+36/16 or u.y+(u.h or u.w)*.5)
   local h=d.height or self.flora.C.FLORA_CONIFER_H or 2.8
   if u.single and not d.partial and not d.baseCell then h=h*(self.flora.C.FLORA_SINGLE or .6) end
   local scale=d.scale or h/(d.height and d.h or 45)
+  -- For repeated C88s, let the exact same voxel owner decide before
+  -- allocating cards. An empty list means no vertices require rollback.
+  -- A declined placement still gets its full native mesh.
+  local reusable=voxels and d==self.c88Unit and u.frVoxelStarts and not u.nativeNorthSource and not u.nativeNorthShadow
+  local b=reusable and self.cardBounds and self.cardBounds[scale]
+  if b then
+    local occ={x=ax,z=az,r=d.w*scale*.5,y0=gy,y1=gy+h}
+    if voxels:take(u,occ,self,{}) then
+      self.newV(ax+b[1],gy+b[2],az+b[3],0,0,0,1,0)
+      self.newV(ax+b[4],gy+b[5],az+b[6],0,0,0,1,0)
+      self.stats.units=self.stats.units+1;self.stats.treeTris=self.stats.treeTris+b[7]
+      return true,occ,not not d.trunk,0,true
+    end
+  end
   local n=self:_sheet(d,ax,az,gy,scale,true)
   if d.baseCell or d.baseCells then
     -- Native ground shadow is retained as a keyed horizontal decal, not upright foliage.
@@ -422,6 +457,7 @@ function M:unit(u,gy)
     end
     trunk=true
   end
+  if reusable and not b then rememberCard(self,u,scale,ax,gy,az,n) end
   self.stats.units=self.stats.units+1;self.stats.treeTris=self.stats.treeTris+n
   return true,{x=ax,z=az,r=d.w*scale*.5,y0=gy,y1=gy+h},trunk,n
 end

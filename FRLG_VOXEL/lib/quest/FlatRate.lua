@@ -108,12 +108,23 @@ function FR:shouldSkip(frame)
   end
   eligible = eligible == true
   local n = self.rate
-  local skip = eligible and self.prevEligible and a == self.prevA and b == self.prevB
+  -- Keep a flat heartbeat for hidden surfaces. If the wrist re-enters view,
+  -- or a tablet/menu/warp takes over, draw the current source immediately.
+  local hidden = eligible and n == 3 and gate == "hiddenFlat" and watchSource == nil
+  local returnedToView = self.wasHidden == true and not hidden
+  self.wasHidden = hidden
+  -- Retained widgets recheck actual demand on every intervening frame.
+  -- 3346. wearStep admits the HOME map only after checking source ownership.
+  -- Let that contract drive refreshes, including the existing late-copy guard.
+  -- Recheck demand on *every* skipped tick below. Map changes, menus and
+  -- unknown state still go through the original immediate drawing path.
+  if n == 3 and (hidden or watchSource) then n = 12 end
+  local skip = eligible and not returnedToView and self.prevEligible and a == self.prevA and b == self.prevB
     and n > 1 and type(frame) == "number" and frame % n ~= 0
   -- Attribute existing decisions only; no extra eligibility/provider calls.
   local reason
   if not eligible then reason=self.reasons[gate]~=nil and gate or "ineligible"
-  elseif not self.prevEligible then reason="firstEligible"
+  elseif not self.prevEligible or returnedToView then reason="firstEligible"
   elseif a~=self.prevA or b~=self.prevB then reason="signature"
   elseif n<=1 then reason="fullRate"
   elseif type(frame)~="number" then reason="frameUnknown"

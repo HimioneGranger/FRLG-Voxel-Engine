@@ -282,7 +282,15 @@ local function collectProviders(game, n)
   providerCtx.game = game
   for _, p in ipairs(list) do
     if not p.failed then
+      local started = t0 and love.timer.getTime()
       local ok, recs = pcall(p.collect, providerCtx)
+      if started then
+        local elapsed = love.timer.getTime() - started
+        if elapsed >= 0.008 then
+          print(("[FRLG_VOXEL] slow actor provider id=%s frame=%s collectMs=%.2f ok=%s records=%d"):format(
+            p.id, tostring(token), elapsed * 1000, tostring(ok), ok and type(recs) == "table" and #recs or 0))
+        end
+      end
       if ok then
         p.errors = 0
         if type(recs) == "table" then
@@ -318,6 +326,17 @@ end
 
 -- Returns an array of { x, z (root cells, sprite base centre), gid, facing,
 -- walkPhase, stepFlip, opts, player, liftPx }. The array is reused.
+local eventSurfaces = V.require("data/NativeEventSurfaces")
+local function contactLift(entries, eo, gid, x, z, layout)
+  local row = entries and entries[eo.localId]
+  if not row or not layout or eo.foreignMap or eo.foreignLid then return 0 end
+  local d = eo.def
+  if not d or d.x ~= row[1] or d.y ~= row[2] or gid ~= row[3] or d.scriptKey ~= row[6] then return 0 end
+  if math.abs(x - row[1] - .5) > .001 or math.abs(z - row[2] - .5) > .001 then return 0 end
+  if layout:midAt(row[1], row[2]) ~= row[4] then return 0 end
+  return row[5]
+end
+
 function Actors.collect(game, cullX, cullZ, far)
   for i = #out, 1, -1 do out[i] = nil end
   I.glim2 = nil -- re-armed when ghost cards run this frame
@@ -342,6 +361,10 @@ function Actors.collect(game, cullX, cullZ, far)
   if Objects and Objects.hasMap and Objects.hasMap() and Objects.forDraw then
     local ok, list = pcall(Objects.forDraw)
     if ok and type(list) == "table" then
+      local map = engine("src.core.game3.map")
+      local entries = map and eventSurfaces[map.current]
+      local def = entries and map.currentDef and map.currentDef()
+      local layout = def and def.midLayout
       for _, eo in ipairs(list) do
         local gid = eo.graphicsId or (eo.def and (eo.def.graphicsId or eo.def.graphics))
         if Space and Space.resolveObjectGraphicsId and eo.def then
@@ -364,6 +387,7 @@ function Actors.collect(game, cullX, cullZ, far)
           r.z = (py + CELL / 2) / CELL
           r.liftPx = -(tonumber(eo.raiseY) or 0)
           if FurnitureSupport and (gid==92 or gid==101) then local M=engine("src.core.game3.map");local def=M and M.currentDef and M.currentDef();r.liftPx=r.liftPx+FurnitureSupport.liftPx(M and M.current,def,eo,gid,r.x,r.z)end
+          if entries then r.liftPx = r.liftPx + contactLift(entries, eo, gid, r.x, r.z, layout) end
           r.gid = gid
           r.facing = eo.facing or "down"
           local okW, wp = pcall(Objects.walkPhase, eo)
@@ -517,6 +541,10 @@ function Actors._collectGhosts(game, n, cullX, cullZ, far, OwSprites, Objects)
                 if not r then r = { opts = {} }; gpool[count] = r end
                 r.x, r.z = x, z
                 r.liftPx = -(tonumber(eo.raiseY) or 0)
+                local entries = eventSurfaces[id]
+                if entries then
+                  r.liftPx = r.liftPx + contactLift(entries, eo, gid, x - (entry.ox or 0), z - (entry.oy or 0), entry.def and entry.def.midLayout)
+                end
                 r.gid = gid
                 r.facing = eo.facing or "down"
                 local okW, wp = false, nil

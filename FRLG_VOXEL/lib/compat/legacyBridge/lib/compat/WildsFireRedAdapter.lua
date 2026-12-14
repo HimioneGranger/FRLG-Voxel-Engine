@@ -29,7 +29,7 @@ local M = {}
 
 M.ID = "wilds_of_hoenn"
 M.PIN = "1.5.0" -- legacy public pin
-M.SUPPORTED_VERSIONS = { ["1.5.0"] = true, ["1.7.1"] = true, ["1.10.1"] = true }
+M.SUPPORTED_VERSIONS = { ["1.5.0"] = true, ["1.7.1"] = true, ["1.10.1"] = true, ["2.1.2"] = true }
 M.LAYOUT = "frlg"
 M.PROVIDER_ID = "wilds_of_hoenn"
 M.FOLLOWER_KEY = "follower:1"
@@ -415,7 +415,7 @@ function M.new(deps)
       end
     end
     self.cards = n
-    if self.ambient and ex.version == "1.10.1" then self.ambient:append(out, ex, m, self.frames) end
+    if self.ambient and (ex.version == "1.10.1" or ex.version == "2.1.2") then self.ambient:append(out, ex, m, self.frames) end
     return out
   end
 
@@ -572,6 +572,65 @@ function M.new(deps)
   function api.roamerFoe() return nil end
   function api.chainCaught() return false, "no chain" end
   function api.chain() return nil end
+  -- Store temporary Safari effects on this adapter's encounter handle.
+  -- Handle invalidation on a map/save/provider change also drops the effects.
+  local function safariHandle(k, e, session)
+    local h = A.handles[k]
+    if not (h and h.entity == e and h.manager == A.manager and h.epoch == A.epoch
+        and session and session.version == "firered" and session.safari) then return nil end
+    return h
+  end
+
+  function api.safariState(k, session, G3)
+    local e = A:resolveWild(k)
+    local h = e and safariHandle(k, e, session)
+    if not h or not G3.safari(session).active then return nil end
+    local sf = h.safari
+    if not sf or sf.session ~= session or sf.visit ~= session.safari then
+      local state = G3.standInState({ safari = true, species = e.species, session = session }).safariState
+      if not state or state.rse then return nil end
+      sf = { session = session, visit = session.safari, state = state }
+      h.safari = sf
+    end
+    return sf.state
+  end
+
+  function api.safariFlee(k, session)
+    local e = A:resolveWild(k)
+    local h = e and safariHandle(k, e, session)
+    local sf = h and h.safari
+    if not sf or sf.session ~= session or sf.visit ~= session.safari
+        or type(A.manager.despawn) ~= "function" then return false end
+    A.manager:despawn(e.id, { animate = true })
+    if e.state == AVAILABLE and A.manager:get(e.id) == e then return false end
+    A.hidden[k], h.safari = nil, nil
+    return true
+  end
+
+  -- The native event runs after the battle has restored the remaining stock.
+  function A:onBattleStarted(event)
+    local st = event and event.battle
+    if self.selected ~= M.ID or not st or not st.safari or st._vrSafariCarried
+        or not st.safariState or st.safariState.rse then return false end
+    self:refresh()
+    -- The actor is already starting a battle, so resolveWild would reject it.
+    local trigger = self.wild and self.wild.battleTrigger
+    local e = trigger and trigger.pendingId and self.manager and self.manager:get(trigger.pendingId)
+    local mon = st.enemy and st.enemy.mon
+    if not e or not mon or not e.personality or (mon.species or mon.speciesId) ~= e.species
+        or (mon.personality or mon.pid) ~= e.personality then return false end
+    local h = safariHandle(self.keys[e], e, st.session)
+    local sf = h and h.safari
+    if not sf or sf.session ~= st.session or sf.visit ~= st.session.safari then return false end
+    -- Keep the battle's current Safari Ball count and all unrelated fields.
+    for _, name in ipairs({ "catchFactor", "escapeFactor", "baseCatchRate", "rockCounter", "baitCounter" }) do
+      st.safariState[name] = sf.state[name]
+    end
+    h.safari = nil
+    st._vrSafariCarried = true
+    return true
+  end
+
   function api.captureOwner() return api end
   function api.beginCapture(key, session)
     if not (deps.capture and A.captureReady) then return nil, "Wilds capture adapter unavailable" end

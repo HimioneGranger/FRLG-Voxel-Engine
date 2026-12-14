@@ -531,7 +531,7 @@ local function pmdSnapshotInto(self, out, x, y, camX, camY, facing, walkPhase, s
   -- 1.10.1 exposes its native feet-based placement. Keep the recorded
   -- rest/duck/reveal/sink draw; do not reinterpret it using the old ground12.
   -- No raw atlas alpha scan: its shards can be palette-number images.
-  if S.version == "1.10.1" and type(self.groundOf) == "function" then
+  if (S.version == "1.10.1" or S.version == "2.1.2") and type(self.groundOf) == "function" then
     local _, band
     if self.swimming then _, band = self.cropHeight(entry) end
     out.groundX, out.groundZ = groundX + px + 8, groundZ + pz + 8
@@ -690,7 +690,7 @@ function M.adopt(renderer)
   -- Only the stock class draw method can participate in the adapter's
   -- same-frame memo. A later override falls back to recording every time.
   rec.stockDraw = cls.draw
-  rec.stockVerified = kind == "pmd" and S.version == "1.10.1" and stockPmdSource(renderer.mod)
+  rec.stockVerified = kind == "pmd" and (S.version == "1.10.1" or S.version == "2.1.2") and stockPmdSource(renderer.mod)
   rec.stockHelpers = { cls.rowFor, cls.frameAt, cls.placement, cls.scaleOf,
     cls.groundOf, cls.restOffset, cls.cropHeight }
   rec.reuse = function(self, snap)

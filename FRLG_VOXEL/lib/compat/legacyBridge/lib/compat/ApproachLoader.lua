@@ -105,7 +105,7 @@ function M.install(deps)
     doneArt = {},       -- gid -> true (art rows cached)
     doneWild = {},      -- dex*2 + anim -> true
     currentMap = nil, currentQueued = false,
-    st = { scans = 0, queuedSheets = 0, queuedWilds = 0, cancelled = 0, activations = 0, artRowsSkipped = 0,
+    st = { scans = 0, combatSubmitted = 0, queuedSheets = 0, queuedWilds = 0, cancelled = 0, activations = 0, artRowsSkipped = 0,
            slowJobs = 0, probeSlow = 0, wildsWarmed = 0, wildsMissing = 0, sheetsWarmed = 0,
            queuedArt = 0, artRowsWarmed = 0, artRowsFailed = 0, wildsSubmitted = 0, queuedWildShards = 0 },
     wrapped = {},       -- { tbl, name, orig, wrapper }
@@ -344,12 +344,81 @@ function M.install(deps)
   end
 
   -- ---------------------------------------------------------------- scanning
+  -- Wilds' Fight role draws the follower's attack and the nearby target's
+  -- hurt pose on demand. Queue their real atlas rectangles while they are
+  -- on the same map, with at most one worker request per normal scan.
+  local followerState, combatTag, actionPaths = {}, {}, {}
+  local combatMap, combatEpoch, combatOwner
+  local function resetCombat(atlas)
+    if combatOwner and atlas and atlas.cancel then atlas.cancel(combatTag) end
+    combatMap, combatEpoch, combatOwner = nil, nil, nil
+    actionPaths = {}
+  end
+
+  local function prefetchCombat(map, px, py)
+    local atlas = deps.wildsAtlas
+    if not (atlas and atlas.submitRect and deps.find) then return end
+    if deps.blocked and deps.blocked(self.game) then return end
+    if deps.wildsActive and not deps.wildsActive() then
+      if combatOwner then resetCombat(atlas) end
+      return
+    end
+    if not (atlas.workerAvailable() and atlas.pending() < 2) then return end
+    local wild = deps.find("wilds_of_hoenn")
+    local ex = wild and wild.exports
+    local sm = ex and ex.spawnManager
+    local source = ex and ex.spriteAtlas
+    if not (sm and sm.mapId == map and source and source.residentSourceRect) then return end
+    local epoch = atlas.imageEpoch()
+    if map ~= combatMap or epoch ~= combatEpoch or sm ~= combatOwner then
+      resetCombat(atlas)
+      combatMap, combatEpoch, combatOwner = map, epoch, sm
+    end
+
+    local function request(r, anim)
+      if not (r and r.isPmd and r.info and r.info[anim] and r._pathOf) then return false end
+      local path = r:_pathOf(anim, false)
+      if not path or self.tick < (actionPaths[path] or 0) then return false end
+      local file, x, y, w, h = source.residentSourceRect(sm.mod, path)
+      if not file then return false end
+      local queued, why = atlas.submitRect(file, x, y, w, h, combatTag)
+      -- The crop LRU can evict independently of the Image cache. Bound
+      -- repeat probes while allowing failed requests and evictions to be
+      -- retried. submitRect itself checks current residency and pending work.
+      if queued or why == "cached" then actionPaths[path] = self.tick + 240 end
+      if queued then self.st.combatSubmitted = self.st.combatSubmitted + 1 end
+      return queued
+    end
+    if ex.vrFollowerState then
+      local visible = ex.vrFollowerState(followerState) and not followerState.hidden
+      local r = followerState.renderer
+      followerState.renderer, followerState.mon = nil, nil
+      if visible and request(r, "attack") then return end
+    end
+    local nearest, nearestDist
+    for _, id in ipairs(sm.order or {}) do
+      local e = sm.entities and sm.entities[id]
+      if e and e.state == "available" and e.renderer and e.renderer.isPmd
+          and type(e.px) == "number" and type(e.py) == "number" then
+        local dx, dy = e.px / 16 - px, e.py / 16 - py
+        local dist = dx * dx + dy * dy
+        if dist <= 64 and (not nearestDist or dist < nearestDist) then
+          nearest, nearestDist = e.renderer, dist
+        end
+      end
+    end
+    if request(nearest, "hurt") then return end
+    if request(nearest, "attack") then return end
+    request(nearest, "eat")
+  end
+
   function self:scan()
     local Map, Player, Ghosts = engine("src.core.game3.map"), engine("src.core.game3.player"), engine("src.core.game3.ghosts")
     if not (Map and Player) then return end
     self.st.scans = self.st.scans + 1
     local px, py = Player.cellX, Player.cellY
     if type(px) ~= "number" or type(py) ~= "number" then return end
+    prefetchCombat(Map.current, px, py)
     local world = Map.world
     if type(world) ~= "table" then return end
     local pools = Ghosts and Ghosts._pools
@@ -391,6 +460,7 @@ function M.install(deps)
   function self:onMapEntered()
     local Map, Objects = engine("src.core.game3.map"), engine("src.core.game3.objects")
     local cur = Map and Map.current
+    if combatOwner and combatMap ~= cur then resetCombat(deps.wildsAtlas) end
     self.currentMap = cur
     if cur == nil then return end
     -- jobs of a map we have left are stale; the done sets keep what is already resident
@@ -434,8 +504,8 @@ function M.install(deps)
       local atlas = deps.wildsAtlas
       if atlas and atlas.installed and atlas.installed() then
         local c = atlas.counter
-        log(("[approach] atlas decodes=%d cropHits=%d cropMisses=%d tileMisses=%d crops=%d sentinels=%d"):format(
-          c("decodes"), c("cropHits"), c("cropMisses"), c("tileMisses"), (atlas.stats() or {}).crops or 0, c("sentinels")))
+        log(("[approach] atlas decodes=%d cropHits=%d cropMisses=%d tileMisses=%d crops=%d sentinels=%d combatSubmitted=%d"):format(
+          c("decodes"), c("cropHits"), c("cropMisses"), c("tileMisses"), (atlas.stats() or {}).crops or 0, c("sentinels"), self.st.combatSubmitted))
         local images=atlas.stats() or {}
         log(('[approach] atlas images hits=%d misses=%d warmed=%d errors=%d maxMs=%.3f held=%d bytes=%d'):format(
           c('imageHits'),c('imageMisses'),c('imageWarm'),c('imageWarmErrors'),c('imageWarmMaxMs'),images.images or 0,images.imageBytes or 0))
@@ -479,6 +549,7 @@ function M.install(deps)
   function self:dispose()
     if self.disposed then return end
     self.disposed = true
+    resetCombat(deps.wildsAtlas)
     for i = #self.wrapped, 1, -1 do
       local w = self.wrapped[i]
       if w.tbl[w.name] == w.wrapper then w.tbl[w.name] = w.orig end

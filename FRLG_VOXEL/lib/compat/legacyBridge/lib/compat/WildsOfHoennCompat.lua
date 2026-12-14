@@ -63,6 +63,38 @@ function M.new(find,capture,emit,visuals,actionCards,hostReady)
   self:refresh();if self.selected=='wilds_of_hoenn'then return capture.begin(self,k,session)end
   return nil,'legacy'
  end
+ -- Safari effects belong to the exact native entity and visit, never to a save.
+ function api.safariState(k,session,G3)
+  local e=self:resolveWild(k)
+  if not e or not session or session.version~='firered' or not G3.safari(session).active then return nil end
+  if e._vrSafariVisit~=session.safari or e._vrSafariSession~=session or e._vrSafariEpoch~=self.epoch then
+   e._vrSafariVisit=session.safari;e._vrSafariSession=session;e._vrSafariEpoch=self.epoch
+   e._vrSafariState=G3.standInState({safari=true,species=e.species,session=session}).safariState
+  end
+  return e._vrSafariState
+ end
+ function api.safariFlee(k,session)
+  local e=self:resolveWild(k)
+  if not e or e._vrSafariVisit~=session.safari or type(self.manager.despawn)~='function' then return false end
+  self.hidden[k]=nil
+  self.manager:despawn(e.id,{animate=true})
+  return e.state~='available' or self.manager:get(e.id)~=e
+ end
+ -- Transfer effects once when this exact native encounter enters its Safari battle.
+ function self:carrySafariBattle(st)
+  if not st or not st.safari or not st.safariState or st._vrSafariCarried then return false end
+  local trigger=self.wild and self.wild.battleTrigger
+  local e=trigger and trigger.pendingId and self.manager and self.manager:get(trigger.pendingId)
+  local mon=st.enemy and st.enemy.mon
+  if not e or not mon or not e._vrSafariState or e._vrSafariEpoch~=self.epoch
+   or e._vrSafariSession~=st.session or e._vrSafariVisit~=st.session.safari
+   or mon.species~=e.species or (mon.personality or mon.pid)~=e.personality then return false end
+  for _,name in ipairs({'catchFactor','escapeFactor','baseCatchRate','rockCounter','baitCounter'})do
+   st.safariState[name]=e._vrSafariState[name]
+  end
+  st._vrSafariCarried=true
+  return true
+ end
  function api.list()
   self:refresh();if self.selected~='wilds_of_hoenn'then return self.old and self.old.list()or{}end
   local out={};for _,id in ipairs(self.manager.order)do local e=self.manager:get(id)
@@ -181,10 +213,19 @@ function M.install(mod,V)
   return ok and C.vrTransactionalStore==1 and actions~=nil
  end
  local router=M.new(mod.find,V.require("compat/WildsCapture"),function(snap)mod.events:emit("mod.FRLG_OW_MONS.battle_handoff",snap)end,visuals,actions,hostReady);mod.exports.overworldProvider=router;mod.exports.owMons=router.api
+ local safariBattle
  local diagnosticCount=0
  local lastProvider,lastMap,lastPopulated,lastError
  local function refresh()
-  router:refresh();local f=mod.find('FRLG_VOXEL');local h=f and f.exports and f.exports.vrHost
+  router:refresh()
+  local trigger=router.wild and router.wild.battleTrigger
+  local e=trigger and trigger.pendingId and router.manager and router.manager:get(trigger.pendingId)
+  if e and e._vrSafariState then
+   if not safariBattle then local ok,B=pcall(require,'src.core.game3.battle');if ok then safariBattle=B end end
+   local B=safariBattle
+   if B and B.isActive and B.isActive()then router:carrySafariBattle(B.getState and B.getState() or rawget(B,'_st'))end
+  end
+  local f=mod.find('FRLG_VOXEL');local h=f and f.exports and f.exports.vrHost
   if h and h.actors and router.registeredActors~=h.actors then h.actors.registerProvider('wilds_of_hoenn',{collect=function()return router:collect()end});router.registeredActors=h.actors end
   local count=router.manager and router.manager.order and #router.manager.order or 0
   local populated=count>0

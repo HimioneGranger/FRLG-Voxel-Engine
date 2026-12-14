@@ -193,7 +193,7 @@ local FACES={
  {axis=2,step=-1,u=1,v=3,channel='bottom',normal={0,-1,0}},
 }
 function C.compile(g,n,size)
- check(size==1 or size==4,'only declared near1/far4 LOD supported')
+ check(size==1 or size==2 or size==4,'only near1/middle2/far4 LOD supported')
  local samples,ownership,nearest,darkest=prepare(g,n);local f=g.boughModel
  local bounds={minX=-n.width/2,maxX=n.width/2,minY=0,maxY=f.apex,minZ=-g.radius,maxZ=g.radius}
  local d={ceil(n.width/size),ceil(f.apex/size),ceil(2*g.radius/size)}
@@ -271,19 +271,20 @@ function C.compile(g,n,size)
   for i,row in ipairs(g.scallopedRows)do rowDiagnostics[i]={name=row.name,sourcePolyline=row.sourcePolyline,evidenceRefs=row.evidenceRefs,occupiedVoxelCenters=0,exclusiveVoxelCenters=0,boundaryVoxelFaces=0,exclusiveBoundaryVoxelFaces=0,undersideVoxelFaces=0}end
  end
  local unitCoverage,coarseCoverageAudit
- if g.scallopedRows and size==4 then
+ if g.scallopedRows and size>1 then
   -- Conservative, grid-aligned OR of the authored unit volume. No arbitrary
   -- component connection, cavity fill or deletion is performed.
   local unit=C.compile(g,n,1);unitCoverage={}
   for _,cell in ipairs(unit.occupied)do
-   local x,y,z=floor(cell.x/4),floor(cell.y/4),floor(cell.z/4)
+   local x,y,z=floor(cell.x/size),floor(cell.y/size),floor(cell.z/size)
    local i=index(x,y,z,d);local cover=unitCoverage[i]
    if not cover then cover={rows={},massInside=false,stem=false};unitCoverage[i]=cover end
+   cover.n=(cover.n or 0)+1
    cover.massInside=cover.massInside or cell.massInside
    cover.stem=cover.stem or cell.stemInside
    for _,ri in ipairs(cell.rowIndices)do cover.rows[ri]=true end
   end
-  coarseCoverageAudit={policy='aligned OR of actual authored unit-center occupancy, including rows, masses and root',unitVoxels=#unit.occupied,unitComponents=unit.audit.componentCount,unitSealedEmptyCells=unit.audit.sealedEmptyCount,blockSize=4,automaticCleanup=false}
+  coarseCoverageAudit={policy=size==2 and 'aligned 25 percent coverage of authored unit volume' or 'aligned OR of actual authored unit-center occupancy, including rows, masses and root',unitVoxels=#unit.occupied,unitComponents=unit.audit.componentCount,unitSealedEmptyCells=unit.audit.sealedEmptyCount,blockSize=size,automaticCleanup=false}
  end
  local cells,occupied={},{};local count=0;local sourceCache={}
  local function sample(px,py,kind)
@@ -296,7 +297,10 @@ function C.compile(g,n,size)
   local wx,wy,wz=center(1,x),center(2,y),center(3,z);local inside=false
   local massInside,rowIndices,stem
   if unitCoverage then
-   local cover=unitCoverage[index(x,y,z,d)];rowIndices={};massInside=cover and cover.massInside or false;stem=cover and cover.stem or false;inside=massInside
+   local cover=unitCoverage[index(x,y,z,d)]
+   -- Sample the fraction of native solid in this cell. Respect the partial top layer.
+   if cover and size==2 and cover.n<plane(2,y+1)-plane(2,y) then cover=nil end
+   rowIndices={};massInside=cover and cover.massInside or false;stem=cover and cover.stem or false;inside=massInside
    if cover then for ri=1,#g.scallopedRows do if cover.rows[ri]then rowIndices[#rowIndices+1]=ri;inside=true end end end
   else
    for _,m in ipairs(f.masses)do local lo,hi=span(m,wx,wz);if lo and wy>=lo and wy<=hi then inside=true;break end end

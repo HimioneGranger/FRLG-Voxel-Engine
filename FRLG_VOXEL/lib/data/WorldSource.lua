@@ -823,6 +823,84 @@ function WorldSource:nativeTerrainBorderFn(mapId,def)
   end
 end
 
+-- Safari routes are native warps with a short stretch of blocked road behind
+-- each trigger. Only these two-lane mouths can continue into the scenery.
+-- Each row is the positive-side lane at the boundary, direction, trigger,
+-- trigger metatile, and two native surface metatiles in increasing x or z.
+local safariExits = {
+  FR_SAFARI_ZONE_CENTER={52,36,
+    {50,16, 1,0,43,16,749,212,228},{0,18,-1,0,8,18,750,212,486},
+    {26,0,0,-1,26,5,747,219,221}},
+  FR_SAFARI_ZONE_EAST={54,36,
+    {0,10,-1,0,8,10,750,212,486},{0,27,-1,0,8,27,750,212,486}},
+  FR_SAFARI_ZONE_NORTH={58,40,
+    {56,32,1,0,48,32,749,212,228},{11,39,0,1,11,34,745,219,221},
+    {21,39,0,1,21,34,745,219,221},{31,39,0,1,31,34,745,219,221}},
+  FR_SAFARI_ZONE_WEST={48,36,
+    {47,27,1,0,40,27,749,212,228},{31,0,0,-1,31,5,747,219,221},
+    {38,0,0,-1,38,5,747,219,221}},
+}
+local function safariMouths(id,def)
+  local p=safariExits[id]
+  if not p then return end
+  local layout=def.midLayout
+  if (def.pair or layout.pair)~="general__rom_082d4b54"
+      or layout.width~=p[1] or layout.height~=p[2] then return end
+  local mouths={}
+  for i=3,#p do
+    local m=p[i]
+    local tx,tz=math.abs(m[4]),math.abs(m[3])
+    local warp=layout:cellAt(m[5],m[6])
+    local ok=warp and warp.mid==m[7]
+    if m[3]==1 then ok=ok and m[1]+1==(layout.trueWidth or layout.width) end
+    -- Validate the complete run and the exact outside family before opening.
+    local n=math.abs(m[1]-m[5])+math.abs(m[2]-m[6])
+    for j=0,n-1 do
+      for lane=-1,0 do
+        local c=layout:cellAt(m[1]-j*m[3]+lane*tx,m[2]-j*m[4]+lane*tz)
+        if not c or c.mid~=m[9+lane] or c.coll~=7 then ok=false end
+      end
+    end
+    for j=1,3 do
+      for lane=-1,1 do
+        local c=layout:cellAt(m[1]+j*m[3]+lane*tx,m[2]+j*m[4]+lane*tz)
+        local mid=c and c.mid or -1
+        if not ((mid>=757 and mid<=759) or (mid>=765 and mid<=767)) then ok=false end
+      end
+    end
+    if ok then mouths[#mouths+1]=m end
+  end
+  return #mouths>0 and mouths or nil
+end
+
+-- The visual cut and the drawn ground share one footprint. Merge adjacent
+-- verges before emitting so neither North-West path can overlap the other.
+local function safariApron(id,def,margin)
+  local mouths=safariMouths(id,def)
+  if not mouths then return end
+  local rows={}
+  local layout=def.midLayout
+  for _,m in ipairs(mouths) do
+    local tx,tz=math.abs(m[4]),math.abs(m[3])
+    for d=1,margin+((m[3]==1 and layout.width-m[1]-1) or 0) do
+      local half=math.min(10,6+math.floor((d-1)/3))
+      for lane=-half,half-1 do
+        local x,z=m[1]+d*m[3]+lane*tx,m[2]+d*m[4]+lane*tz
+        if (tx==0 or (x>=0 and x<layout.width)) and (tz==0 or (z>=0 and z<layout.height)) then
+          local row=rows[z]
+          if not row then row={};rows[z]=row end
+          local road=lane==-1 or lane==0
+          if road or not row[x] then
+            row[x]={mid=road and m[9+lane] or 8+x%2+8*(z%2),x=m[1],z=m[2]}
+          end
+        end
+      end
+    end
+  end
+  return rows
+end
+
+
 function WorldSource:mapInput(mapId, def)
   local layout = def and def.midLayout
   if not layout then return nil, "no midLayout for " .. tostring(mapId) end
@@ -879,6 +957,7 @@ function WorldSource:mapInput(mapId, def)
     end
   end
   return {
+    safariApron = safariApron(mapId,def,32),
     width = w, height = h, mapId = mapId, pair = pair, atlas = atlas,
     kind = kind, -- r8: "indoor" | "cave" | dataset kind ("town" | "route")
     mapType = def.mapType,
@@ -1130,6 +1209,19 @@ function WorldSource:waterInfo(layout, pair)
     end
     return bh
   end
+    -- This sliver is the same continuous beach as the other bank cells.
+    -- Its surf tag is 1. Only normalize the visual reference before both
+    -- height floods, leaving collision, movement tags and layout intact.
+    if layout.mapId=='FR_FIVE_ISLAND_MEMORIAL_PILLAR' and pair=='general__rom_082d5064' and w==24 and h==60
+      and (layout:cellAt(1,48) or {}).mid==528
+      and (layout:cellAt(1,47) or {}).mid==516
+      and (layout:cellAt(0,48) or {}).mid==509
+      and (layout:cellAt(2,48) or {}).mid==168
+      and (layout:cellAt(1,49) or {}).mid==152
+      and tag[48*w+2]==1 and walk[48*w+2] and not water[48*w+2] then
+      tag[48*w+2]=3
+    end
+
   local h1 = bfs(function(k) if walk[k] and src[k] == "own" then return tag[k] end end)
   for k in pairs(present) do
     if walk[k] and not water[k] and tag[k] == nil and h1[k] then tag[k], src[k] = h1[k], "resolved" end
@@ -1387,13 +1479,16 @@ function WorldSource:borderInput(rootId, rootDef, margin, covered)
   local walkElev = self:walkElev(layout)
   local kind = WorldSource.mapKind(rootDef)
   local bodyBank = self:waterBodyBanks(rootId, rootDef) -- r10
+  local apron = safariApron(rootId,rootDef,B)
+  local ring = apron and {id=rootId,w=w,h=h,cells={}} or nil
   local ringBank = {}
   local ys = ysOf(self)
   for y = 0, H - 1 do
     ys()
     for x = 0, W - 1 do
       local rx, ry = x - B, y - B
-      if not (rx >= 0 and ry >= 0 and rx < w and ry < h) and not covered(rx, ry) then
+      if not (rx >= 0 and ry >= 0 and rx < w and ry < h) and not covered(rx, ry)
+          and not (apron and apron[ry] and apron[ry][rx]) then
         local c = layout:cellAt(rx, ry)
         local mid = c and c.mid or 0
         -- r8: a void border tile (interiors: the black space around the
@@ -1420,6 +1515,13 @@ function WorldSource:borderInput(rootId, rootDef, margin, covered)
             elev = walkElev[ny * w + nx + 1]
             if elev == nil then elev = innerElev end
           end
+          -- Only this six-tile Safari canopy motif is already owned by
+          -- the native voxel foliage pass. Give its base local grass.
+          if ring and ((mid>=757 and mid<=759) or (mid>=765 and mid<=767)) then
+            ring.cells[y*W+x+1]=mid
+            mid=8+rx%2+8*(ry%2)
+            beh=self:behaviorFor(pair,mid)
+          end
           grid[y * W + x + 1] = makeCell(self, atlas, pair, mid, 0x07, elev, beh, kind)
           any = true
         end
@@ -1428,6 +1530,7 @@ function WorldSource:borderInput(rootId, rootDef, margin, covered)
   end
   if not any then return nil, "no border cells" end
   return {
+    safariRing = ring,
     width = W, height = H, mapId = tostring(rootId) .. "#border", pair = pair,
     atlas = atlas, originX = -B, originY = -B, isBorder = true, kind = kind, mapType = rootDef.mapType,
     edgeWaterBank = bodyBank and function(x, y) -- r10: ring water copies the map's sea

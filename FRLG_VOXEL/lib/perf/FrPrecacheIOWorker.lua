@@ -1,3 +1,4 @@
+if jit and jit.on then pcall(jit.on) end
 -- One record per worker. Fixed FRLG cache ownership; never loads mod code.
 require('love.filesystem')
 require('love.thread')

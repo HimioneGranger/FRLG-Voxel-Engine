@@ -401,6 +401,10 @@ function M.install(env, adapters)
   for _, name in ipairs({ "map.entered", "map.exited" }) do
     ev:on(name, function() R:epoch(name); if name == "map.entered" then R:retryPending(name) end end)
   end
+  ev:on("battle.started", function(event)
+    local a = R.active
+    if a and a.onBattleStarted then a:onBattleStarted(event) end
+  end)
   ev:on("battle.ended", function() R:retryPending("battle.ended") end)
   ev:on("world.stepped", function() if R.pending then R:retryPending("world.stepped") end end)
   ev:on("mod.options_changed", function(e)

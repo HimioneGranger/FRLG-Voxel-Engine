@@ -126,6 +126,42 @@ function BattleCatch:canThrow(itemId)
   return true, nil, info
 end
 
+-- Live identity and stock for the physical pouch's context lease.
+function BattleCatch:context()
+  local B = self:mod("battle")
+  if call(B, "isActive") ~= true then return nil end
+  return call(B, "getState") or (B and rawget(B, "_st"))
+end
+
+function BattleCatch:safariSession()
+  local st = self:context()
+  if not (type(st) == "table" and st.safari) then return nil end
+  return { balls = tonumber(st.safariState and st.safariState.balls) or 0, battle = true }
+end
+
+-- Use the native menu's command producer, never a bag debit or capture roll.
+-- The engine owns eating, anger, flee chance and turn resolution.
+function BattleCatch:safariAction(action)
+  if action ~= "bait" and action ~= "rock" then return false, "invalid Safari action" end
+  local ok, why, st = self:window()
+  if not ok then return false, why end
+  if not st.safari then return false, "not a Safari battle" end
+  local Commands = self:mod("src.core.game3.battle.commands")
+  local cmd = call(Commands, "playerAction", st, action == "bait" and 2 or 3)
+  if type(cmd) ~= "table" or cmd.kind ~= "safari" or cmd.action ~= action then
+    return false, "Safari action unavailable in this game"
+  end
+  local Ui = self:mod("ui")
+  -- Only this accepted action already flew from the hand to the foe.
+  cmd.physicalImpact = true
+  Ui._pendingCommand = cmd
+  Ui._mode = "none"
+  self.path = "native-safari-menu"
+  self.thrown = self.thrown + 1
+  self.lastCommand = cmd
+  return true, { kind = "safari", action = action }
+end
+
 -- Queue the throw for the engine's next command step. Trainer and ghost
 -- battles are allowed through on purpose: the engine blocks them with its
 -- own message, exactly like a menu throw.
@@ -136,7 +172,7 @@ function BattleCatch:throw(itemId)
   local st = call(B, "getState") or rawget(B, "_st")
   local cmd
   if info.kind == "safari" then
-    cmd = { kind = "safari", action = "ball", user = "player" }
+    cmd = { kind = "safari", action = "ball", user = "player", physicalImpact = true }
   else
     cmd = { kind = "bag", user = "player", itemId = tonumber(itemId) or itemId or BattleCatch.POKE_BALL }
   end
@@ -146,10 +182,11 @@ function BattleCatch:throw(itemId)
   local F = self:mod("facade")
   local seam = type(F) == "table" and rawget(F, "throwBall") or nil
   if type(seam) == "function" then
-    local okQ, res, why2 = pcall(seam, F, info.kind == "safari" and nil or cmd.itemId)
+    local okQ, res, why2 = pcall(seam, F, cmd.itemId, cmd.physicalImpact)
     if not okQ or res ~= true then return false, "engine refused: " .. tostring(okQ and why2 or res) end
     self.path = "compat"
   else
+    if cmd.physicalImpact then Ui._mode = "none" end
     Ui._pendingCommand = cmd -- lab-only fallback until the compat seam exists
     self.path = "lab-fallback"
   end
@@ -178,6 +215,7 @@ function BattleCatch:catchResult()
     out.caught = rawget(C, "_caught") == true
     out.shakes = tonumber(rawget(C, "_shakes")) or 0
     out.ballId = rawget(C, "_ballId")
+    out.atImpact = rawget(C, "_atImpact") == true
     out.step = tonumber(rawget(C, "_i")) or 1
     out.waitingMsg = rawget(C, "_waitingMsg") == true
     out.result = rawget(C, "_result")

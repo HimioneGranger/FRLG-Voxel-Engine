@@ -1,6 +1,31 @@
 -- Exact prior cache identities: scheduling/IO changes only.
 -- Geometry, source, codec and renderer output parity are separately required.
 return {
+ ["a7d57be1d6831933650ecf729b7549b3"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ ["f17e7315a96fe3aafc857deee9cb0356"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ ["a6e75e22e0c89bfedca27682d0644393"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ ["3e3b78f83d20cf2a5f2f42b232c470fd"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ ["b9cfc348a6dca9ebfda49bb1b32a2235"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ ["de092af9e3b115c563e9fee3c256febe"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ ["c7f5fab7d954b0ab8c1aeb20be75d786"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3324-derived live HOME watch presentation. No static producer changes.
+ ["c58b6daf33fc33fae74fe6e50ff63d50"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3324 per-eye sky frame and interaction shader state only.
+ ["8272d5885fb9b71bea387b88533ba6c2"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- Reviewed runtime-only changes for 3322.
+ ["fd666a390fe648a0bccbfd31ec670cbc"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- Reviewed draw, timing and input changes preserve static scene records.
+ ["bfe1fa0d4ad3f6412c15d6638f8c39b3"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3320 runtime camera and placement queries preserve static records.
+ ["a3ba5c98b97b07a9af2fdf54e5749bf3"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3319 verified runtime-only renderer changes preserve existing static records.
+ ["a202d010d6be704d61a027caa2b14cb2"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3318 verified runtime-only renderer changes preserve existing static records.
+ ["780c145be9fa0bdcabf956aabe4caf2f"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3317 verified runtime-only renderer changes preserve existing static records.
+ ["1a7023016515a4d9892c8c2bc8767534"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
+ -- 3316 cooperative GPU placement and cache hydration reproduce 3315 record contents.
+ ["a5bc24b854a7c09b05ab63cfc4d398a4"]={sameRecordsAs="ab127bbfd6bc6bda9e7935254da78f82"},
  -- Exact battle-card performance patch; all299 retained producer rows match3296.
  ["0c6d2d3849fea69a1296d4ebb2816207"]={"61bcc83fecbc7eee39dbd60c363a9519","65778b1ea22bd4542f40727ebecc633f","0504b94075fdc5213479d5817d3038e8","0d1ce2431a5fc17a70cb50d76bd9e65f","023279b4279c09f6379e5f046935c844"},
 

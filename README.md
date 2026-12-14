@@ -6,6 +6,15 @@ A 3D voxel/render engine for FireRed and LeafGreen: reviewed buildings,
 **Engine only:** requires a compatible Gen1Recomp Gen 3 host and your own game
 data. The host, ROMs, saves and optional gameplay mods are not included.
 
+## Beta 0.9.1 · build 3346
+
+- Forests use new tree meshes and share more geometry between trees. The Safari Zone gets its own canopy, pond edges and distant scenery.
+- Connected routes can prepare nearby terrain while you walk. Safari crossings now keep the path open between the posts.
+- Water continues under Nugget Bridge. Raised docks, hedges and ledges have updated edges.
+- VR rendering skips more offscreen equipment and redundant map redraws on compatible hosts.
+
+Install the FRLG_VOXEL folder from the release ZIP in your host's mods directory. Keep your existing game data. Initial preparation and gate transitions can still pause briefly. The standalone renderer requires a compatible Gen 3 host. Quest controls, gameplay mods and weather are distributed separately.
+
 Beta 0.9.1 updates Route 4 cliff tiers and corners, reuses flipped cliff art on matching north-facing walls, raises Nugget Bridge to meet its stairs, and adjusts the two pond surfaces beside Bill's house. It also fixes the belt-switch recall and send-out sequence.
 
 Beta 9 brings the reviewed FireRed interior models, walls, ceilings, furniture, stairs and room-specific details into the engine. Trainer Tower floors 4F through 8F use the matching singles, doubles or knockout course. The Union Room includes the approved angled corner stripes and repaired floor edges.

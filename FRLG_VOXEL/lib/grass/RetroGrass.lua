@@ -65,10 +65,89 @@ local function image(tex,tiled)
  if not ok then if im and im.release then im:release() end;error(err,0) end
  return im
 end
+-- The Safari grass uses the same renderer and reactive roots as ordinary
+-- encounter grass. The two templates are shared across all four areas.
+local safari={FR_SAFARI_ZONE_NORTH=true,FR_SAFARI_ZONE_EAST=true,
+              FR_SAFARI_ZONE_CENTER=true,FR_SAFARI_ZONE_WEST=true}
+local function strawVariant(self,style,kind)
+ if kind~='tall' or (style~='savanna_upright' and style~='savanna_layered') then return end
+ self.straw=self.straw or {}
+ if self.straw[style] then return self.straw[style] end
+ local low=style=='savanna_layered'
+ -- Olive, ochre and straw from the fork, cliff cap and sunlit path.
+ local palette={0x5a6331,0x8c8431,0xad944a,0xc5ad6b,0xd6bd6b,0xdec58c,0xefe68c,0xe6dea5}
+ local rows={{1,1,1,2},{1,2,2,3},{2,2,3,3},{2,3,4,5},
+             {3,4,5,6},{4,5,6,8},{5,7,8,6},{6,8,7,8}}
+ local tex={width=4,height=8,rgba={}}
+ local rgba=tex.rgba
+ for _,row in ipairs(rows)do for _,index in ipairs(row)do
+   local c=palette[index]
+   rgba[#rgba+1]=math.floor(c/65536);rgba[#rgba+1]=math.floor(c/256)%256
+   rgba[#rgba+1]=c%256;rgba[#rgba+1]=255
+ end end
+ local verts={}
+ -- Local sequence so template construction never touches gameplay RNG.
+ local seed=857
+ local function random()seed=seed*16807%2147483647;return seed/2147483647 end
+ local function tri(a,b,c)verts[#verts+1]=a;verts[#verts+1]=b;verts[#verts+1]=c end
+ for k,p in ipairs({{-.31,-.32},{.02,-.24},{.34,-.33},{-.25,.04},{.16,.09},
+                   {-.36,.36},{-.026,.30},{.33,.35}})do
+   local size=(.78+random()*.22)*(low and .56 or 1)
+   local start=random()*6.283
+   local x,z=p[1],p[2]
+   for j=1,13 do
+     local flower=j==13 and (k==1 or k==4 or k==5 or k==8)
+     local a=start+2.399963*j
+     local dx,dz=math.sin(a),math.cos(a)
+     local b=a+(random()-.5)*1.4
+     local wx,wz=math.cos(b),-math.sin(b)
+     local lean=flower and .10 or (.13+.26*random())*(low and 1.15 or 1)
+     local width=flower and .011 or .017+.019*random()
+     local h=size*(flower and .94 or (.48+.43*random()-.60*lean))
+     local u=(math.floor(random()*3)+.5)/4
+     local shade=.83+.17*random()
+     local function reach(coord,dir)
+       return (.512-(dir>0 and coord or -coord))/(math.abs(dir)+.00001)
+     end
+     lean=math.min(lean,reach(x,dx),reach(z,dz))
+     local function point(t,d,w,v)
+       local offset=lean*d
+       return {x+dx*offset+wx*w,.002+h*t,z+dz*offset+wz*w,u,v,
+               .28*dx,.96,.28*dz,x,0,z,t,shade}
+     end
+     local l,r=point(0,.09,-width*.63,.04),point(0,.09,width*.63,.04)
+     local s=flower and .80 or .66
+     local m,n=point(s,.38,-width,.53),point(s,.38,width,.53)
+     tri(l,r,m);tri(m,r,n)
+     if flower then
+       u=.875
+       local q,w=point(.90,.61,-.028,.72),point(.90,.61,.028,.72)
+       tri(m,n,q);tri(q,n,w);tri(q,w,point(1,1,0,.96))
+     else
+       tri(m,n,point(1,1,0,.96))
+     end
+   end
+ end
+ local t={vertices=verts,texture=tex}
+ self.straw[style]=t
+ return t
+end
+local function localStyle(self,rec,cells,selected)
+ -- A shape rebuild job only gets the original cell array, without a map key.
+ -- Weak keys let those arrays go with the last visible scene.
+ if rec.key then
+   if not safari[rec.key] or rec.isBorder then return selected end
+   self.safariArrays=self.safariArrays or setmetatable({},{__mode='k'})
+   self.safariArrays[cells]=true
+ end
+ if self.safariArrays and self.safariArrays[cells] then return 'savanna_'..selected end
+ return selected
+end
+
 function R:texture(kind,selected)
  selected=selected or self.shape
  local key=selected..':'..kind
- if not self.textures[key] then self.textures[key]=image(Data.variants[selected][kind].texture) end
+ if not self.textures[key] then self.textures[key]=image((strawVariant(self,selected,kind) or Data.variants[selected] and Data.variants[selected][kind] or Data.variants[shape(selected:sub(9))][kind]).texture) end
  return self.textures[key]
 end
 local function bounds(b,x,y,z)
@@ -81,6 +160,9 @@ end
 -- Fuller upright and layered foliage is baked once into shared templates. Ground
 -- and plant anchors remain at native height; no added plants or triangles.
 function R:vertices(kind,selected)
+ local localGrass=strawVariant(self,selected,kind)
+ if localGrass then return localGrass.vertices end
+ if not Data.variants[selected] then selected=shape(selected:sub(9)) end
  local source=Data.variants[selected][kind].vertices
  local key=selected..':'..kind
  self.shapedVertices=self.shapedVertices or {}
@@ -147,6 +229,7 @@ function R:canInstance(kind,selected)
 end
 function R:build(rec,cells,yield,selected)
  selected=shape(selected or self.shape);rec.retroShape=selected
+ selected=localStyle(self,rec,cells,selected)
  rec.retroOwner=self;rec.retroChunks={};self.records[rec]=true
  local useInstances=#cells>0 and self:canInstance(cells[1].kind,selected)
  local buckets,order={},{}
@@ -192,8 +275,66 @@ function R:build(rec,cells,yield,selected)
    b.tris=#b.verts/3
    b.mesh:setTexture(self:texture(b.kind,selected))
   end
-  b.verts=nil;b.offsets=nil;if yield then yield() end
+  b.verts=nil;if not b.template then b.offsets=nil end
+  if yield then yield() end
  end
+ -- Keep the per-chunk static meshes for singletons, alternate paths and fallback.
+ -- Each slot is local to this map and shape. No buffers allocated during an eye.
+ if useInstances and #order>=2 then
+  local packs={list={},motion={}}
+  rec.grassRuns=packs
+  for i=1,math.min(4,math.floor(#order/2)) do
+   local ok,stream=pcall(love.graphics.newMesh,M.INSTANCE_FORMAT,#cells,'points','stream')
+   if not ok or not stream then break end
+   packs[i]={stream=stream,rows={},keys={}}
+   if yield then yield() end
+  end
+ end
+end
+
+-- Reuse only EXACT ordered runs. Different eyes may cross a frustum edge.
+-- The offsets never move within the lifetime of a record. Motion remains a
+-- uniform and may change on every frame without requiring an offset upload.
+-- Both eyes may alternate two perfectly stable, slightly different runs.
+-- Reserve a matched buffer for the rest of this eye, preserving draw order.
+-- No additional buffers, no global ownership and no hash-based matches.
+local function submitRun(runs,index,list,first,last)
+ local len=last-first+1
+ local best,age
+ for j=index,#runs do
+  local trial=runs[j]
+  if not trial.failed then
+   if trial.len==len and trial.keys[1]==list[first] and trial.keys[len]==list[last] then
+    local same=true
+    for k=2,len-1 do if trial.keys[k]~=list[first+k-1] then same=false;break end end
+    if same then
+     runs[index],runs[j]=trial,runs[index]
+     trial.used=runs.tick
+     return trial.stream,trial.count
+    end
+   end
+   if not best or (trial.used or 0)<age then best,age=j,trial.used or 0 end
+  end
+ end
+ if not best then return end
+ local slot=runs[best]
+ runs[index],runs[best]=slot,runs[index]
+ slot.used=runs.tick
+ local keys=slot.keys
+ do
+  local rows,n=slot.rows,0
+  slot.len=nil
+  for i=first,last do
+   local c=list[i];keys[i-first+1]=c
+   local offsets=c.offsets
+   for j=1,c.instanceCount do n=n+1;rows[n]=offsets[j] end
+  end
+  local ok=pcall(slot.stream.setVertices,slot.stream,rows,1,n)
+  if not ok then slot.failed=true;return end
+  slot.len,slot.count=len,n
+ end
+ slot.template=list[first].template
+ return slot.stream,slot.count
 end
 -- Lab 55 GRASS STATE (OutdoorPerf.grass): the same chunks in the same order
 -- with the same uniform values at every draw, minus the redundant state work
@@ -222,10 +363,40 @@ function R:_drawState(scene,env,planes,visible,opaque,cutout,counters)
  local current=nil
  local callsBefore=counters.calls
  local u=nil
- for _,rec in ipairs(scene.visible or {}) do for _,ch in ipairs(rec.retroChunks or {}) do
-  local x0,z0,x1,z1=ch.x0+rec.ox,ch.z0+rec.oz,ch.x1+rec.ox,ch.z1+rec.oz
-  local dx=math.max(x0-env.camX,0,env.camX-x1);local dz=math.max(z0-env.camZ,0,env.camZ-z1)
-  if dx*dx+dz*dz<=env.far*env.far and visible(planes,x0,ch.y0,z0,x1,ch.y1,z1) then
+ local single=self._singles
+ if not single then single={list={},motion={}};self._singles=single end
+ for _,rec in ipairs(scene.visible or {}) do
+  local runs=rec.grassRuns or single
+  local list,motion,n=runs.list,runs.motion,0
+  for _,ch in ipairs(rec.retroChunks or {}) do
+   local x0,z0,x1,z1=ch.x0+rec.ox,ch.z0+rec.oz,ch.x1+rec.ox,ch.z1+rec.oz
+   local dx=math.max(x0-env.camX,0,env.camX-x1);local dz=math.max(z0-env.camZ,0,env.camZ-z1)
+   if dx*dx+dz*dz<=env.far*env.far and visible(planes,x0,ch.y0,z0,x1,ch.y1,z1) then
+    n=n+1;list[n]=ch
+    if ch.kind~='floor' then
+     u=u or self.motion:uniforms()
+     motion[n]=Deform.affects(u,x0,ch.y0,z0,x1,ch.y1,z1)
+    else motion[n]=false end
+   end
+  end
+  runs.tick=(runs.tick or 0)+1
+  local i,slotIndex=1,1
+  while i<=n do
+   local ch,active=list[i],motion[i]
+   local buffer,count,tris=ch.instances,ch.instanceCount,ch.tris
+   local slot=runs[slotIndex]
+   if slot and ch.template and ch.kind~='floor' then
+    local last=i
+    while last<n and list[last+1].template==ch.template and motion[last+1]==active do last=last+1 end
+    if last>i then
+     local stream,total=submitRun(runs,slotIndex,list,i,last)
+     if stream then
+      buffer,count,tris=stream,total,ch.template.tris*total
+      i=last;slotIndex=slotIndex+1
+     end
+    end
+   end
+   i=i+1
    local floor=ch.kind=='floor';local shader=floor and opaque or cutout
    if current~=shader then g.setShader(shader);current=shader end
    local state=configured[shader]
@@ -247,12 +418,10 @@ function R:_drawState(scene,env,planes,visible,opaque,cutout,counters)
    local tex=mesh:getTexture()
    if state.tex~=tex then S.texSize(shader,tex);state.tex=tex end
    if not floor then
-    u=u or self.motion:uniforms()
-    local active=Deform.affects(u,x0,ch.y0,z0,x1,ch.y1,z1)
     if active then
      if state.dRec~=rec then Deform.send(shader,u,rec.ox,rec.oz,true);state.dRec=rec;state.on=1
      elseif state.on~=1 then shader:send("u_grassOn",1);state.on=1 end
-     counters.motionTris=(counters.motionTris or 0)+ch.tris
+     counters.motionTris=(counters.motionTris or 0)+tris
     elseif state.on~=2 then
      shader:send("u_grassOn",2);state.on=2
     end
@@ -261,16 +430,17 @@ function R:_drawState(scene,env,planes,visible,opaque,cutout,counters)
    end
    if ch.template then
     local t=ch.template
-    if t.bound~=ch.instances then
-     mesh:attachAttribute('VertexGrassOffset',ch.instances,'perinstance')
+    if t.bound~=buffer then
+     mesh:attachAttribute('VertexGrassOffset',buffer,'perinstance')
      nb=nb+1;bound[nb]=t
-     t.bound=ch.instances
+     t.bound=buffer
     end
-    g.drawInstanced(mesh,ch.instanceCount)
+    g.drawInstanced(mesh,count)
    else g.draw(mesh) end
-   counters.calls=counters.calls+1;counters.tris=counters.tris+ch.tris
+   counters.calls=counters.calls+1;counters.tris=counters.tris+tris
   end
- end end
+  if runs==single then for k=1,n do list[k]=nil end end
+ end
  for i=1,nb do
   local t=bound[i];bound[i]=nil
   if t.bound~=nil then t.mesh:detachAttribute('VertexGrassOffset');t.bound=nil end
@@ -332,10 +502,19 @@ function R:draw(scene,env,planes,visible,opaque,cutout,counters)
 end
 function R:adopt(rec,tmp)
  self:releaseRecord(rec)
+ rec.grassRuns=tmp.grassRuns;tmp.grassRuns=nil
  rec.retroChunks=tmp.retroChunks;rec.retroShape=tmp.retroShape;rec.retroOwner=self
  tmp.retroChunks=nil;tmp.retroOwner=nil;self.records[tmp]=nil;self.records[rec]=true
 end
 function R:releaseRecord(rec)
+ if rec.grassRuns then
+  for _,slot in ipairs(rec.grassRuns) do
+   local t=slot.template
+   if t and t.bound==slot.stream then t.mesh:detachAttribute('VertexGrassOffset');t.bound=nil end
+   slot.stream:release()
+  end
+  rec.grassRuns=nil
+ end
  for _,c in ipairs(rec.retroChunks or {}) do
   if c.template and c.template.bound==c.instances and c.instances then
    c.template.mesh:detachAttribute('VertexGrassOffset');c.template.bound=nil

@@ -370,14 +370,25 @@ function Camera:eyeView(pose, pitch)
   if not pose and self.room and self.mode == "first" and not self.seat then pos = { px, 0, pz } end
   local q = pose and pose.quat or { 0, 0, 0, 1 }
   local R = Mat4.fromQuat(q[1], q[2], q[3], q[4])
-  return Mat4.chain(
-    Mat4.transpose(R),
-    Mat4.translate(-pos[1], -pos[2], -pos[3]),
-    pitch and Mat4.rotX(-pitch) or Mat4.identity(),
-    Mat4.translate(px, py, pz),
-    Mat4.scale(m),
-    Mat4.rotY(-self.yaw),
-    Mat4.translate(-ax, -ay, -az))
+  -- The rig maps the world to tracking space for either eye. Key it on
+  -- the resolved values so a tablet, battle seat, or recenter can change
+  -- the rig even between two draws in the same frame.
+  local rig = self._eyeViewRig
+  if not rig then rig = {}; self._eyeViewRig = rig end
+  if rig.ax ~= ax or rig.ay ~= ay or rig.az ~= az
+      or rig.px ~= px or rig.py ~= py or rig.pz ~= pz
+      or rig.scale ~= m or rig.yaw ~= self.yaw or rig.pitch ~= pitch then
+    rig.matrix = Mat4.chain(
+      pitch and Mat4.rotX(-pitch) or Mat4.identity(),
+      Mat4.translate(px, py, pz), Mat4.scale(m),
+      Mat4.rotY(-self.yaw), Mat4.translate(-ax, -ay, -az))
+    rig.ax, rig.ay, rig.az = ax, ay, az
+    rig.px, rig.py, rig.pz = px, py, pz
+    rig.scale, rig.yaw, rig.pitch = m, self.yaw, pitch
+  end
+  local localView = Mat4.transpose(R)
+  Mat4.placeInto(localView, localView, -pos[1], -pos[2], -pos[3], 1)
+  return Mat4.mul(localView, rig.matrix)
 end
 
 -- Full view-projection for one eye. `canvas` = true flips clip Y for
@@ -400,10 +411,9 @@ function Camera:eyeWorld(pose, pitch)
   local ax, ay, az, px, py, pz, m = self:rig()
   local pos = pose and pose.pos or { 0, 0, 0 }
   if not pose and self.room and self.mode == "first" and not self.seat then pos = { px, 0, pz } end
-  local rx, ry, rz = Mat4.transformDir(Mat4.rotY(self.yaw),
-    (pos[1] - px) / m, (pos[2] - py) / m, (pos[3] - pz) / m)
-  local _ = pitch
-  return ax + rx, ay + ry, az + rz
+  local x, y, z = (pos[1] - px) / m, (pos[2] - py) / m, (pos[3] - pz) / m
+  local c, s = math.cos(self.yaw), math.sin(self.yaw)
+  return ax + (c*x + s*z), ay + y, az + (-s*x + c*z)
 end
 
 -- Desktop mono camera pitch per mode.

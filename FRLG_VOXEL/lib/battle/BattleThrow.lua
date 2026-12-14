@@ -36,6 +36,9 @@ function BattleThrow.new(opts)
     contacts = 0, accepted = 0, refused = 0, lastRefusal = nil }, BattleThrow)
   self.seam = {
     active = function(game) return self:active(game) end,
+    context = function() return self.catch and self.catch:context() or nil end,
+    safariSession = function() return self.catch and self.catch:safariSession() or nil end,
+    ready = function() return self:active() and self.catch and self.catch:window() or false end,
     targets = function(scale) return self:targets(scale) end,
     contact = function(hit, ballKey) return self:contact(hit, ballKey) end,
     -- battle-ui (2026-10-01): the user's own catch presentation (FRLG_CATCH BattleCaptureFX)
@@ -257,6 +260,16 @@ function BattleThrow:contact(hit, ballKey)
   if e.battleSlot % 2 == 0 then return refuse("your own Pokemon") end
   if not self:active() then return refuse("no 3D battle") end
   if not self.catch then return refuse("no catch seam") end
+  if ballKey == "SAFARI_BAIT" or ballKey == "SAFARI_ROCK" then
+    if type(self.catch.safariAction) ~= "function" then return refuse("no Safari action seam") end
+    local action = ballKey == "SAFARI_BAIT" and "bait" or "rock"
+    local ok, done, info = pcall(self.catch.safariAction, self.catch, action)
+    if not ok then return refuse("error: " .. tostring(done)) end
+    if not done then return refuse(tostring(info)) end
+    self.accepted = self.accepted + 1
+    self.lastThrow = { ball = ballKey, info = info }
+    return true
+  end
   local id = self:itemId(ballKey)
   if ballKey == "SAFARI_BALL" then id = nil end -- the Safari command takes no item id
   if not id and ballKey ~= "SAFARI_BALL" then return refuse("unknown ball " .. tostring(ballKey)) end

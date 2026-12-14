@@ -1,3 +1,4 @@
+if jit and jit.on then pcall(jit.on) end
 -- Dedicated CPU thread. No love.graphics/window/OpenXR, no scene or world-cache writer.
 -- Initial args: input channel, result channel, cancellation channel, owned token.
 require('love.data');require('love.timer');require('love.filesystem');require('love.thread');require('love.image');require('love.system')

@@ -42,9 +42,20 @@ end
 
 local MAX_CONSECUTIVE_ERRORS = 3
 
-local function guarded(self, phase, fn, ...)
+local function guarded(self, phase, fn, eye, env)
   if self.disabled[phase] then return end
-  local ok, err = pcall(fn, ...)
+  local hl = self.hostLib
+  if not (hl and eye and eye.vp and eye.pos) then return end
+  -- Both eyes share the clock used to light this frame. Time queries outside
+  -- these callbacks (including input and settings) still read live providers.
+  local clock = hl._renderClock
+  local oldHour, oldSource
+  if clock then
+    oldHour, oldSource = clock.hour, clock.source
+    clock.hour, clock.source = eye.weatherHour, eye.weatherClockSource
+  end
+  local ok, err = pcall(fn, hl, eye, env)
+  if clock then clock.hour, clock.source = oldHour, oldSource end
   if ok then
     self.failCounts[phase] = 0
   else
@@ -60,25 +71,25 @@ end
 -- eye = { vp (cells, row-major 16), pos = {x,y,z} (cells) } -- the same
 -- shape View.lua's renderBody already builds for the vrHost layer slot.
 -- env = { focus = {x,y,z} cells|nil } (defaults to eye.pos).
+local function drawSky(hl, eye, env)
+  hl._setEye(eye.vp, eye.pos, env and env.focus)
+  local V3 = hl._modules.Voxel3D
+  if type(V3.questCelestialBeforeClouds) == "function" then V3.questCelestialBeforeClouds() end
+  if type(V3.afterCelestial) == "function" then V3.afterCelestial() end
+end
+
 function WeatherHost:sky(eye, env)
-  local hl = self.hostLib
-  if not (hl and eye and eye.vp and eye.pos) then return end
-  guarded(self, "sky", function()
-    hl._setEye(eye.vp, eye.pos, env and env.focus)
-    local V3 = hl._modules.Voxel3D
-    if type(V3.questCelestialBeforeClouds) == "function" then V3.questCelestialBeforeClouds() end
-    if type(V3.afterCelestial) == "function" then V3.afterCelestial() end
-  end)
+  guarded(self, "sky", drawSky, eye, env)
+end
+
+local function drawLate(hl, eye, env)
+  hl._setEye(eye.vp, eye.pos, env and env.focus)
+  local V3 = hl._modules.Voxel3D
+  if type(V3.endScene) == "function" then V3.endScene() end
 end
 
 function WeatherHost:late(eye, env)
-  local hl = self.hostLib
-  if not (hl and eye and eye.vp and eye.pos) then return end
-  guarded(self, "late", function()
-    hl._setEye(eye.vp, eye.pos, env and env.focus)
-    local V3 = hl._modules.Voxel3D
-    if type(V3.endScene) == "function" then V3.endScene() end
-  end)
+  guarded(self, "late", drawLate, eye, env)
 end
 
 -- Lab 60 (fixes60 item 2): build the weather cloud deck, its density image, mesh and shader ahead of

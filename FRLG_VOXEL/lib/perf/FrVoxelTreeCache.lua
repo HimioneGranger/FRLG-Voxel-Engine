@@ -46,23 +46,42 @@ local function dimensions(s)
  need(finite(s.radius)and s.radius>0 and s.radius<=4096,'radius')
  need(finite(s.height)and s.height>0 and s.height<=4096,'height')
 end
-function M.validate(out,pair,tick)
+local function validate(out,pair,tick,decodedStreams)
  tick=tick or function()end;keys(out,TOP);name(out.pair);need(out.pair==pair,'atlas pair')
  local names=stampList(out);local total=0
  for _,k in ipairs(names)do
   local s=out.stamps[k];keys(s,STAMP);dimensions(s);local count=0
   for _,layer in ipairs{'under','over'}do
-   local n=dense(s[layer],M.MAX_VERTICES);need(n%3==0,'triangle stream');count=count+n
+   local list=s[layer]
+   local n
+   if decodedStreams then
+    -- restore creates each dense list itself and keeps it private until validated.
+    n=#list;need(n<=M.MAX_VERTICES,'array limit')
+   else
+    n=dense(list,M.MAX_VERTICES)
+   end
+   need(n%3==0,'triangle stream');count=count+n
    total=total+n;need(total<=M.MAX_VERTICES,'vertex budget')
-   for i,v in ipairs(s[layer])do
-    need(dense(v,13)==13,'vertex width')
-    for j=1,13 do need(finite(v[j])and math.abs(v[j])<=1048576,'vertex number')end
-    if i%M.SEGMENT_VERTICES==0 then tick()end
+   if decodedStreams then
+    -- Keep the cancellation opportunities and error order of the public validator.
+    local firstBad=decodedStreams[list]
+    local validCount=firstBad and firstBad-1 or n
+    for i=M.SEGMENT_VERTICES,validCount,M.SEGMENT_VERTICES do tick() end
+    need(not firstBad,'vertex number')
+   else
+    for i,v in ipairs(list)do
+     need(dense(v,13)==13,'vertex width')
+     for j=1,13 do need(finite(v[j])and math.abs(v[j])<=1048576,'vertex number')end
+     if i%M.SEGMENT_VERTICES==0 then tick()end
+    end
    end
   end
   need(count==s.tris*3,'triangle total')
  end
  placements(out,out.stamps,tick);return total
+end
+function M.validate(out,pair,tick)
+ return validate(out,pair,tick,nil)
 end
 local function copyTrees(trees)
  local out={};for i,t in ipairs(trees)do out[i]={x=t.x,y=t.y,z=t.z,near=t.near,far=t.far}end;return out
@@ -104,22 +123,40 @@ function M.validateStored(out,pair,parts,tick)
  end
  placements(out,out.stamps,tick);return total
 end
-function M.restore(stored,pair,parts,readBlob,tick)
+function M.restore(stored,pair,parts,readBlob,tick,wantSource)
  tick=tick or function()end;M.validateStored(stored,pair,parts,tick)
  local out={pair=stored.pair,stamps={},trees=copyTrees(stored.trees)}
+ local decodedStreams={}
+ local sourceRows=wantSource and {}
  for _,k in ipairs(stampList(stored))do
   local d=stored.stamps[k];local s={tris=d.tris,radius=d.radius,height=d.height};out.stamps[k]=s
+  local layers=sourceRows and wantSource(pair,k) and {}
+  if layers then sourceRows[k]=layers end
   for _,layer in ipairs{'under','over'}do
    local list={};s[layer]=list
+   local segments=layers and {};if segments then layers[layer]=segments end
    for _,ref in ipairs(d[layer].refs)do
     local bytes=readBlob(ref);need(type(bytes)=='string'and #bytes==ref.len,'blob bytes')
+    if segments then segments[#segments+1]=bytes end
     for pos=1,#bytes,M.STRIDE do
-     local v={love.data.unpack(FORMAT,bytes,pos)};v[14]=nil;list[#list+1]=v
+     -- The fixed unpack format produces thirteen doubles and the next byte position.
+     local vertex={love.data.unpack(FORMAT,bytes,pos)}
+     vertex[14]=nil
+     local index=#list+1
+     list[index]=vertex
+     for j=1,13 do
+      local value=vertex[j]
+      if not (value>=-1048576 and value<=1048576) then
+       -- Both comparisons are false for NaN. Defer reporting until after reads.
+       decodedStreams[list]=decodedStreams[list] or index
+       break
+      end
+     end
     end
     tick()
    end
   end
  end
- M.validate(out,pair,tick);return out
+ validate(out,pair,tick,decodedStreams);return out,sourceRows
 end
 return M
