@@ -1,7 +1,7 @@
 -- Static native-art small shrubs. Separate from trees and unapproved coarse LODs.
 local V=...
 local Data=V.require('mesh/FrlgCompiledShrubData')
-local M={VERSION='frlg-compiled-shrub/4-native-runs'}
+local M={VERSION='frlg-compiled-shrub/5-rounded-base'}
 -- Generated29pixel ground-only cleanup. Original75background pixels remain.
 -- Donors are nearest visible original ground witnesses, not newly painted colors.
 local groundRemap={[128]=112,[144]=112,[160]=112,[176]=224,[192]=224,[194]=193,[207]=224,[208]=224,[211]=210,[222]=239,[223]=224,[228]=227,[229]=245,[230]=245,[231]=245,[232]=245,[233]=245,[234]=253,[235]=253,[236]=253,[237]=253,[238]=239,[246]=245,[247]=245,[248]=245,[249]=245,[250]=253,[251]=253,[252]=253}
@@ -52,7 +52,7 @@ function M.bind(input)
   if not take(48,6)then return {}end
   return group
  end
- -- The accepted 14x14 crown stays fixed. Cache lighting normals and
+ -- Keep the imported crown normals. Cache local positions and
  -- losslessly coalesce ground swatches for each original tile variant.
  local function swatches(v)
   if v.swatches then return v.swatches end
@@ -108,9 +108,7 @@ function M.bind(input)
    for _,q in ipairs(Data.vertices)do
     -- Ground seals the contact plane. Retain every raised underside.
     if not (q[2]==0 and q[7]==-1)then
-     local x,y,z=q[6]+q[1]*.092,q[7]+(q[2]-4.5)*.139,q[8]+q[3]*.092
-     local len=math.sqrt(x*x+y*y+z*z)
-     out[#out+1]={q[1]/16,q[2]/16,q[3]/16,q[4],q[5],x/len,y/len,z/len}
+     out[#out+1]={q[1]/16,q[2]/16,q[3]/16,q[4],q[5],q[6],q[7],q[8]}
     end
    end
    Data.litCrown=out

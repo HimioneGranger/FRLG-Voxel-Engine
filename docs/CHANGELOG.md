@@ -1,3 +1,13 @@
+## Beta 0.9.1 · build 3347
+
+- Round shrubs curve inward at the base across 18 maps. The Safari Zone uses the new bush shape at its original one-tile height in all four areas.
+- The existing hedge runs, pond trees and open gate paths are preserved.
+- Thanks to [flixtkc](https://github.com/flixtkc/FRLG-Voxel-Engine/commit/2d3f3e1940ec1968c8e4ea8d1bda505776c3c362) for the round shrub and Safari bush models.
+
+Desktop checks covered 203 round shrubs and 133 Safari bushes. The full-detail Safari mesh has more triangles than in 3346. Quest performance testing is pending.
+
+Install the FRLG_VOXEL folder from the ZIP in a compatible Gen 3 host's mods directory. Keep your existing game data. The renderer will refresh affected map caches. The Quest APK and weather mod are distributed separately.
+
 ## Beta 0.9.1 · build 3346
 
 - Forests use new tree meshes and share more geometry between trees. The Safari Zone gets its own canopy, pond edges and distant scenery.

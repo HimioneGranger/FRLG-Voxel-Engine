@@ -4,6 +4,7 @@ local V=...
 local M={}
 local kinds={
   ['island conifer@2@0.0610']={'Conifer','0.0610',612,132,.488},
+  ['safari-round@1']={'Safari','nativeBush',1010,100,.5},
   ['safari-log-tree@1']={'Safari','small',1124,130,.5},
   ['safari-broadleaf@2']={'Crown','large',3628,1302,3.5},
   ['general tree@2@0.0622']={'General','0.0622',1944,498,224/225},
@@ -90,24 +91,33 @@ local function prepare(owner,format,input,buckets)
     if name=='Conifer' then name='General' elseif name=='Crown' then name='Safari' end
     if family and family~=name then return end
     family=name
-    local id=input.pair..':'..key
-    local entry=entries[id]
-    if not entry or entry.source~=ts then
-      -- An outgoing scene can still hold the previous atlas during a transition.
-      if entry then
-        if entry.users==0 then free(owner,entry)
-        else entry.retired=true;entries[entry]=entry end
+    if kind[2]=='nativeBush' then
+      -- Borrow the indexed template and live atlas. Their lifetime stays with
+      -- the template cache and tileset. No extra mesh or per-eye rebuild.
+      if not b.near.layers.under or b.near.layers.over then return end
+      b.nearGroup.medium={mesh=b.near.layers.under,texture=ts.image,tris=b.near.tris}
+      b.stable=true
+      b.nearGroup.stable=true
+    else
+      local id=input.pair..':'..key
+      local entry=entries[id]
+      if not entry or entry.source~=ts then
+        -- An outgoing scene can still hold the previous atlas during a transition.
+        if entry then
+          if entry.users==0 then free(owner,entry)
+          else entry.retired=true;entries[entry]=entry end
+        end
+        entry={near={},far={},source=ts,users=0}
+        entries[id]=entry
+        create(entry,format,ts,kind)
       end
-      entry={near={},far={},source=ts,users=0}
-      entries[id]=entry
-      create(entry,format,ts,kind)
+      if not entry.ready then return end
+      b.nearGroup.medium,b.farGroup.medium=entry.near,entry.far.mesh and entry.far or entry.near
+      batches[entry]=true
+      b.farGroup.islandFar=kind[1]=='Conifer'
+      b.stable=not entry.far.mesh
+      b.nearGroup.stable=b.stable
     end
-    if not entry.ready then return end
-    b.nearGroup.medium,b.farGroup.medium=entry.near,entry.far.mesh and entry.far or entry.near
-    batches[entry]=true
-    b.farGroup.islandFar=kind[1]=='Conifer'
-    b.stable=not entry.far.mesh
-    b.nearGroup.stable=b.stable
   end
   for entry in pairs(batches)do entry.users=entry.users+1 end
   return {batches=batches,source=ts,family=family,tex=ts.image,over=ts.overImage,underData=ts.imageData,overData=ts.overImageData}

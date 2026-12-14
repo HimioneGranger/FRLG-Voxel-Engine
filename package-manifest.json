@@ -948,13 +948,13 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgCompiledShrub.lua",
-      "bytes": 68931,
-      "sha256": "42dd4c3469d07b41c0cb52aa91f4ec1b66ac3a4cbdbc58d1729e166e28f373dc"
+      "bytes": 68817,
+      "sha256": "6bef941c42ba73fbb86ede0606d97079fd62507da294e67907b0382a1f2653fd"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgCompiledShrubData.lua",
-      "bytes": 118886,
-      "sha256": "ea24fb03a16280910540dc1130b9b589fe4456e17d3858f3ebb8c70f76b544b1"
+      "bytes": 124346,
+      "sha256": "33a1406397c8f053ff7d53ea81e5b546dbf2f7677a21e289da4808516694b74c"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgCompiledTree.lua",
@@ -1028,8 +1028,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/FrlgVoxelTree.lua",
-      "bytes": 79848,
-      "sha256": "388830d42e0baacdd5a2d948adc49deaa5783e90052e61aceb116308674906d5"
+      "bytes": 84740,
+      "sha256": "c7bad6f24158eada9cd605e554c401989dcabfe096b1647a5705fc772686bb0c"
     },
     {
       "path": "FRLG_VOXEL/lib/mesh/LaboratoryProfiles.lua",
@@ -2424,7 +2424,7 @@
     {
       "path": "FRLG_VOXEL/lib/perf/FrStreamWorker.lua",
       "bytes": 26097,
-      "sha256": "1bf3ba1a1e3c170df2dcbedaec6a9b9e152be68dca4917ad9c96ea4ba0625d36"
+      "sha256": "20db54675c24c5b649f423d05e63b83ee3faeea25c41abbb6c4f6d8df2efda0c"
     },
     {
       "path": "FRLG_VOXEL/lib/perf/FrVoxelTreeCache.lua",
@@ -2658,8 +2658,8 @@
     },
     {
       "path": "FRLG_VOXEL/lib/render/FrlgLandscapeDetail.lua",
-      "bytes": 5091,
-      "sha256": "8c7548e3ed181cce3e5f43a1dd8776a5213b2d6c68f0598b56e4e2a96bb0944a"
+      "bytes": 5597,
+      "sha256": "ed043bc73fb42668118a4575526bad8ba0cfd61cc213d8d002c1378289044195"
     },
     {
       "path": "FRLG_VOXEL/lib/render/FrlgSafariTreePatches.lua",
@@ -2868,8 +2868,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 6425,
-      "sha256": "c9f381b24eb0e038c26550cd3df88e37e6a1abfc0ef81b08ac23dc24729d128c"
+      "bytes": 7222,
+      "sha256": "90567411e3e451114f0d055b8f107e979e96a026cf3400b92c8861a1e45b9925"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -2878,8 +2878,8 @@
     },
     {
       "path": "docs/CHANGELOG.md",
-      "bytes": 11355,
-      "sha256": "dea4d910e30bcc986653e8ba605f21168d58d3afa8180669f0c6e4fcb4c327d2"
+      "bytes": 12152,
+      "sha256": "16a4f92ac08af6764bc60dc218b27e5dcb337013db3621ace2efac096b384307"
     },
     {
       "path": "docs/CONSUMER_UPDATES.md",
