@@ -81,20 +81,21 @@ Camera.TURN_DEFAULT = "snap"
 Camera.SNAP_DEG_MIN, Camera.SNAP_DEG_MAX, Camera.SNAP_DEG_DEFAULT = 15, 90, 30
 Camera.TURN_SPEED_DEFAULT = 90   -- degrees per second at full stick
 Camera.TURN_SPEED_MIN, Camera.TURN_SPEED_MAX = 30, 180
-
 local FACING_YAW = { up = 0, right = -math.pi / 2, down = math.pi, left = math.pi / 2 }
 Camera.FACING_YAW = FACING_YAW
-Camera.MODES = { "first", "third", "overview" }
-
+-- Keep the rig family stable for the VR host, draw passes and battle seats.
+Camera.MODES = { "first", "third", "overview", "classic", "close" }
+local FAMILY = {first="first", third="third", overview="overview", classic="overview", close="third"}
+Camera.CLASSIC_PITCH, Camera.CLASSIC_DIST, Camera.CLASSIC_FOV = math.rad(56), 21.5, math.rad(22)
+Camera.CLOSE_BACK, Camera.CLOSE_UP = 2.15, 1.85
 local function wrapPi(a)
   return (a + math.pi) % (2 * math.pi) - math.pi
 end
 Camera.wrapPi = wrapPi
-
 function Camera.new(opts)
   opts = opts or {}
-  return setmetatable({
-    mode = opts.mode or "first",     -- "first" | "third" | "overview"
+  local self = setmetatable({
+    mode = "first", preset = "first",
     follow = opts.follow ~= false,   -- world yaw follows the game facing
     vr = opts.vr == true,            -- rig for a headset (diorama overview)
     x = nil, y = nil, z = nil, yaw = 0,
@@ -103,8 +104,12 @@ function Camera.new(opts)
     turnStyle = Camera.TURN_DEFAULT, turnSpeed = Camera.TURN_SPEED_DEFAULT,
     snapDeg = Camera.SNAP_DEG_DEFAULT,
   }, Camera):setOverview(opts.angle, opts.zoom):setTurn(opts.turnStyle, opts.turnSpeed, opts.snapDeg)
+  self:setThird(opts.thirdBack, opts.thirdUp)
+  self:setClassic(opts.classicZoom)
+  self.firstZoom=tonumber(opts.firstZoom) or 100
+  self:setMode(opts.mode)
+  return self
 end
-
 local function clampNum(v, lo, hi, def)
   v = tonumber(v)
   if v == nil or v ~= v then return def end
@@ -118,27 +123,174 @@ function Camera:setOverview(angle, zoom)
   if zoom ~= nil then self.zoom = clampNum(zoom, Camera.ZOOM_MIN, Camera.ZOOM_MAX, Camera.ZOOM_DEFAULT) end
   return self
 end
-
+-- Desktop sliders are relative to each trailing rig. No changes to tracked
+-- head motion, the battle seat, or the user's separate 3/4 view settings.
+function Camera:setThird(back, up)
+  self.thirdBack = clampNum(back, 70, 220, self.thirdBack or 100)
+  self.thirdUp = clampNum(up, 70, 150, self.thirdUp or 100)
+  return self
+end
+function Camera:setClassic(zoom)
+  self.classicZoom = clampNum(zoom, 80, 180, self.classicZoom or 100)
+  return self
+end
+-- A desktop-only boom. Build a sparse local obstruction grid from the same
+-- projected roots and native height columns as the resident scene. Never add
+-- these columns to collision, change player coordinates or retain old maps.
+local blockers = setmetatable({}, {__mode="k"})
+local function obstacleGrid(rec)
+  local occ=rec.occluders
+  if not occ then return end
+  local grid=blockers[occ]
+  if grid then return grid end
+  grid={}
+  local function rect(x,z,X,Z,h)
+    if not (x and z and X and Z and h) then return end
+    for row=math.max(0,math.floor(z)),math.min(rec.h-1,math.ceil(Z)-1) do
+      for col=math.max(0,math.floor(x)),math.min(rec.w-1,math.ceil(X)-1) do
+        local n=row*rec.w+col+1
+        grid[n]=math.max(grid[n] or -math.huge,h)
+      end
+    end
+  end
+  for _,t in ipairs(occ.trees or {}) do
+    local r=t.r or .5
+    rect(t.x-r,t.z-r,t.x+r,t.z+r,t.y1)
+  end
+  for _,b in ipairs(occ.buildings or {}) do
+    local e=b.eave or {}
+    rect(e.x0 or b.minX,e.z0 or b.minY,e.x1 or b.maxX+1,e.z1 or b.maxY+1,(b.wallTopY or (b.groundY or 0)+2)+.25)
+  end
+  for _,b in ipairs(occ.blocks or {}) do
+    rect(b.minX,b.minY,b.maxX+1,b.maxY+1,(b.groundY or 0)+(b.maxRows or 2)+1)
+  end
+  blockers[occ]=grid
+  return grid
+end
+-- FireRed retains connected maps by placement and samples native walking
+-- heights separately from the world-space meshes in caves.
+local function ceilingAt(scene,x,z)
+  local h=scene:heightAt(x,z)
+  if scene.worldToNative then x,z=scene:worldToNative(x,z) end
+  for _,p in ipairs(scene.placed) do
+    local rec=not p.border and scene.cache[p.key]
+    if rec and not rec.failed and not rec.empty then
+      local X,Z=math.floor(x-p.ox),math.floor(z-p.oy)
+      if X>=0 and Z>=0 and X<rec.w and Z<rec.h then
+        local grid=obstacleGrid(rec)
+        local idx=Z*rec.w+X+1
+        local top=grid and grid[idx]
+        local rail=rec.occluders and rec.occluders.throwTops and rec.occluders.throwTops[idx]
+        return math.max(h or -math.huge,top or -math.huge,rail or -math.huge)
+      end
+    end
+  end
+end
+-- Intersect the sight line with the actual local divider faces. Do this
+-- once per camera update, independently of native collision or throw data.
+local function interiorLimit(scene,c,sx,sz,back,up,limit)
+  local rec=scene.cache[scene.rootId]
+  local a=rec and rec.occluders and rec.occluders.interiorPlanes
+  if not a then return limit end
+  local x,z=c.x-(rec.ox or 0),c.z-(rec.oz or 0)
+  for i=1,#a,6 do
+    local x0,x1,z0,z1=a[i],a[i+1],a[i+2],a[i+3]
+    local d
+    if x0==x1 and math.abs(sx)>.00001 then
+      local t=(x0-x)/sx
+      if z+sz*t>=z0-.06 and z+sz*t<=z1+.06 then d=t end
+    elseif z0==z1 and math.abs(sz)>.00001 then
+      local t=(z0-z)/sz
+      if x+sx*t>=x0-.06 and x+sx*t<=x1+.06 then d=t end
+    end
+    if d and d>0 and d<limit+.18 then
+      local fraction=math.min(1,d/back)
+      local y=c.y+.72+(up-.72)*fraction
+      if y+.33>=a[i+4] and y-.1<=a[i+5] then limit=d-.18 end
+    end
+  end
+  return limit
+end
+function Camera:clearBoom(scene, dt)
+  local prev = self.boom
+  self.boom = nil
+  if self.vr or self.seat or self.mode ~= "third" or not self.x then return end
+  local back, up = self:thirdOffset()
+  local sx, sz = math.sin(self.yaw), math.cos(self.yaw)
+  local limit = back
+  for n=1,math.ceil(back*5) do
+    local d = math.min(back,n*.2)
+    local h=ceilingAt(scene,self.x+sx*d,self.z+sz*d)
+    if not h then limit=d-.25;break end
+    if h and h > self.y + .23 + (up-.35)*d/back then
+      limit = d-.25
+      break
+    end
+  end
+  -- Enter clearance immediately, then ease out without changing the slider.
+  -- Leave space for projecting eaves when standing right beside a wall.
+  limit = math.max(.14,interiorLimit(scene,self,sx,sz,back,up,limit))
+  if prev and prev < limit then
+    limit = limit - (limit-prev)*math.exp(-10*math.max(0,dt or 0))
+  end
+  if limit < back-.005 then self.boom = limit end
+end
+-- Desktop mouse orbit moves the eye around the trainer, so clearance
+-- tests, terrain and character framing all see the same camera position.
+local function elevation(back,up)
+  return math.atan2(up-.78,back)
+end
+function Camera:orbit(dy)
+  if self.seat or self.vr then return end
+  if self.mode=="third" then
+    local b,u=Camera.THIRD_BACK,Camera.THIRD_UP
+    if self.preset=="close" then b,u=Camera.CLOSE_BACK,Camera.CLOSE_UP end
+    local base=elevation(b*self.thirdBack/100,u*self.thirdUp/100)
+    if not self.orbitAngle then
+      local back,up=self:thirdOffset()
+      self.orbitFraming=math.min(.15,math.max(-.24,self:monoPitch()+elevation(back,up)))
+    end
+    self.orbitAngle=clampNum((self.orbitAngle or base)+dy,.04,1.25,base)
+  elseif self.mode=="overview" then
+    self.orbitAngle=clampNum(self:overviewPitch()+dy,.48,1.21,.79)
+  end
+end
+function Camera:thirdOffset()
+  local b, u = Camera.THIRD_BACK, Camera.THIRD_UP
+  if self.preset == "close" then b, u = Camera.CLOSE_BACK, Camera.CLOSE_UP end
+  if self.vr then return b, u end
+  local back, up = b * (self.thirdBack / 100), u * (self.thirdUp / 100)
+  if self.orbitAngle and not self.seat then
+    local radius=math.sqrt(back*back+(up-.78)^2)
+    back,up=radius*math.cos(self.orbitAngle),.78+radius*math.sin(self.orbitAngle)
+  end
+  if self.boom and self.boom < back then
+    local contraction = 1 - self.boom / back
+    local lift = math.min(1, 3*contraction) * math.max(0, 1.9 + .52*contraction - up)
+    return self.boom, up + lift
+  end
+  return back, up
+end
 function Camera:overviewPitch()
+  if self.orbitAngle and not self.vr and not self.seat then return self.orbitAngle end
+  if self.preset == "classic" then return Camera.CLASSIC_PITCH end
   return math.rad(self.angle or Camera.ANGLE_DEFAULT)
 end
-
 -- Desktop: cells from the trainer; the zoom brings the eye closer.
 function Camera:overviewDist()
+  if self.preset == "classic" then return Camera.CLASSIC_DIST end
   return Camera.OVERVIEW_DIST * 100 / (self.zoom or Camera.ZOOM_DEFAULT)
 end
-
 -- Quest diorama: the model's pivot (LOCAL metres) along the chosen angle and
 -- its scale (metres per cell) from the zoom.
 function Camera:dioramaPivot()
   local a, d = self:overviewPitch(), Camera.DIORAMA_DIST
   return 0, -d * math.sin(a), -d * math.cos(a)
 end
-
 function Camera:dioramaScale()
+  if self.preset == "classic" then return Camera.DIORAMA_M * 1.2 * self.classicZoom / 100 end
   return Camera.DIORAMA_M * (self.zoom or Camera.ZOOM_DEFAULT) / 100
 end
-
 -- Room-scale walking (FreeMove.roomFrame): nil = the old rig (pivot at the
 -- LOCAL origin). First person only; a battle seat or any other mode ignores it.
 -- Returns self.
@@ -154,20 +306,19 @@ end
 function Camera:turnYaw()
   return self.snapYaw
 end
-
 function Camera:reset()
+  self.boom = nil
   self.x, self.y, self.z = nil, nil, nil
   self.lastTx, self.lastTz = nil, nil
 end
-
 function Camera:setMode(mode)
-  if mode ~= "third" and mode ~= "overview" then mode = "first" end
-  self.mode = mode
+  if mode~=self.preset then self.orbitAngle=nil end
+  self.preset = FAMILY[mode] and mode or "first"
+  self.mode = FAMILY[self.preset]
   self:reset()
   -- the 3/4 view / table-top model is always north-up (review item 4)
-  if mode == "overview" then self.yaw = 0 end
+  if self.mode == "overview" then self.yaw = 0 end
 end
-
 -- Sprite cards: a 32 px trainer frame is 2 cells tall in the GBA art, but the
 -- art itself spans rows 11-30 (47 of the 16x32 FireRed sheets; 22 more start
 -- at row 12). Tour review R1: in first person an adult's visible art is
@@ -182,15 +333,14 @@ Camera.CARD_SCALE = {
   first = Camera.ADULT_ART_CELLS * 16 / Camera.ADULT_ART_PX, third = 0.8, overview = 1.0,
 }
 function Camera:cardScale()
+  if self.preset == "classic" and not self.vr and not self.seat then return 0.83 end
   return Camera.CARD_SCALE[self.mode] or 1.0
 end
-
 function Camera:nextMode()
   local i = 1
-  for k, m in ipairs(Camera.MODES) do if m == self.mode then i = k end end
+  for k, m in ipairs(Camera.MODES) do if m == self.preset then i = k end end
   self:setMode(Camera.MODES[i % #Camera.MODES + 1])
 end
-
 -- A seamless connection re-rooted the world: the old root now sits at
 -- (dx, dz) in the new root's frame.
 function Camera:shift(dx, dz)
@@ -265,7 +415,7 @@ end
 Camera.SNAP_JUMP = 1.5
 function Camera:update(dt, target)
   if self.seat then -- W6: a battle seat owns the rig; the trainer is not followed
-    self.yaw = self.seat.yaw or self.yaw
+    self.yaw = self.mouseYaw or self.seat.yaw or self.yaw
     return
   end
   dt = math.max(0, math.min(tonumber(dt) or 0, 0.1))
@@ -279,6 +429,7 @@ function Camera:update(dt, target)
     + math.abs(target.z - self.lastTz)) > Camera.SNAP_JUMP
   self.lastTx, self.lastTz = target.x, target.z
   if not self.x or jumped or math.abs(tx - self.x) + math.abs(tz - self.z) > 4 then
+    self.boom = nil
     self.x, self.y, self.z = tx, ty, tz
   else
     local ky = 1 - math.exp(-dt * 10)
@@ -297,8 +448,8 @@ function Camera:update(dt, target)
   end
   local want = self.snapYaw
   if self.mode == "overview" then
-    want = 0
-  elseif self.follow and self.mode == "first" then
+    want = (not self.vr and self.mouseYaw) or 0
+  elseif self.follow and (self.mode == "first" or (self.preset == "close" and not self.vr)) then
     want = wrapPi((FACING_YAW[target.facing] or 0) + self.snapYaw)
   end
   local d = wrapPi(want - self.yaw)
@@ -321,7 +472,8 @@ function Camera:rig()
   local m = Camera.METRES_PER_CELL
   if self.mode == "third" then
     local s, c = math.sin(self.yaw), math.cos(self.yaw)
-    return x + s * Camera.THIRD_BACK, y + Camera.THIRD_UP, z + c * Camera.THIRD_BACK,
+    local back, up = self:thirdOffset()
+    return x + s * back, y + up, z + c * back,
       0, 0, 0, m
   elseif self.mode == "overview" then
     if self.vr then
@@ -354,7 +506,7 @@ end
 function Camera:focusDistance()
   if self.seat then return tonumber(self.seat.focusDist) or 0 end -- W6
   if self.mode == "third" then
-    local b, u = Camera.THIRD_BACK, Camera.THIRD_UP
+    local b, u = self:thirdOffset()
     return math.sqrt(b * b + u * u) * Camera.METRES_PER_CELL
   elseif self.mode == "overview" then
     if self.vr then return 1.1 end
@@ -418,15 +570,30 @@ end
 
 -- Desktop mono camera pitch per mode.
 function Camera:monoPitch()
-  if self.seat then return tonumber(self.seat.pitch) or -0.2 end -- W6: look at the arena
   if self.mousePitch ~= nil and self.mode ~= "overview" then return self.mousePitch end
-  if self.mode == "third" then return -0.72 end
+  if self.seat then return tonumber(self.seat.pitch) or -0.2 end -- W6: look at the arena
+  if self.mode == "third" then
+    -- Keep feet at a stable screen height as the boom changes length.
+    local b, u = self:thirdOffset()
+    if self.orbitAngle and not self.vr then
+      return -elevation(b,u)+(self.orbitFraming or 0)
+    end
+    if self.preset == "close" then return -math.atan(u / b) + .30 end
+    if self.vr or (not self.boom and self.thirdBack == 100 and self.thirdUp == 100) then return -0.72 end
+    local pitch = math.atan(Camera.THIRD_UP / Camera.THIRD_BACK) - 0.72 - math.atan(u / b)
+    if self.boom then pitch = pitch + .25*(1-self.boom/(Camera.THIRD_BACK*self.thirdBack/100)) end
+    return pitch
+  end
   if self.mode == "overview" then return -self:overviewPitch() end
   return -0.12
 end
-
 function Camera:monoFovY()
+  if self.mode=="first" and not self.vr and not self.seat then
+    return 2*math.atan(math.tan(math.rad(35))*100/clampNum(self.firstZoom,70,180,100))
+  end
   if self.seat then return math.rad(70) end -- W6
+  if self.preset == "classic" then return 2 * math.atan(math.tan(Camera.CLASSIC_FOV / 2) * 100 / self.classicZoom) end
+  if self.preset == "close" then return math.rad(64) end
   if self.mode == "overview" then return Camera.OVERVIEW_FOV end
   return math.rad(70)
 end

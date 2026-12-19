@@ -33,7 +33,16 @@ local function guardNavigationSource(bridge)
     -- next native frame, instead of copying an older native position mirror.
     if nativeSourceFresh==false then
       if self.deviceMode == "watch" and retainedWatchWidget(self) then
-        return original(self, true)
+        -- FlatRate.before has just synchronized the live player position.
+        -- Only a retained, non-interactive HOME paint can use this mirror.
+        local _,frameTime=...
+        local id
+        if state.watchReady and not state.active and not state.candidate
+            and not state.presented and bound.bridge==self
+            and rawget(self,'_redrawBorrowedSurface')==bound.sourceGuardMethod then
+          id=self.watchWidgetId
+        end
+        return original(self, true, frameTime, id)
       end
       return
     end
@@ -95,7 +104,7 @@ end
 -- existing bridge has new content pending. Unknown state returns
 -- nil, preserving FlatRate's original full-rate visibility safety gate.
 -- Fixed diagnostic buckets; only reporting formats strings or allocates tables.
-M.NAVIGATION_REASON_KEYS = {'stateActive','stateCandidate','statePresented','watchNotReady','guardMissing','guardOwnership','bridgeMissing','bridgeUnavailable','deviceMode','presentation','widget','retainedWidget','freshWidgetDue','renderError','retry','touch','pressFollow','bindingActive','bindingScreen','bindingPage','runtimeType','dirtyType','overlayHidden','homeType','homeEditing','homeLibrary','homeHelp','motion','motionPending','lastScreen','startup','timerMissing','timerInvalid','hudShape','hudCall','overlayMissing','overlayCall','admitted','needed','idle'}
+M.NAVIGATION_REASON_KEYS = {'stateActive','stateCandidate','statePresented','watchNotReady','guardMissing','guardOwnership','bridgeMissing','bridgeUnavailable','deviceMode','presentation','widget','retainedWidget','freshWidgetDue','homeIndependent','renderError','retry','touch','pressFollow','bindingActive','bindingScreen','bindingPage','runtimeType','dirtyType','overlayHidden','homeType','homeEditing','homeLibrary','homeHelp','motion','motionPending','lastScreen','startup','timerMissing','timerInvalid','hudShape','hudCall','overlayMissing','overlayCall','admitted','needed','idle'}
 local contractCounts,sourceCounts={},{}
 for i=1,#M.NAVIGATION_REASON_KEYS do local k=M.NAVIGATION_REASON_KEYS[i];contractCounts[k]=0;sourceCounts[k]=0 end
 local function navigationResult(value,key,contractOnly)
@@ -166,11 +175,14 @@ function M.navigationMapNeeded(contractOnly)
   if not ok or type(now)~='number' or now~=now or not deadline or deadline~=deadline
       or math.abs(now)==math.huge or math.abs(deadline)==math.huge then return navigationResult(nil,'timerInvalid',contractOnly) end
   if retained then
-    -- Only reuse an already-published wrist surface while its native copy
-    -- deadline is safely in the future. Every elapsed or unknown deadline
-    -- and every binding transition still takes the game's normal draw path.
     local pending = dirty or b.refreshPending or b.overlayPending or b.pumpContentAsk
     if not contractOnly and (b.needsFreshWatchSource or (pending and now + 1/72 >= deadline)) then
+      -- A full Gear redraw reads game state and its own map atlas. Overlay-only
+      -- copies, unknown owners and a previously deferred copy stay conservative.
+      if not b.needsFreshWatchSource and (dirty or b.refreshPending or b.pumpContentAsk)
+          and type(b.canReplayHome)=='function' and b:canReplayHome(runtime,b.watchWidgetId) then
+        return navigationResult(false,'homeIndependent',contractOnly)
+      end
       return navigationResult(true,'freshWidgetDue',contractOnly)
     end
     return navigationResult(false,'retainedWidget',contractOnly)
@@ -329,7 +341,11 @@ local function wrapInteraction(interaction)
       local posed=M.touchModel(model)
       if posed~=model then left.model=posed;swapped=true end
     end
-    local ok,a=pcall(original,self,controls,hands,reservedHands,dt)
+    -- Inventory installs its hand reservations and tablet reader after Gear
+    -- may already be live. Preserve instance overrides and follow late class hooks.
+    local class=not rawOriginal and getmetatable(self)
+    local current=type(class)=='table' and class.__index==class and class.update or original
+    local ok,a=pcall(current,self,controls,hands,reservedHands,dt)
     if swapped then left.model=model end
     if not ok then error(a,0) end
     return a

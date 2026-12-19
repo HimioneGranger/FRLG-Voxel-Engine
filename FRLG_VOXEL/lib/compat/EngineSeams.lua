@@ -36,8 +36,7 @@ local function currentLayout()
   return nil
 end
 
-local function currentFamily()
-  local P = req("src.core.game3.profile")
+local function currentFamily(P)
   if P and type(P.family) == "function" then
     local ok, f = pcall(P.family)
     if ok then return f end
@@ -63,16 +62,22 @@ local function installE1(st, log)
 
   -- pokefirered/src/wild_encounter.c:464, as upstream gen1recomp fc7da4dd
   -- encounter_rules/frlg.lua rollSweetScent.
+  -- Keep only successful module references for this install. Read live
+  -- methods, session, area, family and roamer on every roll. The mod loader
+  -- permission shim used to run three times per attempt, even on a hot map.
+  local profileRef, roamerRef, runtimeRef
   local function frlg_roll(mapId, terrain)
     Encounters.ensureLoaded()
     local water = terrain == "water"
     local t = H.table_for(mapId)
     local area = water and H.normalize_area(t and t.water, 15)
       or H.normalize_area(t and (t.land or t.grass), nil)
-    local okR, Roamer = pcall(require, "src.core.game3.roamer")
-    if okR and Roamer and Roamer.tryEncounter then
-      local okRt, Runtime = pcall(require, "src.core.game3.runtime")
-      local session = okRt and Runtime and Runtime.getSession and Runtime.getSession()
+    roamerRef = roamerRef or req("src.core.game3.roamer")
+    local Roamer = roamerRef
+    if Roamer and Roamer.tryEncounter then
+      runtimeRef = runtimeRef or req("src.core.game3.runtime")
+      local Runtime = runtimeRef
+      local session = Runtime and Runtime.getSession and Runtime.getSession()
       local roamerEnc = Roamer.tryEncounter(session, mapId, water and "water" or "land")
       if roamerEnc then
         -- Legacy FRLG puts its saved PID on foe, while Wilds consumes the
@@ -164,7 +169,8 @@ local function installE1(st, log)
     local R = Encounters.rules()
     local native = R and R.rollSweetScent
     if type(native) == "function" then return native(mapId, terrain) end
-    local family = currentFamily()
+    profileRef = profileRef or req("src.core.game3.profile")
+    local family = currentFamily(profileRef)
     if family == "frlg" then return frlg_roll(mapId, terrain) end
     if family == "rse" and R and type(R.tryGenerate) == "function" and type(R.createWild) == "function" then
       return rse_roll(R, mapId, terrain)

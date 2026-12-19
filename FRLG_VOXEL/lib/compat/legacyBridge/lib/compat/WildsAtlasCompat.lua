@@ -465,6 +465,42 @@ local function wrapAtlas(s)
     s.atlasHooks[#s.atlasHooks+1]={name='takePacked',raw=nil,wrapper=takePacked}
     a.takePacked=takePacked
   end
+  local waiting={}
+  local function deferFoam(owner,path)
+    if S~=s or not s.on or owner~=s.wmod or not a.residentSourceRect
+      or not M.workerAvailable() or not path:match("^assets/pmd/foam%a+/") then return false end
+    local e=s.images[path]
+    if e and imageValid(e.image) then return false end
+    local file,x,y,w,h=a.residentSourceRect(owner,path)
+    if not file or not file:match("_%d+%.png$") then return false end
+    local t=now()
+    local untilAt=waiting[path]
+    if untilAt and t>=untilAt then waiting[path]=nil;return false end
+    local queued=M.submitRect(file,x,y,w,h,"swim3348")
+    if not queued then
+      if untilAt then
+        print("[Quest3348] foam ready "..path)
+        waiting[path]=nil
+      end
+      return false
+    end
+    if not untilAt then
+      waiting[path]=t+.35
+      print("[Quest3348] foam queued "..path)
+      -- Warm the matching other motion without forcing an index load.
+      local other,n=path:gsub("/foamidle/","/foamwalk/")
+      if n==0 then other=path:gsub("/foamwalk/","/foamidle/") end
+      if other~=path and M.pending()<8 then
+        local f,u,v,i,j=a.residentSourceRect(owner,other)
+        if f then M.submitRect(f,u,v,i,j,"swim3348") end
+      end
+    end
+    return true
+  end
+  if a.deferFoam==nil then
+    s.atlasHooks[#s.atlasHooks+1]={name='deferFoam',raw=nil,wrapper=deferFoam}
+    a.deferFoam=deferFoam
+  end
   local function image(owner,path,...)
     if S~=s or not s.on or owner~=s.wmod or type(path)~='string'then return raw(owner,path,...)end
     local e=s.images[path]

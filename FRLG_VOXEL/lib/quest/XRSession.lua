@@ -390,6 +390,7 @@ end
 -- Returns controls (plain table from XR.input) and views, or nil, status.
 function XRSession:frame(hooks)
   self.panelSubmitted = false
+  self.scanSubmitted = false
   if not self.started then return nil, self.state end
   local vr = self:handle()
   if not vr then return nil, "no-handle" end
@@ -445,8 +446,16 @@ function XRSession:frame(hooks)
       end
     end
   end
+  -- This projection is loading art. Keep controls, stats and world warmup
+  -- on their original panel path. Never submit both a quad and the scan.
+  local scan=false
+  if shouldRender and views and not world and not hooks.mr and hooks.loadingEyes
+      and (not hooks.wantWorld or reason=='building') then
+    local ok,pair=pcall(hooks.loadingEyes,views)
+    if ok and pair then scan=self:_submitEyes(pair)==true end
+  end
   local quad
-  local wantPanel = hooks.wantPanel or not world
+  local wantPanel = not scan and (hooks.wantPanel or not world)
   local mrCard = hooks.mr and hooks.mr:card(XRSession.QUAD_W, XRSession.QUAD_H) -- PORTAL_MR P1: the setup card replaces the panel
   if mrCard then wantPanel = false end
   if shouldRender and wantPanel and hooks.panelCanvas then
@@ -471,12 +480,13 @@ function XRSession:frame(hooks)
     local ended, submitted = pcall(vr.XR.endFrame, token, world == true, quad, true)
     self.panelSubmitted = ended and submitted ~= false and quad ~= nil
   else
-    local ended, submitted = pcall(vr.XR.endFrame, token, world == true, quad)
+    local ended, submitted = pcall(vr.XR.endFrame, token, world == true or scan, quad)
+    self.scanSubmitted = scan and ended and submitted ~= false
     self.panelSubmitted = ended and submitted ~= false and quad ~= nil
   end
   self.frames = self.frames + 1
   if world then self.worldFrames = self.worldFrames + 1 end
-  self.state = world and "running-stereo" or "running-panel"
+  self.state = world and "running-stereo" or scan and "loading-stereo" or "running-panel"
   self.lastReason = reason
   return controls, views, world, reason
 end

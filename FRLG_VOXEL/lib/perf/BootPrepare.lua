@@ -24,6 +24,7 @@ function B:reset()
   self.neutralSince=nil
   self.battleDone=false
   self.runtimeResources=nil
+  self.scanProgress=nil
   self.ctx.ready(false)
 end
 function B:_complete()
@@ -146,6 +147,7 @@ function B:draw(game,w,h,frame)
         if stepOk then
           prepared,completed,total=ready==true,tonumber(done) or 0,tonumber(count) or 0
           self.battleDone=prepared
+          self.scanProgress=total>0 and math.min(1,math.max(0,completed/total)) or nil
         else
           -- Original on-demand loading remains the correctness fallback.
           self.ctx.log("Battle preparation deferred: " .. tostring(ready))

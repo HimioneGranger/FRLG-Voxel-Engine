@@ -59,16 +59,21 @@ function M.new(size)
  local scale=math.max(1,math.floor(size/7))
  local glyphs=" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?-/:()'&"
  local width=5*scale;local height=7*scale
- local data=love.image.newImageData(1+#glyphs*(width+1),height)
- for i=0,#glyphs do for y=0,height-1 do data:setPixel(i*(width+1),y,1,0,1,1) end end
- for i=1,#glyphs do
-  local rows=assert(patterns[glyphs:sub(i,i)])
-  for y=0,height-1 do for x=0,width-1 do
-   if rows[math.floor(y/scale)+1]:sub(math.floor(x/scale)+1,math.floor(x/scale)+1)=='1' then
-    data:setPixel(1+(i-1)*(width+1)+x,y,1,1,1,1)
-   end
-  end end
+ -- Rasterize each distinct five-bit row once. Keep ImageFont's magenta
+ -- separators and transparent cells exactly as in the native-sized sheet.
+ local strip,rows,expanded={},{},{}
+ local marker=string.char(255,0,255,255)
+ local pixels={['0']=string.rep(string.char(0,0,0,0),scale),['1']=string.rep(string.char(255,255,255,255),scale)}
+ strip[1]=marker
+ for y=1,7 do
+  for i=1,#glyphs do
+   local bits=patterns[glyphs:sub(i,i)][y]
+   if not expanded[bits] then expanded[bits]=bits:gsub('[01]',pixels)..marker end
+   strip[i+1]=expanded[bits]
+  end
+  rows[y]=string.rep(table.concat(strip),scale)
  end
+ local data=love.image.newImageData(1+#glyphs*(width+1),height,'rgba8',table.concat(rows))
  local font=love.graphics.newImageFont(data,glyphs,scale)
  font:setFilter('nearest','nearest');data:release();return font
 end

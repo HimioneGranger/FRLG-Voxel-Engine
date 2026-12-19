@@ -41,7 +41,7 @@ function M.draw(rec,env,counters)
   g.setShader(shader);g.setDepthMode("lequal",false);g.setMeshCullMode("none")
   g.setBlendMode("alpha","alphamultiply");g.setColor(1,1,1,1)
   shader:send("u_mvp","row",rec.mvp)
-  shader:send("eyeLocal",{env.camX-(rec.ox or 0),env.camY,env.camZ-(rec.oz or 0)})
+  shader:send("eyeLocal",{env.camX-(rec.ox or 0),env.stoneEyeY or env.camY or 1.7,env.camZ-(rec.oz or 0)})
   shader:send("lightDir",{-.48,.85,.38})
   g.draw(rec.stoneMesh);g.pop()
   counters.calls=counters.calls+1;counters.tris=counters.tris+rec.stoneMesh:getVertexCount()/3

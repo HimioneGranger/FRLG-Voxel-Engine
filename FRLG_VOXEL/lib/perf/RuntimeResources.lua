@@ -2,7 +2,7 @@
 -- engine phase changes, spawned actors, or second loading screen.
 local V=...
 local R={};R.__index=R
-R.JOBS=9
+R.JOBS=13
 local function now() return love and love.timer and love.timer.getTime and love.timer.getTime() or os.clock() end
 function R.new(log,game,selected)
   return setmetatable({log=log or function()end,game=game,selected=selected,index=1,attempts=0},R)
@@ -34,6 +34,18 @@ function R:_partyRequests()
   return self.requests
 end
 function R:_job()
+  if self.index>=10 then
+    if love.system.getOS()~='Android' then return true end
+    if self.index>=12 then return V.require('quest/FieldScan').prepare(self.index-11) end
+    if self.index==10 then
+      -- Static map data only. No UI state, save, or destination selection.
+      local extract=require('src.import.gba.region_map_extract')
+      extract.ensureGenerated()
+      require('src.ui.game3.region_map')
+      return true
+    end
+    return V.require('render/Horizons').prepareStep()
+  end
   if self.index==1 then return V.require('battle/BattleCards').prepareShaders() end
   if self.index==2 then
     local mod=V.mod.find('VR_INTERACTIONS_BACKPACK_LAB')

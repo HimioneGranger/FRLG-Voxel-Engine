@@ -9,6 +9,7 @@
 -- cull distance (R2); in the 3/4 view the sprite cards share one facing
 -- (R5, Billboards env.cardDir).
 local V = ...
+local FieldWindows=V.require('render/WindowGameplay')
 local FrFog = V.require("render/FrFog")
 local BattleRange = V.require("render/BattleRange")
 local Mat4 = V.require("render/Mat4")
@@ -112,7 +113,7 @@ View.OPEN_AIR_SKY = true
 function View.roomMode(cam)
   if cam.seat then return "halfspace" end
   if cam.mode == "overview" then return "dollhouse" end
-  if cam.mode == "third" then return View.ROOM_THIRD end
+  if cam.mode == "third" then return cam.vr and View.ROOM_THIRD or "follow" end
   return "first"
 end
 -- the head centre / the trainer handed to Scene:prepareFrame (one reused
@@ -132,6 +133,104 @@ local function roomFocus(self, cam)
 end
 View._roomEye, View._roomFocus = roomEye, roomFocus
 
+-- Sample authored fixture centres only on map admission. The live shell and
+-- restored shell share the same group ranges, so both paths get the same light.
+local RoomLight={}
+local function collectFixtures(rec)
+  local info=rec.shellInfo
+  local lamps,seen,placed={},{},{}
+  for _,g in ipairs(info.groups) do if g.kind=='lamp' then lamps[g.id]=true end end
+  for _,ch in ipairs(rec.shell) do
+    for i=1,#ch.rg,3 do
+      if lamps[ch.rg[i]] then
+        local start,n=ch.rg[i+1],ch.rg[i+2]
+        for j=start,start+n-1,3 do
+          local x,y,z=ch.mesh:getVertex(j)
+          local a,_,b=ch.mesh:getVertex(j+1)
+          local c,_,d=ch.mesh:getVertex(j+2)
+          local u,v=math.floor((x+a+c)/3),math.floor((z+b+d)/3)
+          local k=v*info.W+u
+          if not seen[k] and u>=0 and v>=0 and u<info.W and v<info.H then
+            seen[k]=true
+            placed[#placed+1]={u,v,y}
+          end
+        end
+      end
+    end
+  end
+  if #placed==0 then return end
+  -- One texel per cell. The nearest fitting wins so dense fixtures cannot
+  -- accumulate brightness. No dynamic shadow map or per-eye light loops.
+  local w,h=info.W,info.H
+  local grid=love.image.newImageData(w,h,'rgba8')
+  for _,pt in ipairs(placed) do
+    for z=math.max(0,pt[2]-4),math.min(h-1,pt[2]+4) do
+      for x=math.max(0,pt[1]-4),math.min(w-1,pt[1]+4) do
+        local dist=(x-pt[1])^2+(z-pt[2])^2
+        local a=math.max(0,1-dist/21)
+        local energy=a*a
+        if energy>grid:getPixel(x,z) then grid:setPixel(x,z,energy,math.min(1,pt[3]/16),0,1) end
+      end
+    end
+  end
+  local im=love.graphics.newImage(grid,{linear=true})
+  grid:release()
+  im:setFilter('linear','linear')
+  return {image=im,params={1/w,1/h,0,0},count=#placed,mul={},add={}}
+end
+-- Constant fixture character per building. Daylight only shifts the fill.
+-- RGB response, shadow lift, cool fraction, fixture level, evening attenuation.
+local rooms={
+  home={{1.01,.915,.765},{.031,.015,.006},.02,.49,.065},
+  industry={{.805,.945,1.01},{.008,.024,.031},1,.68,.018},
+  clinic={{.94,.989,1},{.021,.028,.036},.87,.45,.016},
+  shop={{.993,.966,.911},{.023,.020,.016},.54,.39,.027},
+  arena={{.955,.915,.97},{.019,.015,.024},.62,.51,.041},
+  lodging={{1,.936,.824},{.025,.013,.006},.16,.43,.054},
+  public={{.97,.957,.925},{.014,.012,.009},.41,.38,.037}
+}
+local function roomFamily(id,kind)
+  if kind=='house' or id:find('_APARTMENT') or id:find('_COTTAGE') or id:find('_DAY_CARE') then return 'home' end
+  if id=='FR_POWER_PLANT' or id:find('_WAREHOUSE') or id:find('_FACTORY') or id:find('^FR_SILPH_CO_')
+    or id:find('_LAB$') or id:find('_LAB_') or id:find('_HIDEOUT') or id:find('_ROCKET_BASE') then return 'industry' end
+  if kind=='center' or id:find('_HOSPITAL') then return 'clinic' end
+  if kind=='mart' or id:find('_DEPARTMENT_STORE') or id:find('_SHOP') then return 'shop' end
+  if kind=='gym' or id:find('_DOJO') or id:find('_TRAINER_TOWER') then return 'arena' end
+  if id:find('_HOTEL') or id:find('_REST_HOUSE') or id:find('_LODGE') or id:find('_CABIN') then return 'lodging' end
+  return 'public'
+end
+function RoomLight.resolve(view,scene,frame,style)
+  local def=scene.rootDef
+  if not (def and (def.mapType==8 or def.mapType=='MAP_TYPE_INDOOR')) then return style end
+  local rec
+  for _,r in ipairs(scene.visible) do if r.key==scene.rootId then rec=r;break end end
+  if not rec or (rec.shellInfo and rec.shellInfo.openAir) then return style end
+  local f=rec._roomGrade
+  if not f or f.style~=style or f.shell~=rec.shell or f.info~=rec.shellInfo then
+    local field
+    if rec.shellInfo and rec.shell then
+      local ok,result=pcall(collectFixtures,rec)
+      if ok then field=result else view.log('[FRLG_VOXEL] Lamp field unavailable '..tostring(result)) end
+    end
+    -- Rooms without lamp triangles still get the palette, with no field lookup.
+    f=field or {mul={},add={},count=0}
+    f.style,f.shell,f.info=style,rec.shell,rec.shellInfo
+    f.profile=roomFamily(scene.rootId,style.kind)
+    rec._roomGrade=f
+  end
+  if f.clock~=frame then
+    local p=rooms[f.profile]
+    local t=math.min(1,math.max(0,(math.abs((frame.available and frame.hour or 12)-12)-4.5)/2.5))
+    local evening=t*t*(3-2*t)
+    for j=1,3 do
+      f.mul[j]=p[1][j]*(1-evening*p[5])
+      f.add[j]=p[2][j]
+    end
+    if f.params then f.params[3],f.params[4]=p[4]+evening*p[5],p[3] end
+    f.clock=frame
+  end
+  return f
+end
 local LightingContext=V.require('lighting/FrLightingContext')
 function View.new(opts)
   FieldTransition.install(engine("src.core.game3.warp"))
@@ -296,6 +395,14 @@ function View:prepare(game, dt, headPose, opts)
   if not held then cam:update(dt, { x = projectedX, z = projectedZ, ground = self.ground, facing = p.facing,
     offsetX = off and off[1], offsetZ = off and off[2],
     blended = Actors.blending() }) end -- Lab 8
+  if cam.mode=="third" and not cam.vr and not battle and not off and not held then
+    cam:clearBoom(self.scene,dt)
+  else cam.boom=nil end
+  local classicAspect=cam.preset=="classic" and not cam.vr and not cam.seat and not battle and 1/math.cos(cam:overviewPitch()) or nil
+  -- Keep the VR trainer upright and shared between both eyes. Head tilt
+  -- belongs to the eye matrices, never to the trainer or release wrist.
+  local followPitch=cam.mode=="third" and not cam.seat and not battle and (cam.vr and 0 or cam:monoPitch()) or nil
+  local hideTrainer=cam.mode=="first" or (cam.vr==true and not followPitch)
   local darkOK,darkWhy=self.caveDark:update(game,p,battle~=nil and battle~=false or cam.seat~=nil,(self.healerBalls.count or 0)>0)
   if not darkOK and self.caveDark.required and not battle and not cam.seat then return false,darkWhy end
   local m = cam:metresPerCell()
@@ -326,6 +433,7 @@ function View:prepare(game, dt, headPose, opts)
   -- indoors leaves the last outdoor grade published forever, since nothing
   -- else ever clears it.
   self.atmos = nil
+  self.palletDawn = nil
   self.weatherHour, self.weatherClockSource = nil, nil
   if outdoor then
     local hour, hostApi = 12, self.hostApi
@@ -333,6 +441,18 @@ function View:prepare(game, dt, headPose, opts)
       local r, provider = hostApi:resolveClock()
       if r and type(r.hour) == "number" then hour = r.hour end
       self.weatherHour, self.weatherClockSource = hour, (r and r.source) or provider or "none"
+    end
+    if self.scene.rootId=="FR_PALLET_TOWN" and not battle then
+      local dawn=engine("src.core.game3.pallet_dawn")
+      local rt=engine("src.core.game3.runtime")
+      if dawn and dawn.active and rt then
+        local warp=engine("src.core.game3.warp")
+        local actor=dawn.prepare(rt.getSession(),dt,hour,self.ground,warp and warp.isBusy and warp.isBusy(),V.path,self.scene)
+        if actor then
+          self.palletDawn=actor
+          -- The selected clock supplies the light throughout the flyby.
+        end
+      end
     end
     local okA, atmos = pcall(AtmosState.compute, V.require("render/Gen3StormGrade").context(self, hour))
     if okA and atmos then
@@ -422,13 +542,14 @@ function View:prepare(game, dt, headPose, opts)
   local scene = self.scene
   if scene.lighting then
     local frame=LightingContext.frame(game,self.lightingClock)
+    self._windowHour=frame.available and frame.hour or nil
     local gated=scene.lighting:isBlocked(Mr.s,self.caveDark.frame,battle,cam.seat~=nil)
     scene.lighting:prepare(scene.visible,scene.rootId,frame,outdoor and not gated)
     if self._lightingMap~=scene.rootId or self._lightingDef~=scene.rootDef or self._lightingGeneration~=scene.lighting.policy.generation then
       self._lightingMap,self._lightingDef,self._lightingGeneration=scene.rootId,scene.rootDef,scene.lighting.policy.generation
       self._indoorLighting=scene.lighting.policy:indoor(LightingContext.indoor(scene.rootId,scene.rootDef))
     end
-    self.worldLighting=not outdoor and not gated and self._indoorLighting or nil
+    self.worldLighting=not outdoor and not gated and RoomLight.resolve(self,scene,frame,self._indoorLighting) or nil
   end
   -- R2: water share per horizon sector -> sky band, clear colour, sea plane
   self.sea, self.seaShare = nil, 0
@@ -462,6 +583,7 @@ function View:prepare(game, dt, headPose, opts)
   -- cards) while the battle is staged
   local nativeCullX,nativeCullZ=self.scene:worldToNative(self.cullX,self.cullZ)
   local actors = (battle and battle.hideActors) and NO_ACTORS or CavePlacement.actors(self.scene,Actors.collect(game, nativeCullX, nativeCullZ, self.farCells)) -- Lab 58: cull circle for the ghost cards
+  if opts and opts.rushPrepare then actors = opts.rushPrepare(self, p, actors) end
   if bbReuse then
     local e = self._bbEnv
     if not e then
@@ -470,13 +592,14 @@ function View:prepare(game, dt, headPose, opts)
       self._bbHeightAt = function(x, z) return self.scene:heightAt(x, z) end
       self._bbShadowAt = function(x, z) return self.scene:shadowAt(x, z) end
     end
-    e.viewX, e.viewZ = hx, hz
+    e.viewX, e.viewY, e.viewZ = hx, hy, hz
     e.skyRecords = scene.visible -- shared loaded scenery bounds, not per-eye visibility
     e.heightAt = self._bbHeightAt
     e.shadowAt = self.shadows and self._bbShadowAt or nil
     e.defaultGround = self.ground
-    e.hidePlayer = cam.vr == true or cam.mode == "first"
+    e.hidePlayer = hideTrainer
     e.cardScale = cam:cardScale()
+    e.cardAspect,e.followPitch,e.followYaw=classicAspect,followPitch,cam.yaw
     e.cardDir = cardDir
     e.outdoor = outdoor
     e.shadowFade = self.atmos and self.atmos.shadowFade
@@ -487,13 +610,13 @@ function View:prepare(game, dt, headPose, opts)
     self.billboards:prepare(actors, e)
   else
   self.billboards:prepare(actors, {
-    viewX = hx, viewZ = hz,
+    viewX = hx, viewY = hy, viewZ = hz,
     skyRecords = scene.visible,
     heightAt = function(x, z) return scene:heightAt(x, z) end,
     shadowAt = self.shadows and function(x, z) return scene:shadowAt(x, z) end or nil,
     defaultGround = self.ground,
-    hidePlayer = cam.vr == true or cam.mode == "first", -- shared local-trainer headset visibility
-    cardScale = cam:cardScale(),
+    hidePlayer = hideTrainer, -- shared local-trainer headset visibility
+    cardScale = cam:cardScale(), cardAspect=classicAspect, followPitch=followPitch, followYaw=cam.yaw,
     cardDir = cardDir,
     outdoor = outdoor,
     shadowFade = self.atmos and self.atmos.shadowFade, -- worker "atmos" (GW-P1)
@@ -510,6 +633,8 @@ function View:prepare(game, dt, headPose, opts)
     local okM, cut = pcall(panel.maskPreview)
     self.previewCut = okM and cut or false
   end
+  FieldWindows.prepare(self,scene.rootId,hx,hy,hz,-(cam.vr and cam:worldLookYaw(headPose) or cam.yaw or 0),
+    dt,self._windowHour or self.weatherHour,Mr.s~=nil and Mr.s~=false or cam.seat~=nil or self.caveDark.frame.enabled or battle and battle.active)
   self.prepared = true
   return true
 end
@@ -545,7 +670,110 @@ local function weatherEnvFor(view, ex, ey, ez, m)
 end
 View._weatherEnvFor = weatherEnvFor -- test seam
 
+-- Screen-space line on the near side of a depth break. Depth is
+-- affine over a plane, so the opposing differences cancel on slopes.
+local Ink = {}
+local inkSource = [[
+#pragma language glsl3
+uniform highp Image uRange;
+uniform highp vec2 uClip;
+vec4 effect(vec4 color, Image tex, vec2 uv, vec2 px) {
+  highp ivec2 p=ivec2(gl_FragCoord.xy);
+  highp ivec2 hi=textureSize(uRange,0)-ivec2(1);
+  highp float z=texelFetch(uRange,p,0).r;
+  highp float invD=(1.0-z)*uClip.x+uClip.y;
+  highp vec2 h=vec2(texelFetch(uRange,min(p+ivec2(2,0),hi),0).r,
+                     texelFetch(uRange,max(p-ivec2(2,0),ivec2(0)),0).r)-z;
+  highp vec2 v=vec2(texelFetch(uRange,min(p+ivec2(0,2),hi),0).r,
+                     texelFetch(uRange,max(p-ivec2(0,2),ivec2(0)),0).r)-z;
+  // A softer outer pixel increases visual weight without another pass.
+  // Use the nearer surface for distance fade even on the sky side.
+  highp vec2 bends=vec2(h.x+h.y,v.x+v.y)*uClip.x;
+  // Reject single-pixel depth islands in the ordered tree crossfade.
+  // Keep sustained silhouettes and retain thin details close to the eye.
+  highp vec2 span=abs(vec2(h.x-h.y,v.x-v.y))*uClip.x;
+  bends=mix(clamp(bends,-span,span),bends,smoothstep(.145,.28,invD));
+  highp float nearD=invD-min(0.,min(min(h.x,h.y),min(v.x,v.y)))*uClip.x;
+  highp float t=invD*(0.011+0.021*invD);
+  highp float tOuter=nearD*(0.011+0.021*nearD);
+  highp float inner=smoothstep(t,3.0*t,max(bends.x,bends.y))*smoothstep(.045,.132,invD);
+  highp float outer=smoothstep(tOuter,3.0*tOuter,-min(bends.x,bends.y))*smoothstep(.060,.153,nearD);
+  // Hold the silhouette at forest distances, not the steps inside a crown.
+  // An inverse-depth jump between d and d+L is L/(d*(d+L)).
+  highp float gap=nearD*nearD/(1.+nearD);
+  highp float cut=smoothstep(.35*gap,1.1*gap,max(bends.x,bends.y));
+  highp float halo=smoothstep(.35*gap,1.1*gap,-min(bends.x,bends.y));
+  highp float silhouette=max(cut*.99,halo*.66)*smoothstep(.018,.042,nearD);
+  return vec4(0.,0.,0.,max(silhouette,max(inner*.78,outer*.38)));
+}
+]]
+function Ink.release(self)
+  local a=self._ink
+  self._ink=nil
+  if not a then return end
+  if a.program then a.program:release() end
+  if a.depth then a.depth:release() end
+end
+function Ink.setup(self,canvas)
+  local g=love.graphics
+  local w,h=canvas:getDimensions()
+  local a=self._ink
+  if not a then
+    a={};self._ink=a
+    a.program=g.newShader(inkSource)
+    a.program:send('uClip',{1/Camera.NEAR-1/Camera.FAR,1/Camera.FAR})
+  end
+  local stencil=self._windows and self._windows.mapped or false
+  if a.w~=w or a.h~=h or a.windowStencil~=stencil then
+    local d=g.newCanvas(w,h,{format=stencil and 'depth24stencil8' or 'depth24',readable=true,msaa=0,dpiscale=1})
+    d:setFilter('nearest','nearest')
+    a.program:send('uRange',d)
+    if a.depth then a.depth:release() end
+    a.w,a.h,a.depth=w,h,d;a.windowStencil=stencil
+    a.target={canvas,depthstencil=d}
+  end
+  -- Both eyes run serially, and each clears and resolves its own depth.
+  a.target[1]=canvas
+  g.setCanvas(a.target)
+end
+function Ink.fail(self,err)
+  self._inkUnavailable=true
+  Ink.release(self)
+  self.log('[FRLG_VOXEL] Anime ink unavailable: '..tostring(err))
+end
+function Ink.begin(self,canvas)
+  if self._inkUnavailable then return false end
+  local ok,err=pcall(Ink.setup,self,canvas)
+  if not ok then Ink.fail(self,err) end
+  return ok
+end
+function Ink.draw(a)
+  local g=love.graphics
+  -- Detach depth before sampling. Retain the existing eye colour in place.
+  g.setCanvas(a.target[1])
+  g.origin();g.setScissor();g.setStencilTest();g.setDepthMode()
+  g.setMeshCullMode('none');g.setBlendMode('alpha','alphamultiply')
+  g.setColorMask(true,true,true,false)
+  g.setShader(a.program)
+  g.rectangle('fill',0,0,a.w,a.h)
+end
+function Ink.finish(self)
+  local g=love.graphics
+  g.push('all')
+  local ok,err=pcall(Ink.draw,self._ink)
+  g.pop()
+  if not ok then
+    self._inkUnavailable=true
+    self.log('[FRLG_VOXEL] Anime ink draw disabled: '..tostring(err))
+    return 0
+  end
+  return 1
+end
+
+
 local function renderBody(self, canvas, eye, opts)
+  local winStart=love.timer.getTime()
+  local useWindows=self._windows and self._windows.draw and not Mr.s
   local cam = self.camera
   local view = cam:eyeView(eye.pose, opts.pitch)
   local P = Mat4.flipY(Mat4.fovProjection(eye.fov.angleLeft, eye.fov.angleRight,
@@ -621,6 +849,8 @@ local function renderBody(self, canvas, eye, opts)
       frame = self.frame, -- Lab 55: EYE SCRATCH emissive memo key
     }
   end
+  -- The executive office reflection needs all three eye coordinates.
+  env.stoneEyeY = self.viewY or cam.y or 1.7
   -- Always clear reused eye scratch fields, including desktop/tablet renders.
   env.gpuDetail,env.gpuTimer,env.gpuEye=nil,nil,nil
   if gpuTimer and opts.eyeIndex and gpuTimer.gpuDetailLabel then
@@ -645,14 +875,25 @@ local function renderBody(self, canvas, eye, opts)
   if EL then EL.setPhase("eyeSetup") end
   local t0
   local calls = 0
-  g.setCanvas(Mr.s and Mr.s:eyeTarget(opts.eyeIndex, canvas) or { canvas, depth = true }) -- PORTAL_MR P1: readable depth only while the pulled floor is captured
+  -- Finish any skipped image work before binding the eye's transient depth buffer.
+  if (self.outdoor or self.openAirSky) and Horizons.active then Horizons.active(self.scene.rootId,self.outdoor) end
+  local inkWanted=opts.worldStyle=="ink" or opts.worldStyle=="plus"
+  if not inkWanted and (self._ink or self._inkUnavailable) then
+    Ink.release(self)
+    self._inkUnavailable=nil
+  end
+  local useInk=inkWanted and not Mr.s and Ink.begin(self,canvas)
+  env.celLight=useInk and opts.worldStyle=="plus" or false
+  if not useInk then
+    g.setCanvas(Mr.s and Mr.s:eyeTarget(opts.eyeIndex, canvas) or { canvas, depth = true, stencil = useWindows or false })
+  end -- PORTAL_MR P1: readable depth only while the pulled floor is captured
   if gpuTimer and opts.eyeIndex then pcall(gpuTimer.beginGpuPass,"world",opts.eyeIndex) end
   g.origin()
   g.setScissor()
   -- review R1: outdoors, anything the sky cylinder does not cover is below
   -- it -- clear to the same forest haze as its below-horizon band
   local clear = (self.outdoor or self.openAirSky) and Sky.clearColor(self.seaShare) or env.fogColor -- interiors-team (V2)
-  g.clear(clear[1], clear[2], clear[3], 1, false, true)
+  g.clear(clear[1], clear[2], clear[3], 1, useWindows and 0 or false, true)
   g.setBlendMode("alpha")
   g.setColor(1, 1, 1, 1)
   g.setMeshCullMode("none")
@@ -685,6 +926,7 @@ local function renderBody(self, canvas, eye, opts)
   local ok, err
   if EL then EL.setPhase("scene") end
   t0 = pt and pt.clock()
+  local winScene=love.timer.getTime()
   if cutting then
     local okD, a, b = pcall(self.scene.draw, self.scene, env)
     opts.battle:endCut()
@@ -694,7 +936,11 @@ local function renderBody(self, canvas, eye, opts)
     ok, err = self.scene:draw(env)
     if mrClip then Mr.s:clipEnd() end
   end
+  winScene=love.timer.getTime()-winScene
   if t0 then pt.sample(PASS_SCENE, t0) end
+  if ok and useWindows and not cutting then
+    calls=calls+FieldWindows.draw(self,vp,cam:eyeWorld(eye.pose,opts.pitch))
+  end
   if ok then
     calls = calls + (self.scene.frameCalls or 0)
     t0 = pt and pt.clock()
@@ -709,6 +955,7 @@ local function renderBody(self, canvas, eye, opts)
     calls = calls + self.billboards:draw(env)
     if env.gpuDetail=="billboards" then pcall(gpuTimer.endGpuPass,"billboards",opts.eyeIndex) end
     if t0 then pt.sample(PASS_CARDS, t0) end
+    if useInk then calls=calls+Ink.finish(self) end
     -- worker "atmos" (GW-P2, DESIGN.md 4.5 step 6): TWS's sky pieces (sun,
     -- moon, stars, aurora, the cloud deck), depth-tested against the
     -- terrain, no depth write -- drawing AFTER Scene:draw hides them behind
@@ -742,6 +989,10 @@ local function renderBody(self, canvas, eye, opts)
       if env.gpuDetail=="weatherSky" then pcall(gpuTimer.endGpuPass,"weatherSky",opts.eyeIndex) end
       facade.horizonCloudLift=nil
     end
+    if self.palletDawn and not opts.battle and not (Mr.s and Mr.s.active==true) then
+      local dawn=engine("src.core.game3.pallet_dawn")
+      if dawn then calls=calls+dawn.draw(self.palletDawn,vp,weatherEyeX,weatherEyeY,weatherEyeZ) end
+    end
     if t0 then pt.sample(PASS_WSKY, t0) end
     -- W6 (battle P-B1): battle cards (battlers, HP, shadow blobs, synthetic
     -- platform), depth-tested against the terrain, before the vrHost layer slot.
@@ -769,6 +1020,7 @@ local function renderBody(self, canvas, eye, opts)
       local ex, ey, ez = weatherEyeX, weatherEyeY, weatherEyeZ
       local okL, errL = pcall(opts.hostApi.drawEye, opts.hostApi, {
         index = opts.eyeIndex, name = opts.eyeIndex == 1 and "left" or "right",
+        width=canvas:getWidth(), height=canvas:getHeight(),
         vp = vp, proj = P, view = view, nativeFlash = env.nativeFlash, worldLighting=env.worldLighting, pos = { x = ex, y = ey, z = ez },
       })
       if gpuTimer then pcall(gpuTimer.endGpuPass,"hostLayers",opts.eyeIndex) end
@@ -834,6 +1086,7 @@ local function renderBody(self, canvas, eye, opts)
     g.setColor(veil[1] or 0, veil[2] or 0, veil[3] or 0, veil[4])
     g.rectangle("fill", 0, 0, canvas:getWidth(), canvas:getHeight())
   end
+  if ok then FieldWindows.record(self,winStart,winScene) end
   self.eyeCalls = calls
   self.eyeTris = (self.scene.frameTris or 0) + 2 * (self.billboards.count or 0)
     + 2 * (self.billboards.blobCount or 0)
@@ -860,6 +1113,8 @@ function View:renderEye(canvas, eye, opts)
 end
 
 function View:release()
+  FieldWindows.release(self)
+  Ink.release(self)
   FieldTransition.uninstall(engine("src.core.game3.warp"))
   FrFog.clouds(self, nil)
   self.healerBalls:release()

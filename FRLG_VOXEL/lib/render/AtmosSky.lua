@@ -40,10 +40,10 @@ AtmosSky.NIGHT = {
 -- Broad daylight-backed sunrise and golden-hour palettes, aligned with
 -- the shared clock's representative morning07:00/evening17:00 holds.
 AtmosSky.DUSK_HORIZON = { 1.00, 0.62, 0.28 }
-AtmosSky.DUSK_START, AtmosSky.DUSK_PEAK, AtmosSky.DUSK_END = 16, 17, 19.5
+AtmosSky.DUSK_START, AtmosSky.DUSK_PEAK, AtmosSky.DUSK_END = 17.3, 18.5, 20
 AtmosSky.DUSK_ZENITH = { 0.36, 0.47, 0.73 }
 AtmosSky.DAWN_HORIZON = { 1.00, 0.70, 0.52 }
-AtmosSky.DAWN_START, AtmosSky.DAWN_PEAK, AtmosSky.DAWN_END = 4, 7, 10
+AtmosSky.DAWN_START, AtmosSky.DAWN_PEAK, AtmosSky.DAWN_END = 5.25, 6.30, 9
 AtmosSky.DAWN_ZENITH = { 0.34, 0.48, 0.79 }
 
 local function clamp01(x) return x < 0 and 0 or (x > 1 and 1 or x) end
@@ -77,6 +77,21 @@ function AtmosSky.at(hour, nightWeight, dim, flash)
   -- Warm sky and haze follow the same sunrise/golden-hour windows as the ground.
   local duskK = triangle(hour, AtmosSky.DUSK_START, AtmosSky.DUSK_PEAK, AtmosSky.DUSK_END)
   local dawnK = triangle(hour, AtmosSky.DAWN_START, AtmosSky.DAWN_PEAK, AtmosSky.DAWN_END)
+  -- Softer morning light lingers as the peach horizon clears.
+  local earlyK=triangle(hour,6.30,9,12)
+  if earlyK>0 then
+    base.zenith=mix3(base.zenith,{.42,.64,.90},earlyK)
+    base.horizon=mix3(base.horizon,{.94,.88,.79},earlyK)
+  end
+  -- Rose-grey sky before the stronger amber light. Keep the sea and
+  -- distance haze in the same transition as the upper sky.
+  local evening=triangle(hour,16,17.3,18.5)
+  if evening>0 then
+    base.zenith=mix3(base.zenith,{.42,.50,.76},evening)
+    base.horizon=mix3(base.horizon,{.99,.74,.68},evening)
+    base.forestBase=mix3(base.forestBase,{.30,.33,.26},evening)
+    base.seaBlue=mix3(base.seaBlue,{.34,.47,.73},evening)
+  end
   local horizon = base.horizon
   if duskK > 0 then horizon = mix3(horizon, AtmosSky.DUSK_HORIZON, duskK) end
   if dawnK > 0 then horizon = mix3(horizon, AtmosSky.DAWN_HORIZON, dawnK) end

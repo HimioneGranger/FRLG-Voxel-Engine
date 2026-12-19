@@ -473,7 +473,7 @@ end
 function WorldSource:atlasFor(pair)
   local NT = self.NativeTileset
   if not (NT and pair and NT.ready and NT.ready(pair)) then return nil end
-  local ts = NT.get(pair)
+  local ts = NT.get(pair, self.yieldPoint)
   if not (ts and (ts.image or (ts.cpuAtlas and ts.imageData))) then return nil end
   local cached = self.atlases[ts]
   if cached then return cached end
@@ -933,6 +933,7 @@ function WorldSource:mapInput(mapId, def)
     local okG, on = pcall(self.signGate)
     signCompat = okG and on == true
   end
+  ys()
   local signLabels
   if signCompat and SignMetadata and SignProfiles then
     local sinput = { mapId = mapId, pair = pair, mapType = def.mapType, kind = kind }
@@ -947,6 +948,7 @@ function WorldSource:mapInput(mapId, def)
   if signCompat and SignProfiles then
     local ginput = { mapId = mapId, pair = pair, mapType = def.mapType, kind = kind }
     for gi, gc in ipairs(grid) do
+      if gi%128==0 then ys() end
       if (gc.mid == 360 or gc.mid == 780) and gc.behavior == 0x84 and SignProfiles.style(ginput, gc.mid) == "fr-gym" then
         local gkey = ((gi - 1) % w) .. "," .. math.floor((gi - 1) / w)
         if not (signLabels and signLabels[gkey]) then
@@ -1186,7 +1188,7 @@ function WorldSource:waterInfo(layout, pair)
       end
     end
     while head <= tail do
-      if head % 1024 == 0 then ys() end
+      if head % 128 == 0 then ys() end
       local k = queue[head]
       head = head + 1
       local x, y = (k - 1) % w, math.floor((k - 1) / w)
@@ -1234,7 +1236,9 @@ function WorldSource:waterInfo(layout, pair)
   end
   -- water regions and their banks
   local regionOf, regions = {}, {}
+  local work=0
   for k = 1, w * h do
+    if k%256==0 then ys() end
     if present[k] and water[k] and not regionOf[k] then
       local R = { bank = nil, bankOwn = nil }
       regions[#regions + 1] = R
@@ -1242,6 +1246,7 @@ function WorldSource:waterInfo(layout, pair)
       local stack = { k }
       regionOf[k] = id
       while #stack > 0 do
+        work=work+1;if work%128==0 then ys() end
         local q = stack[#stack]
         stack[#stack] = nil
         local x, y = (q - 1) % w, math.floor((q - 1) / w)
@@ -1291,6 +1296,28 @@ function WorldSource:waterBodyBanks(mapId, def)
     order[#order + 1] = id
   end
   add(mapId, def)
+  -- Inland components cannot reach another map or the shared border ring.
+  -- Preserve the normal result table and bank values, without opening the
+  -- layouts and decoding the tile atlases of all neighboring routes.
+  local ys=ysOf(self)
+  local root=infoOf[mapId]
+  local function touches(A,side)
+    local vertical=side=='west' or side=='east'
+    local edge=side=='east' and A.w-1 or side=='south' and A.h-1 or 0
+    for i=0,(vertical and A.h or A.w)-1 do
+      local key=vertical and (i*A.w+edge+1) or (edge*A.w+i+1)
+      if A.regionOf[key] then return true end
+    end
+    return false
+  end
+  if not (touches(root,'north') or touches(root,'south') or touches(root,'west') or touches(root,'east')) then
+    local out,count={},0
+    for key,ri in pairs(root.regionOf)do
+      out[key]=root.regions[ri].bank
+      count=count+1;if count%128==0 then ys() end
+    end
+    return out
+  end
   local parent = {}
   local function find(a)
     while parent[a] and parent[a] ~= a do a = parent[a] end
@@ -1308,7 +1335,8 @@ function WorldSource:waterBodyBanks(mapId, def)
     qi = qi + 1
     local d, A = defOf[id], infoOf[id]
     for _, conn in ipairs(Cn.each(d)) do
-      local dd = maps[conn.map]
+      ys()
+      local dd = touches(A,conn.dir) and maps[conn.map]
       if type(dd) == "table" and not dd.midLayout and self.Map and self.Map.ensureMidLayout and self.game then
         pcall(self.Map.ensureMidLayout, self.game, conn.map, dd)
       end
@@ -1344,6 +1372,7 @@ function WorldSource:waterBodyBanks(mapId, def)
   -- is water joins the map's ring node, so two harbours that meet in the
   -- ring (Vermilion west / east of its pier) are one body with one height.
   for _, id in ipairs(order) do
+    ys()
     local d, A = defOf[id], infoOf[id]
     local L = d.midLayout
     local by = self.Interaction and self.Interaction.behaviors
@@ -1435,7 +1464,7 @@ function WorldSource:walkElev(layout)
   -- r9 (review 15): no tables per pop; same neighbour order (N, S, W, E).
   local tail = #queue
   while head <= tail do
-    if head % 1024 == 0 then ys() end
+    if head % 128 == 0 then ys() end
     local k = queue[head]
     head = head + 1
     local x, y = (k - 1) % w, math.floor((k - 1) / w)

@@ -1,7 +1,8 @@
--- One isolated request. Only pinned modules from the shipped game are executable.
+-- Isolated requests in a short-lived worker. Only pinned modules from the shipped game are executable.
 if jit and jit.arch=="arm64" then jit.off() end
 require("love.data");require("love.timer");require("love.image");require("love.filesystem");require("love.thread");require("love.math")
-local inbox,out,cancel=...
+local inbox,out,cancel,available=...
+local compiled,emptyEnv,pending={},{},nil
 local clock=love.timer.getTime
 local function checkpoint()
   if cancel:getCount()>0 then error("stream retired",0) end
@@ -24,7 +25,7 @@ local function run()
     ['data/SignLabels']='c7ce28d14cd8abd4c665b9be25aae781d233eeba1a16f71b11a09b55c94ceb01',
     ['data/SignMetadata']='afefee18c96672ad9f4ecd338f543bfb8a5360862f70b08f4e6485d2c0aed2a8',
     ['data/SignProfiles']='5e5c044299b6df4318ced1f7c0cff5a2485a12b86ec9bc1060e82970538e2218',
-    ['data/WorldSource']='c47176a3141976f4f03e0cf32eebe2d4e26ea00e0fea6b6885fd2c5dd1d42dc3',
+    ['data/WorldSource']='9c1164a1b453bc0f0aff4a1515262e8bb744e5278d2dbc48900b49830e8fc0aa',
     ['grass/NativeGround']='11a298f37a7ab3a5f7132aac91971bcfcd74393fd6e67a90e80a63f88e176dbf',
     ['mesh/CeladonBuildingProfiles']='91b498ecdfc0ebd87ad50a7f4adfb5015fc5e4ace84f7143a4f782311a577b2f',
     ['mesh/CinnabarProfiles']='ea2ab5b62e59601076f638b736fd0e9849179204e7a5f3b2e0746c7872d57787',
@@ -39,7 +40,8 @@ local function run()
     ['mesh/FrlgFlora']='9fba8aa10fa9dc47600f9152317c5934063d1607393f275781ac35842e49580e',
     ['mesh/FrlgFoliageCompiler']='b396092542a715ed2d8a4f28e86469a78cb7b0a18af997872c82140b77cbf374',
     ['mesh/FrlgGeneralFoliage']='be8a25d36f30bed82b9e1dfa6898816bb278096fd22538791cbf19f378222176',
-    ['mesh/FrlgMesher']='1c01fc62f314ed191a3283ec92b058af2d052bd3bc37a3039fe566249354acb3',
+    ['mesh/interiors/IndigoStatues']='80079ed024f833fdfea3527caa0d96756c7d00164f3beb791602cc3127f2c17a',
+    ['mesh/FrlgMesher']='ee4269512bc54c5ffe0320493d9eb8bae28555858113c2410f669ac22050f101',
     ['mesh/FrlgNativeFoliage']='0193230b456fd4184c78bb13da351e8bf4fd37c2c536223c31559cb492abeaa0',
     ['mesh/FrlgTowerNative']='9b56f2a2d18bc21dbcd46ed8bfce12d5708dcf4a03340679687f9c4b3314193e',
     ['mesh/FrlgTreeModels']='452486053abe445082083d88ed150eeb1e3771868381ce39ba43f096b9f9fda5',
@@ -60,10 +62,10 @@ local function run()
     ['mesh/ThreeIslandProfiles']='a10f3ff2297476a826a57ac7516bbe29599b9a3ff534dbf6dbe9763dcb003948',
     ['mesh/UnresolvedSpecialProfiles']='a2fdffa3465a1abcbd3489339bac55bbc067e8ad3ba6613801a3ab35025d160d',
     ['mesh/VermilionHouseProfiles']='300598fe8aba47f0bdb76960fa51dd5dc4f582ddbfb2fa36a29c8f0fa4034ce2',
-    ['perf/FrPrepareCpuSnapshot']='6c06c1a0896ef7fff87af9bdbb78493ce8aba7c05e810e6f1db136c105bc668e',
+    ['perf/FrPrepareCpuSnapshot']='f5bbd13d5f1a235fcf6bd159cf1fef0b6afa0078404c762242cf72c13b93a87e',
     ['perf/FrStreamGeometry']='31a409d8469597478fa09228e5a335f6e06e3e620d6b44bf76c4c6f57247de7a',
     ['perf/Speed58']='b2722cb5bee512c523d4f73f80c8af868b047a8ca66a66e1590f3e11162226da',
-    ['render/FrPaneMetadata']='73c032f12582280e946f8d8714b30c556d42aded2ea266733a82883aa2ac295d',
+    ['render/FrPaneMetadata']='285a6ec832d1a655d6d3d7a61ac66ff307e4e5d61a8ff48fbf57cb1d444e1550',
     ['render/Light']='8407bb9c61a903f2ba5fc6abae7b758b1866a909e48074180f540f8c603c42fa',
   }
   local loaded,V={},{}
@@ -73,20 +75,34 @@ local function run()
     type=type,math=math,table=table,string=string,bit=bit,print=print,coroutine=coroutine,
     love={data=love.data,image=love.image,timer=love.timer,math=love.math}}
   env._G=env
-  function V.require(name)
-    if loaded[name] then return loaded[name] end
+  local function chunk(name)
     local pin=assert(pins[name],"unknown worker dependency "..name)
     checkpoint()
-    local file='mods/FRLG_VOXEL/lib/'..name..'.lua'
-    local bytes=love.filesystem.read('quest-runtime/kanto-q85/'..file) or love.filesystem.read(file)
-    assert(bytes and bytes:byte(1)~=27 and love.data.encode('string','hex',love.data.hash('sha256',bytes))==pin,'producer changed '..name)
-    local fn=assert(loadstring(bytes,'@3342/'..name))
+    -- Only reuse the verified chunk, never its module or environment.
+    local fn=compiled[name]
+    if not fn then
+      local file='mods/FRLG_VOXEL/lib/'..name..'.lua'
+      local bytes=love.filesystem.read('quest-runtime/kanto-q85/'..file) or love.filesystem.read(file)
+      assert(bytes and bytes:byte(1)~=27 and love.data.encode('string','hex',love.data.hash('sha256',bytes))==pin,'producer changed '..name)
+      fn=assert(loadstring(bytes,'@3342/'..name))
+      compiled[name]=fn
+    end
+    return fn
+  end
+  function V.require(name)
+    if loaded[name] then return loaded[name] end
+    local fn=chunk(name)
     setfenv(fn,env)
     local m=assert(fn(V))
     loaded[name]=m
     return m
   end
-  local h=take()
+  local h=pending or take()
+  pending=nil
+  if h.compileOnly then
+    for name in pairs(pins) do chunk(name) end
+    return
+  end
   V.mod={options={get=function(_,k) if k=='contextual_horizons' then return h.horizons end end}}
   local Scene,Mip={},{}
   local t0=clock()
@@ -502,6 +518,10 @@ end
     ready=function(pair)return pair==h.pair end,get=function()return ts end}}, {__index=W})
   local atlas=assert(source:atlasFor(h.pair))
   local s=take()
+  for i=1,h.cells,32 do
+    for k,v in pairs(take()) do s.cellRows[k]=v end
+  end
+  assert(#s.cellRows==h.cells,'incomplete stream dictionary')
   for i=1,h.rows do for k,v in pairs(take()) do s.grid[k]=v end end
   for i=1,h.callbacks do local item=take();s.callbacks[item.name][item.y]=item.data end
   local input=snapshot.restore(s)
@@ -578,16 +598,40 @@ end
       g[k]=nil
     end
   end
+  -- Empty decorative blocks in Fuchsia have sentinel bounds. Only
+  -- encode that exact tuple. All other fields still use strict validation.
+  local emptyBlocks
+  if h.id=='FR_FUCHSIA_CITY' then
+    for i,r in ipairs(g.stats.blockInfo or {}) do
+      if r.minX==math.huge and r.minY==math.huge and r.maxX==-math.huge and r.maxY==-math.huge then
+        emptyBlocks=emptyBlocks or {};emptyBlocks[#emptyBlocks+1]=i
+        r.minX,r.minY,r.maxX,r.maxY=nil,nil,nil,nil
+      end
+    end
+  end
   local packet=format.capture(g,input.width,input.height)
   if packet.fields.stats.buildingInfo then
     for _,v in ipairs(packet.fields.stats.buildingInfo) do send({layer='_buildings',rows={v}}) end
     packet.fields.stats.buildingInfo={}
   end
   checkpoint()
-  send({id=h.id,payload=packet,buffer=buffer,templates=templates,mask=mask,top=top,
+  available:push(true)
+  send({id=h.id,emptyBlocks=emptyBlocks,payload=packet,buffer=buffer,templates=templates,mask=mask,top=top,
     hidden=hidden,capped=capped,setup=(a-t0)*1000,mesh=(b-a)*1000,shadow=(c-b)*1000,pack=(clock()-c)*1000})
 end
-local ok,err=xpcall(run,debug.traceback)
-if not ok and cancel:getCount()==0 then out:push({error=tostring(err)}) end
-
-
+while cancel:getCount()==0 do
+  local ok,err=xpcall(run,debug.traceback)
+  if not ok then
+    if cancel:getCount()==0 then out:push({error=tostring(err)}) end
+    break
+  end
+  -- Release the old VM environment and mesh on this thread. An idle
+  -- timeout cannot race the next map: only one side can pop the token.
+  for _,fn in pairs(compiled) do setfenv(fn,emptyEnv) end
+  collectgarbage('collect')
+  local untilIdle=clock()+8
+  while not pending and cancel:getCount()==0 do
+    pending=inbox:demand(.1)
+    if not pending and clock()>=untilIdle and available:pop() then return end
+  end
+end

@@ -176,19 +176,33 @@ function AtmosTime.at(hour, presetName)
     state.mul, state.add = lerp3(a, b, t), lerp3(aa, ba, t)
     state.nightWeight, state.dayWeight = nightWeight, 1 - nightWeight
   end
-  if hour >= 4 and hour < 7 then
-    local t = smooth01(4, 7, hour)
-    blend(night, AtmosTime.SUNRISE_MUL, AtmosTime.NIGHT_LIFT,
-      AtmosTime.SUNRISE_ADD, t, 1 - t)
-  elseif hour >= 7 and hour < 10.5 then
-    local t = smooth01(7, 10.5, hour)
-    blend(AtmosTime.SUNRISE_MUL, DAY_MUL, AtmosTime.SUNRISE_ADD, ZERO_ADD, t, 0)
-  elseif hour >= 16 and hour < 17 then
-    local t = smooth01(16, 17, hour)
-    blend(DAY_MUL, AtmosTime.GOLDEN_MUL, ZERO_ADD, AtmosTime.GOLDEN_ADD, t, 0)
-  elseif hour >= 17 and hour < 19.5 then
-    local t = smooth01(17, 19.5, hour)
-    blend(AtmosTime.GOLDEN_MUL, night, AtmosTime.GOLDEN_ADD, AtmosTime.NIGHT_LIFT, t, t)
+  -- The visual phases share continuous endpoints. Native RTC periods
+  -- continue to drive gameplay independently of the six lighting phases.
+  local early={1.015,.968,.923}
+  local haze={.016,.011,.005}
+  if hour<5.25 or hour>=20 then
+    state.mul,state.add=night,AtmosTime.NIGHT_LIFT
+    state.nightWeight,state.dayWeight=1,0
+  elseif hour<6.30 then
+    local t=smooth01(5.25,6.30,hour)
+    blend(night,AtmosTime.SUNRISE_MUL,AtmosTime.NIGHT_LIFT,AtmosTime.SUNRISE_ADD,t,1-t)
+  elseif hour<9 then
+    blend(AtmosTime.SUNRISE_MUL,early,AtmosTime.SUNRISE_ADD,haze,smooth01(6.30,9,hour),0)
+  elseif hour<12 then
+    blend(early,DAY_MUL,haze,ZERO_ADD,smooth01(9,12,hour),0)
+  elseif hour<16 then
+    state.mul,state.add=DAY_MUL,ZERO_ADD
+    state.nightWeight,state.dayWeight=0,1
+  elseif hour<18.5 then
+    local rose,soft={1.016,.92,.86},{.030,.014,.022}
+    if hour<17.3 then
+      blend(DAY_MUL,rose,ZERO_ADD,soft,smooth01(16,17.3,hour),0)
+    else
+      blend(rose,AtmosTime.GOLDEN_MUL,soft,AtmosTime.GOLDEN_ADD,smooth01(17.3,18.5,hour),0)
+    end
+  else
+    local t=smooth01(18.5,20,hour)
+    blend(AtmosTime.GOLDEN_MUL,night,AtmosTime.GOLDEN_ADD,AtmosTime.NIGHT_LIFT,t,t)
   end
   return state
 end

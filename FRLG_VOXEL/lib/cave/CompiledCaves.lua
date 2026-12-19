@@ -1,5 +1,7 @@
 -- Accepted FireRed cave geometry. No source maps, artwork or ROM bytes.
 -- All IO/graphics is injected by the engine mod; unsupported sources defer.
+local V=...
+local Stone=V.require('cave/PocketStone')
 local M={VERSION='firered-accepted-caves/1'}
 local floor,min,max,sqrt=math.floor,math.min,math.max,math.sqrt
 local function byte(n)return string.char(n%256)end
@@ -92,8 +94,33 @@ function M.build(input,deps)
  assert(queryStats.unknownCells==0,'accepted cave query is incomplete')
  local read,verts,nt,finish=decoder(deps,checked(deps,entry.mesh))
  local opaque,ao={},{};local bounds={minX=math.huge,minY=math.huge,minZ=math.huge,maxX=-math.huge,maxY=-math.huge,maxZ=-math.huge}
+ local rocks,seen,byMid={},{},{}
+ for _,d in ipairs(entry.donors)do if d.required then byMid[d.mid]=d end end
+ local function swatch(d)
+  return {(d.x+.5)/entry.textureWidth,(d.y+.5)/entry.textureHeight,(d.x+15.5)/entry.textureWidth,(d.y+15.5)/entry.textureHeight}
+ end
+ local function push(p)opaque[#opaque+1]=p;ao[#ao+1]=1 end
  for i=1,nt do
   local a,b,c=verts[read('<I4')],verts[read('<I4')],verts[read('<I4')];local shade=read('<d')
+  local mid=entry.donors[a[6]].mid
+  local group
+  if (mid==642 or mid==643 or mid==671) and a[6]==b[6] and a[6]==c[6] and byMid[641] then
+   local x,z=floor((a[1]+b[1]+c[1])/48),floor((a[3]+b[3]+c[3])/48)
+   local key=z*input.width+x
+   group=seen[key]
+   if group==nil then
+    local cell=input.cellAt(x,z)
+    group=cell and cell.mid==mid and cell.collision~=0 and {x=x,z=z,mid=mid,lo=math.huge,hi=-math.huge,n=0} or false
+    seen[key]=group
+    if group then rocks[#rocks+1]=group end
+   end
+   if group and group.mid~=mid then group=false end
+  end
+  if group then
+   group.lo=min(group.lo,a[2],b[2],c[2])
+   group.hi=max(group.hi,a[2],b[2],c[2])
+   group.n=group.n+1
+  else
   local ux,uy,uz=b[1]-a[1],b[2]-a[2],b[3]-a[3]
   local vx,vy,vz=c[1]-a[1],c[2]-a[2],c[3]-a[3]
   local nx,ny,nz=uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx;local len=sqrt(nx*nx+ny*ny+nz*nz)
@@ -106,12 +133,38 @@ function M.build(input,deps)
    bounds.minX,bounds.minY,bounds.minZ=min(bounds.minX,x),min(bounds.minY,y),min(bounds.minZ,z)
    bounds.maxX,bounds.maxY,bounds.maxZ=max(bounds.maxX,x),max(bounds.maxY,y),max(bounds.maxZ,z)
   end
+  end
   if deps.yieldSafe and i%4096==0 then deps.yieldSafe() end
  end
  finish()
+ local tally={}
+ for _,g in ipairs(rocks) do
+  local token=g.mid..'/'..g.n
+  tally[token]=(tally[token] or 0)+1
+  local x,z,y=g.x,g.z,g.lo/16
+  local h=(g.hi-g.lo)/16
+  local seed=x*139+z*373+g.mid
+  local r=swatch(byMid[g.mid])
+  if g.n==512 or g.n==2048 then
+   local f=swatch(byMid[641])
+   local function ground(a,b)push({x+a,y,z+b,f[1]+a*(f[3]-f[1]),f[2]+b*(f[4]-f[2]),0,1,0})end
+   ground(0,0);ground(1,0);ground(1,1);ground(0,0);ground(1,1);ground(0,1)
+  end
+  if g.n==2048 then
+   if byMid[642] then r=swatch(byMid[642]) end
+   for j,p in ipairs{{.24,.30,.23,.75},{.70,.29,.26,1},{.28,.75,.24,.9},{.74,.73,.19,.64}}do
+    Stone.emit(push,r,x+p[1],z+p[2],y,p[3],p[3]*.95,h*p[4],seed+j,true)
+   end
+  else
+   local radius=min(.47,.19+.36*h)
+   Stone.emit(push,r,x+.5,z+.5,y,radius,.92*radius,h,seed,false)
+  end
+  bounds.minY=min(bounds.minY,y);bounds.maxY=max(bounds.maxY,g.hi/16)
+ end
+ nt=#opaque/3
  local image=assert(deps.makeAtlas(entry.textureWidth,entry.textureHeight,donors),'cave atlas upload failed')
  return {opaque=opaque,cutoutUnder={},cutoutOver={},cutoutKeyed={},southWalls={},treeOccluders={},signFaces={},
   ao={opaque=ao},heightAt=q.surfaceAt,bounds=bounds,compiledCaveQuery=q,compiledCaveImage=image,compiledCaveAnimation={donors=entry.donors},
-  stats={tris=nt,kind='cave',cave={accepted=entry.id,canonical=entry.canonical,sourceFingerprint=fingerprint,query=queryStats,note=entry.note},lists={opaque=nt,cutoutUnder=0,cutoutOver=0,cutoutKeyed=0,southWalls=0}}},entry.id
+  stats={tris=nt,kind='cave',cave={stones=tally,accepted=entry.id,canonical=entry.canonical,sourceFingerprint=fingerprint,query=queryStats,note=entry.note},lists={opaque=nt,cutoutUnder=0,cutoutOver=0,cutoutKeyed=0,southWalls=0}}},entry.id
 end
 return M

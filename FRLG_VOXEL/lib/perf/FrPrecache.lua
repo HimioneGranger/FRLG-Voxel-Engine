@@ -349,7 +349,7 @@ end
 function PC.heightFunction(hs,w,h,ramps)
   local copied={}
   if ramps~=nil then
-    if type(ramps)~="table" or #ramps>32 then F.fail("support ramps") end
+    if type(ramps)~="table" or #ramps>((w==24 and (h==20 or h==160)) and 192 or 32) then F.fail("support ramps") end
     local seen={}
     for i,r in ipairs(ramps)do
       if type(r)~="table" or not finite(r.x) or not finite(r.z) or r.x~=floor(r.x) or r.z~=floor(r.z)
@@ -363,9 +363,13 @@ function PC.heightFunction(hs,w,h,ramps)
         local stoop=type(q)=="table" and q.width==1 and type(q.samples)=="table" and #q.samples==5
           and r.x>=16 and r.x<=18 and r.z==7 and r.north==1 and r.south==.75
           and q.samples[1]==1 and q.samples[2]==1 and q.samples[3]==1 and q.samples[4]==1 and q.samples[5]==.75
-        if r.shore16~=nil or type(q)~="table" or type(q.samples)~="table" or #q.samples~=5 or not(stoop or(q.width==.25 and r.north<r.south))then F.fail("north edge curve")end
+        -- Indigo Plaza and the Route 23 landing use full-cell descending samples.
+        local stair=w==24 and ((h==20 and r.z>=12 and r.north<=4.75 and r.south>=1.75)
+          or (h==160 and r.z<=1 and r.north<=1.75 and r.south>=.75))
+          and type(q)=='table' and q.width==1 and r.north>=r.south and r.north-r.south<=1
+        if r.shore16~=nil or type(q)~="table" or type(q.samples)~="table" or #q.samples~=5 or not(stoop or stair or(q.width==.25 and r.north<r.south))then F.fail("north edge curve")end
         curve={width=q.width,samples={}}
-        for j=1,5 do local v=q.samples[j];if not finite(v)or(not stoop and(v<r.north or v>r.south or(j>1 and v<q.samples[j-1])))then F.fail("north edge samples")end;curve.samples[j]=v end
+        for j=1,5 do local v=q.samples[j];if not finite(v)or(stair and(v>r.north or v<r.south or(j>1 and v>q.samples[j-1])))or(not stair and not stoop and(v<r.north or v>r.south or(j>1 and v<q.samples[j-1])))then F.fail("north edge samples")end;curve.samples[j]=v end
         if curve.samples[1]~=r.north or curve.samples[5]~=r.south then F.fail("north edge endpoints")end
       end
       if r.shore16~=nil then
@@ -373,7 +377,7 @@ function PC.heightFunction(hs,w,h,ramps)
         if r.shore16:sub(1,1)=="0" then raster=r.south end
       end
       if seen[key] or type(hs)~="table" or hs[key]~=raster then F.fail("support ramp raster") end
-      seen[key]=true;copied[i]={x=r.x,z=r.z,north=r.north,south=r.south,shore16=r.shore16,northEdge=curve}
+      seen[key]=true;copied[key]={x=r.x,z=r.z,north=r.north,south=r.south,shore16=r.shore16,northEdge=curve}
     end
   end
   local surfaces=checkedSandSurfaces(ramps and ramps.sandRidgeSurfaces,w,h,true)
@@ -381,8 +385,9 @@ function PC.heightFunction(hs,w,h,ramps)
     local ix,iz=floor(cx),floor(cy)
     if ix<0 or iz<0 or ix>=w or iz>=h then return nil end
     if surfaces then local height=sandHeight(surfaces,w,cx,cy);if height then return height end end
-    for _,r in ipairs(copied)do
-      if ix==r.x and iz==r.z then
+    do
+      local r=copied[iz*w+ix+1]
+      if r then
         if r.northEdge then local q=r.northEdge;local t=(cy-r.z)/q.width;if t>=1 then return r.south end;local f=t*4;local i=math.min(4,floor(f)+1);return q.samples[i]+(q.samples[i+1]-q.samples[i])*(f-i+1)end
         if r.shore16 then local i=floor((cy-r.z)*16)*16+floor((cx-r.x)*16)+1;return r.shore16:sub(i,i)=="1" and r.north or r.south end
         return r.north+(r.south-r.north)*(cy-r.z)
@@ -860,6 +865,11 @@ function PC:_load(scene, rk, full, input, plan, host, hdr)
     host.treeWorkMs,host.treeSliceMs=work*1000,longest*1000
     host.yield()
   end
+  -- Retro records store baseTris before grass, trees and lights. Match
+  -- the live Scene count. Without retro the stored count includes lights.
+  if m.retro and rec.lightRecord then
+    rec.tris = rec.tris + rec.lightRecord.vertexCount / 3
+  end
   if host.markStage then host.markStage("finalize") end
   P:close()
   rec.cachePartReader=nil
@@ -943,15 +953,36 @@ local function pendingBytes(info)
   local n = info.maskBytes and #info.maskBytes or 0
   local g = info.glassData
   if g then n = n + 8 * ((g.under and #g.under or 0) + (g.over and #g.over or 0)) end
-  -- Foreground stamps can be shared, but CPU-worker restores own fresh arrays.
-  -- Conservatively budget both; one oversized bounded record may run alone.
-  if info.voxelTrees then
-    n=n+#info.voxelTrees.trees*128
-    for _,stamp in pairs(info.voxelTrees.stamps) do
-      n=n+(#stamp.under+#stamp.over)*256
+  -- Context:stamp in mesh/FrlgVoxelTree keeps these immutable templates
+  -- resident for the entire renderer lifetime. Charge the queue only for
+  -- additional arrays. A worker copy can have the same name and contents.
+  local trees = info.voxelTrees
+  local resident = 0
+  if trees then
+    local ok, tree = pcall(V.require, "mesh/FrlgVoxelTree")
+    local shared = ok and tree and tree.stampCache and tree.stampCache[trees.pair]
+    n = n + #trees.trees * 128
+    for key, stamp in pairs(trees.stamps) do
+      local bytes = (#stamp.under + #stamp.over) * 256
+      if shared and shared[key] == stamp then
+        resident = resident + bytes
+      else
+        n = n + bytes
+      end
     end
   end
-  return n
+  return n, resident
+end
+
+local function dropped(pc, item, reason, incoming)
+  local rec = item.rec
+  local info = rec and rec.pcInfo
+  pc.stats.dropped = pc.stats.dropped + 1
+  if pc.stats.dropped <= 12 then
+    pc:_say("drop reason=%s map=%s rk=%s bytes=%d incoming=%s incomingBytes=%d", reason,
+      tostring(rec and rec.key), item.shortKey or "-", item.bytes or (info and info.pendBytes) or 0,
+      tostring(incoming and incoming.key or "-"), incoming and incoming.pcInfo and incoming.pcInfo.pendBytes or 0)
+  end
 end
 
 -- Records wait here, each holding its mask bytes and glass lists (Lua heap!). The queue is bounded by count
@@ -959,18 +990,25 @@ end
 function PC:submit(scene, rec)
   local info = rec.pcInfo
   if not info then return end
-  info.pendBytes = pendingBytes(info)
+  local bytes, resident = pendingBytes(info)
+  info.pendBytes = bytes
+  local shortKey = info.rk and info.rk:sub(1, 8)
+  if resident > 0 and not self.loggedShared and not rec.isBorder then
+    self.loggedShared = true
+    self:_say("queue map=%s rk=%s bytes=%d residentTemplateBytes=%d", tostring(rec.key), shortKey or "-", bytes, resident)
+  end
   local function total()
     local n = 0
     for _, it in ipairs(self.pending) do n = n + (it.rec.pcInfo and it.rec.pcInfo.pendBytes or 0) end
     return n
   end
   while #self.pending > 0 and (#self.pending >= PC.MAX_PENDING or total() + info.pendBytes > PC.MAX_PENDING_BYTES) do
+    local reason = #self.pending >= PC.MAX_PENDING and "count" or "bytes"
     local old = table.remove(self.pending, 1)
+    dropped(self, old, reason, rec)
     if old.rec then old.rec.pcInfo = nil end
-    self.stats.dropped = self.stats.dropped + 1
   end
-  self.pending[#self.pending + 1] = { rec = rec, scene = scene }
+  self.pending[#self.pending + 1] = { rec = rec, scene = scene, shortKey = shortKey, bytes = bytes }
 end
 
 function PC:dropPending()
@@ -1130,6 +1168,7 @@ function PC:_captureBody(item)
     if occ then
       local st = { nodes = 0 }
       m.occluders = {
+        interiorPlanes = occ.interiorPlanes,
         throwTops = occ.throwTops,
         trees = occ.trees and F.project(occ.trees, 2, st) or nil,
         buildings = occ.buildings and F.project(occ.buildings, 3, st) or nil,
@@ -1246,8 +1285,10 @@ function PC:pump(scene, stop)
         table.remove(self.pending, i)
         local rec = it.rec
         if rec and rec.pcInfo and rec.opaque and stillPlaced(scene, rec) then item = it; break end
-        if rec then rec.pcInfo = nil end
-        if rec then self.stats.dropped = self.stats.dropped + 1 end
+        if rec then
+          dropped(self, it, not rec.pcInfo and "released" or not rec.opaque and "no-mesh" or "replaced")
+          rec.pcInfo = nil
+        end
       end
     end
     if not item then
@@ -1265,8 +1306,8 @@ function PC:pump(scene, stop)
   self._stop = math.min(stop, t + PC.CAPTURE_MS / 1000)
   local rec = self.item.rec
   if not rec.opaque or not stillPlaced(scene, rec) then
+    dropped(self, self.item, "gone-during-capture")
     self:_abortCapture("record gone")
-    self.stats.dropped = self.stats.dropped + 1
     return
   end
   local ok, a, b = coroutine.resume(self.co)

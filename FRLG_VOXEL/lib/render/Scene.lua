@@ -18,6 +18,7 @@
 -- the draw distance. Border rings have their own 3-slot cache keyed by a
 -- signature and are replaced only once their successor is built.
 local V = ...
+local Grotto=V.require("cave/Grotto")
 local RockOutline=V.require("render/PowerRockOutline")
 local SilphStone=V.require("render/SilphStone")
 local InteriorGlass=V.require("render/InteriorGlass")
@@ -189,6 +190,33 @@ local function makeMesh(verts, image)
   if not ok or not mesh then return nil, tostring(mesh) end
   mesh:setTexture(image)
   return mesh
+end
+
+function Scene.interiorPlanes(geom)
+  -- Only solid interior faces belong here. The removable fourth wall and
+  -- ceiling live in the separate shell and must never stop the camera.
+  local planes={}
+  for _,list in ipairs({geom.opaque or {},geom.cutoutUnder or {}}) do
+    for i=1,#list-2,3 do
+      local a,b,c=list[i],list[i+1],list[i+2]
+      local lo=math.min(a[2],b[2],c[2])
+      local hi=math.max(a[2],b[2],c[2])
+      if hi-lo>=.25 then
+        local x0,x1=math.min(a[1],b[1],c[1]),math.max(a[1],b[1],c[1])
+        local z0,z1=math.min(a[3],b[3],c[3]),math.max(a[3],b[3],c[3])
+        if (x1==x0 and z1-z0>=.35) or (z1==z0 and x1-x0>=.35) then
+          -- Quad halves usually have identical bounds and are adjacent.
+          local j=#planes
+          if j==0 or planes[j-5]~=x0 or planes[j-4]~=x1 or planes[j-3]~=z0
+            or planes[j-2]~=z1 or planes[j-1]~=lo or planes[j]~=hi then
+            planes[j+1],planes[j+2],planes[j+3]=x0,x1,z0
+            planes[j+4],planes[j+5],planes[j+6]=z1,lo,hi
+          end
+        end
+      end
+    end
+  end
+  if #planes>0 then return planes end
 end
 
 -- Ground height per cell derived from the geometry itself: the LOWEST
@@ -584,12 +612,13 @@ end
 -- Upload `list` (a vertex list) into a new mesh in slices. The mesh is handed
 -- to own(mesh) BEFORE the first slice so a cancelled build releases it.
 -- -> mesh | nil, err
-local function slicedMesh(format, list, own)
+local function slicedMesh(format, list, own, step)
   local n = #list
   local okM, mesh = pcall(love.graphics.newMesh, format, n, "triangles", "static")
   if not okM or not mesh then return nil, tostring(mesh) end
   own(mesh)
-  local step = Scene.SLICE_VERTS
+  step = step or Scene.SLICE_VERTS
+  yieldPoint()
   local part = {}
   for first = 1, n, step do
     local last = math.min(n, first + step - 1)
@@ -606,14 +635,14 @@ end
 -- Sliced variant of one chunk's upload (main mesh, then AO / emit meshes).
 -- The chunk record goes into `out` before any slice; on a failed sliced
 -- upload the chunk falls back to makeMesh (Lab 52) in the same slot.
-local function uploadSliced(out, bk, image)
+local function uploadSliced(out, bk, image, step)
   local ch = { mesh = nil, aoMesh = nil, emitMesh = nil, tris = #bk.list / 3,
     x0 = bk.x0, y0 = bk.y0, z0 = bk.z0, x1 = bk.x1, y1 = bk.y1, z1 = bk.z1 }
   local slot = #out + 1
   local placeholder = { release = function() end }
   ch.mesh = placeholder
   out[slot] = ch
-  local mesh = slicedMesh(Shaders.FORMAT, bk.list, function(m) ch.mesh = m end)
+  local mesh = slicedMesh(Shaders.FORMAT, bk.list, function(m) ch.mesh = m end, step)
   if mesh then
     mesh:setTexture(image)
   else
@@ -624,7 +653,7 @@ local function uploadSliced(out, bk, image)
   end
   ch.mesh = mesh
   if bk.ao then
-    local am = slicedMesh(AO_FORMAT, bk.ao, function(m) ch.aoMesh = m end)
+    local am = slicedMesh(AO_FORMAT, bk.ao, function(m) ch.aoMesh = m end, step)
     if am then
       local okAttach = pcall(mesh.attachAttribute, mesh, "VertexAO", am)
       if not okAttach then pcall(am.release, am); ch.aoMesh = nil end
@@ -633,7 +662,7 @@ local function uploadSliced(out, bk, image)
     end
   end
   if bk.emit then
-    local em = slicedMesh(EMIT_FORMAT, bk.emit, function(m) ch.emitMesh = m end)
+    local em = slicedMesh(EMIT_FORMAT, bk.emit, function(m) ch.emitMesh = m end, step)
     if em then
       local okAttach = pcall(mesh.attachAttribute, mesh, "VertexEmit", em)
       if not okAttach then pcall(em.release, em); ch.emitMesh = nil end
@@ -644,14 +673,15 @@ local function uploadSliced(out, bk, image)
   return ch
 end
 
-local function chunked(verts, image, size, aoList, emitList, owner, layer)
+local function chunked(verts, image, size, aoList, emitList, owner, layer, stream)
   local out = {}
   if owner then owner[layer]=out end
   if type(verts) ~= "table" or #verts < 3 or not image then return out end
   local hasAO = type(aoList) == "table" and #aoList >= #verts
   local hasEmit = type(emitList) == "table" and #emitList >= #verts
   local buckets, order = {}, {}
-  local every = sliceOn() and Scene.SLICE_TRIS or nil
+  local step = stream and 768 or Scene.SLICE_VERTS
+  local every = stream and 192 or sliceOn() and Scene.SLICE_TRIS or nil
   local left = every
   for i = 1, #verts - 2, 3 do
     if left then
@@ -677,11 +707,11 @@ local function chunked(verts, image, size, aoList, emitList, owner, layer)
   table.sort(order)
   for _, key in ipairs(order) do
     local bk = buckets[key]
-    local sliced = every and #bk.list > Scene.SLICE_VERTS
+    local sliced = every and #bk.list > step
     local mesh, err
     if sliced then
       local ch
-      ch, err = uploadSliced(out, bk, image)
+      ch, err = uploadSliced(out, bk, image, step)
       mesh = ch and ch.mesh
       buckets[key] = nil
     else
@@ -842,6 +872,8 @@ function Scene.roomInside(rec, lx, lz)
 end
 
 -- Visibility of one shell group for an eye at map-local (ex, ey, ez).
+-- PC "follow" applies the wall planes regardless of the eye cell and keeps
+-- the ceiling below its cutaway height. Other modes are unchanged.
 -- mode: "first" (first person: everything), "third" (wall kinds while the
 -- camera is inside the room -- `inside` ~= false -- and on the room side of
 -- the plane, and the trainer (fx, fz; optional) too: a wall with the camera
@@ -854,17 +886,23 @@ end
 -- mode given): nothing.
 function Scene.roomVisible(group, ex, ey, ez, mode, shell, inside, fx, fz)
   if mode == "first" then return true end
-  if mode ~= "third" and mode ~= "halfspace" then return false end
+  -- PC follow cameras can orbit over a void cell while the trainer is
+  -- inside. Test each wall plane instead of dropping the entire shell.
+  local follow=mode=="follow"
+  if not follow and mode ~= "third" and mode ~= "halfspace" then return false end
   local m = Scene.ROOM_MARGIN
   if SHELL_WALL[group.kind] then
     local nx, nz, d = group.nx or 0, group.nz or 0, group.d or 0
-    if mode == "third" then
-      if inside == false then return false end
+    if mode == "third" or follow then
+      if not follow and inside == false then return false end
       if fx and fz and nx * fx + nz * fz + d <= 0 then return false end
     end
     return nx * ex + nz * ez + d > m
   end
   if mode == "third" then return false end
+  -- Low follow cameras see the inside of the ceiling. A high boom must
+  -- never see a lid between the camera and the play surface.
+  if follow and shell and shell.openAir then return false end
   local y0 = group.y0
   if shell and shell.ceilY and shell.W then
     local cx, cz = math.floor(ex), math.floor(ez)
@@ -874,6 +912,7 @@ function Scene.roomVisible(group, ex, ey, ez, mode, shell, inside, fx, fz)
     end
   end
   if type(y0) ~= "number" then return false end
+  if follow and type(group.y0)=="number" then y0=math.min(group.y0,y0) end
   return ey < y0 - m
 end
 
@@ -893,8 +932,8 @@ function Scene.shellFrame(rec, eye, mode, focus)
   end
   local ex, ey, ez = (eye[1] or 0) - (rec.ox or 0), eye[2] or 0, (eye[3] or 0) - (rec.oz or 0)
   local inside, fx, fz = nil, nil, nil
-  if mode == "third" then
-    inside = Scene.roomInside(rec, ex, ez)
+  if mode == "third" or mode == "follow" then
+    if mode=="third" then inside = Scene.roomInside(rec, ex, ez) end
     if type(focus) == "table" and focus[1] and focus[3] then fx, fz = focus[1] - (rec.ox or 0), focus[3] - (rec.oz or 0) end
   end
   local vis = info.vis
@@ -957,6 +996,7 @@ local function releaseRecord(rec)
   if rec.cachePartReader then rec.cachePartReader:close();rec.cachePartReader=nil end
   InteriorDoorLive.release(rec.interiorDoorState);rec.interiorDoorState=nil
   Shrubs.release(rec)
+  if rec.grottoTex then rec.grottoTex:release();rec.grottoTex=nil end
   RockOutline.release(rec.rockOutline);rec.rockOutline=nil
   if rec.stoneMesh then rec.stoneMesh:release();rec.stoneMesh=nil end
   InteriorGlass.release(rec.interiorGlass);rec.interiorGlass=nil
@@ -971,7 +1011,7 @@ local function releaseRecord(rec)
   if rec.frVoxelOwner then rec.frVoxelOwner:releaseRecord(rec) end
   rec.shellDraw = nil -- interiors-team (S2)
   rec.pcInfo = nil -- Lab 57: a record released before its cache write is dropped from the queue
-  for _, key in ipairs({ "opaque", "under", "over", "keyed", "shell" }) do -- interiors-team (S2): + the room shell
+  for _, key in ipairs({ "opaque", "under", "over", "keyed", "shell", "grotto", "storeDeck", "district", "districtOver" }) do -- interiors-team (S2): + the room shell
     for _, ch in ipairs(rec[key] or {}) do
       if ch.mesh and ch.mesh.release then pcall(ch.mesh.release, ch.mesh) end
       -- worker "atmos" (coordinator review round 2): the attached AO-only
@@ -1351,26 +1391,63 @@ function Scene.waterSummary(input, geom)
            seaY = seaY, seaPx = seaPx, seaRects=seaRects }
 end
 
+-- Worker buckets retain their original draw bounds and order. Attach the
+-- mesh to the in-flight record before any yield so cancellation can free it.
+local function streamMesh(c,field,format,data,stride)
+  local count=c.tris*3
+  assert(data:getSize()==stride*count)
+  yieldPoint()
+  local mesh
+  local batch=1536
+  if deadline and count>batch and love.data.newDataView then
+    mesh=love.graphics.newMesh(format,count,'triangles','static')
+    c[field]=mesh
+    for start=1,count,batch do
+      yieldPoint()
+      local bytes=math.min(batch,count-start+1)*stride
+      local span=love.data.newDataView(data,(start-1)*stride,bytes)
+      mesh:setVertices(span,start)
+      span:release()
+    end
+  else
+    mesh=love.graphics.newMesh(format,data,'triangles','static')
+    c[field]=mesh
+  end
+  yieldPoint()
+  return mesh
+end
+
 local function uploadStream(bytes,image,owner)
   local out={}
   owner.opaque=out
   assert(Scene.CHUNK==16)
   for _,c in ipairs(bytes.buckets)do
-    assert(c.bytes:getSize()==96*c.tris)
-    local mesh=love.graphics.newMesh(Shaders.FORMAT,c.bytes,'triangles','static')
-    
-    c.mesh=mesh;c.bytes=nil
-    out[#out+1]=c;mesh:setTexture(image)
+    out[#out+1]=c
+    local mesh=streamMesh(c,'mesh',Shaders.FORMAT,c.bytes,32)
+    c.bytes=nil
+    mesh:setTexture(image)
     if c.emission then
-      local e=love.graphics.newMesh(EMIT_FORMAT,c.emission,'triangles','static')
-      c.emitMesh=e;mesh:attachAttribute('VertexEmit',e)
-      c.emitMesh=e;c.emission=nil
+      local e=streamMesh(c,'emitMesh',EMIT_FORMAT,c.emission,4)
+      c.emission=nil
+      mesh:attachAttribute('VertexEmit',e)
     end
     yieldPoint()
   end
   return out
 end
 
+function Scene.attachStore(rec,terrace)
+  if rec.opaque and terrace then
+    if terrace.mode=='street' then
+      rec.storeTex=terrace.texture
+      rec.storeDeck=chunked(terrace.deck,rec.storeTex,16,nil,nil,rec.buildOwner and rec,'storeDeck')
+    elseif terrace.district then
+      rec.districtTex,rec.districtOverTex=terrace.city,terrace.cityOver
+      rec.district=chunked(terrace.district,rec.districtTex,24,nil,nil,rec.buildOwner and rec,'district')
+      rec.districtOver=chunked(terrace.districtOver,rec.districtOverTex,24,nil,nil,rec.buildOwner and rec,'districtOver')
+    end
+  end
+end
 
 function Scene:_build(key, input, job)
   InteriorRoomStyle.bindStyle(self,key,input) -- same admission on fresh and warm records
@@ -1396,6 +1473,10 @@ function Scene:_build(key, input, job)
       signOwner.signRuntime = nil
       self.inflight[signOwner] = nil; signOwner.buildOwner = nil
       if not self.retroGrass then self.inflight[hit] = true; hit.buildOwner = self; hit.buildCoroutine = coroutine.running() end
+    end
+    if not input.isBorder and (input.mapId=='FR_CELADON_CITY' or input.mapId=='FR_CELADON_CITY_DEPARTMENT_STORE_ROOF') then
+      -- Ancillary layers use independent atlas pairs and are not serialized.
+      Scene.attachStore(hit,V.require('render/StoreDeck').make(input,yieldPoint))
     end
     return hit
   end
@@ -1426,6 +1507,21 @@ function Scene:_build(key, input, job)
     caveOwner={compiledCaveImage=geom.compiledCaveImage,buildOwner=self,buildCoroutine=coroutine.running()}
     self.inflight[caveOwner]=true
   end
+  local terrace
+  if not input.isBorder and (input.mapId=='FR_CELADON_CITY' or input.mapId=='FR_CELADON_CITY_DEPARTMENT_STORE_ROOF') then
+    terrace=V.require('render/StoreDeck').make(input,yieldPoint)
+    if terrace and terrace.mode=='play' then
+      -- Keep the original query, stair warp, NPCs, collision and scene ownership.
+      -- This is a render-only copy, never a mutation of a cached record.
+      local copy={}
+      for k,v in pairs(geom)do copy[k]=v end
+      geom=copy
+      geom.opaque=terrace.deck
+      geom.cutoutUnder,geom.cutoutOver,geom.cutoutKeyed={},{},{}
+      geom.roomShell={openAir=true}
+      geom.southWalls,geom.ao,geom.buildingInfo=nil,nil,nil
+    end
+  end
   local tMesh = (now() - t0) * 1000
   yieldPoint()
   local atlas = input.atlas
@@ -1436,6 +1532,7 @@ function Scene:_build(key, input, job)
     isBorder = input.isBorder or nil,
   }
   rec.interiorDoorState=InteriorDoorLive.new(atlas)
+  rec.stockOver=atlas.stockInventory and atlas.overImage or nil
   rec.compiledCaveImage=geom.compiledCaveImage
   rec.compiledCaveQuery=geom.compiledCaveQuery
   rec.compiledCaveAnimation=geom.compiledCaveAnimation
@@ -1445,7 +1542,7 @@ function Scene:_build(key, input, job)
     self.inflight[rec]=true;rec.buildOwner=self;rec.buildCoroutine=coroutine.running()
   end
   rec.healerFR = geom.roomShell and geom.roomShell.healerFR or nil
-  SilphStone.attach(rec,input,V.require)
+  Scene.attachFlues(rec,input);Scene.attachFountain(rec,input);SilphStone.attach(rec,input,V.require)
   RockOutline.attach(rec,input,geom,V.require)
   rec.interiorGlass=InteriorGlass.new(geom.roomShell and geom.roomShell.martGlass)
   if signOwner then -- the record now owns the sign resources
@@ -1472,25 +1569,40 @@ function Scene:_build(key, input, job)
   -- attaches nothing and the shader's missing-attribute default (0.0) means
   -- no glow -- no rec-level on/off flag needed, unlike rec.aoOpaque/aoUnder.
   local buildingInfo = geom.stats and geom.stats.buildingInfo
+  if geom.streamBuffer then yieldPoint();pumpStage(self,"neighbor-opaque",key) end
   local wins = windowList(buildingInfo)
   local hitsOpaque, hitsUnder, hitsOver = {}, {}, {}
-  local sliceEvery = sliceOn() and Scene.SLICE_TRIS or nil -- Lab 59: window flags are checkpointed too (output-neutral)
+  local sliceEvery = geom.streamBuffer and 192 or sliceOn() and Scene.SLICE_TRIS or nil -- Lab 59: window flags are checkpointed too (output-neutral)
   local emitOpaqueList = wins and windowFlagsFor(geom.opaque, nil, hitsOpaque, wins, sliceEvery) or nil
   local e1, e2, e3
   if geom.streamBuffer then rec.opaque=uploadStream(geom.streamBuffer,atlas.image,rec) else
     rec.opaque, e1 = chunked(geom.opaque, geom.compiledCaveImage or atlas.image, Scene.CHUNK, rec.aoOpaque and ao.opaque or nil, emitOpaqueList,rec.buildOwner and rec,"opaque")
   end
+  Scene.attachStore(rec,terrace)
+  if rec.opaque and input.kind=="cave" then
+    local envelope,data,_,_,clearY=Grotto.make(input,geom)
+    rec.grottoClearY=clearY
+    if envelope then
+      rec.grottoTex=love.graphics.newImage(data,{mipmaps=false});data:release()
+      rec.grottoTex:setFilter("nearest","nearest")
+      rec.grottoTex:setWrap("repeat","repeat")
+      rec.grotto=chunked(envelope,rec.grottoTex,Scene.CHUNK,nil,nil,rec.buildOwner and rec,"grotto")
+    end
+  end
   if rec.opaque then
+    if geom.streamBuffer then yieldPoint();pumpStage(self,"neighbor-under",key) end
     local emitUnderList = wins and windowFlagsFor(geom.cutoutUnder, nil, hitsUnder, wins, sliceEvery) or nil
-    rec.under, e2 = chunked(geom.cutoutUnder, atlas.image, Scene.CHUNK, rec.aoUnder and ao.cutoutUnder or nil, emitUnderList,rec.buildOwner and rec,"under")
+    rec.under, e2 = chunked(geom.cutoutUnder, atlas.image, Scene.CHUNK, rec.aoUnder and ao.cutoutUnder or nil, emitUnderList,rec.buildOwner and rec,"under",geom.streamBuffer)
   end
   if rec.under then
+    if geom.streamBuffer then yieldPoint();pumpStage(self,"neighbor-over",key) end
     local emitOverList = wins and windowFlagsFor(geom.cutoutOver, nil, hitsOver, wins, sliceEvery) or nil
-    rec.over, e3 = chunked(geom.cutoutOver, atlas.overImage or atlas.image, Scene.CHUNK, nil, emitOverList,rec.buildOwner and rec,"over")
+    rec.over, e3 = chunked(geom.cutoutOver, atlas.overImage or atlas.image, Scene.CHUNK, nil, emitOverList,rec.buildOwner and rec,"over",geom.streamBuffer)
   end
   -- The glass texels of those window triangles, from the CPU atlas copies,
   -- into this pair's emissive masks (Emissive:addGlass; unioned across every
   -- map built with the pair). Failure here only means no glow.
+  if geom.streamBuffer then yieldPoint();pumpStage(self,"neighbor-glass",key) end
   if wins and rec.over and input.pair and (#hitsOpaque + #hitsUnder + #hitsOver) > 0 then
     local okA, underData, overData = pcall(self._atlasData, self, input.pair) -- Lab 59 (was pairAtlases)
     if okA and (underData or overData) then
@@ -1520,13 +1632,15 @@ function Scene:_build(key, input, job)
   local e4
   if rec.over then
     -- review R2: optional list drawn with the colour-keyed under atlas
-    rec.keyed, e4 = chunked(geom.cutoutKeyed, atlas.image, Scene.CHUNK,nil,nil,rec.buildOwner and rec,"keyed")
+    if geom.streamBuffer then yieldPoint();pumpStage(self,"neighbor-keyed",key) end
+    rec.keyed, e4 = chunked(geom.cutoutKeyed, atlas.image, Scene.CHUNK,nil,nil,rec.buildOwner and rec,"keyed",geom.streamBuffer)
   end
   if not (rec.opaque and rec.under and rec.over and rec.keyed) then
     releaseRecord(rec)
     return nil, "mesh upload failed: " .. tostring(e1 or e2 or e3 or e4)
   end
   if signState or (geom.signFaces and #geom.signFaces > 0) then -- Lab 57 SIGNS: one static quad per emitted face
+    if geom.streamBuffer then yieldPoint();pumpStage(self,"neighbor-signs",key) end
     local okU, signErr = false, "sign runtime missing"
     if SignRuntime then okU, signErr = SignRuntime.upload(signState, geom.signFaces, Shaders.FORMAT) end
     if not okU then
@@ -1569,7 +1683,8 @@ function Scene:_build(key, input, job)
     end
     -- W6 r2 (battle cutaway, lib/battle/BattleOccluders.lua): what stands on
     -- this map, map-local cells; plain tables the mesher already built
-    rec.occluders = { trees = geom.treeOccluders, throwTops = geom.throwTops,
+    rec.occluders = { interiorPlanes = input.kind=="indoor" and Scene.interiorPlanes(geom) or nil,
+      trees = geom.treeOccluders, throwTops = geom.throwTops,
       buildings = geom.stats and geom.stats.buildingInfo or nil,
       blocks = geom.stats and geom.stats.blockInfo or nil }
   end
@@ -1578,6 +1693,7 @@ function Scene:_build(key, input, job)
     local okW, water = pcall(Scene.waterSummary, input, geom)
     if okW then rec.water = water end
   end
+  if geom.streamBuffer then yieldPoint() end
   pumpStage(self,"build-light",key)
   rec.meshMs = tMesh
   rec.shadowMs = 0
@@ -1635,14 +1751,16 @@ function Scene:_build(key, input, job)
   end
   if pcCtx then pcCtx.voxelTrees=geom.frVoxelTrees end -- CPU-only capture input; no GPU records
   if self.voxelTrees and geom.frVoxelTrees then
+    yieldPoint()
     local treeTris=self.voxelTrees:build(rec,geom.frVoxelTrees)
     rec.tris=rec.tris+treeTris
     if pcCtx then pcCtx.voxelTreeTris=treeTris end
   end
   if self.lighting and not sunless(input) and not input.isBorder then
+    yieldPoint()
     rec.lightRecord=LightingBuild.build(Scene,self,geom,input,key,yieldPoint,function(light)
       rec.lightRecord=light;self.inflight[rec]=true;rec.buildOwner=self;rec.buildCoroutine=coroutine.running()
-    end)
+    end,{opaque=hitsOpaque,cutoutUnder=hitsUnder,cutoutOver=hitsOver})
     rec.tris=rec.tris+rec.lightRecord.vertexCount/3
   end
   rec.buildMs = (now() - t0) * 1000
@@ -1705,7 +1823,9 @@ function Scene:_pcSettings(input, plan)
   end
   return ("sh=%d;sun=%s;sl=%s;rg=%d;plan=%s;sg=%d"):format(self.shadows and 1 or 0, sun, slice,
     self.retroGrass and 1 or 0, tostring(plan), input.signCompat and 1 or 0) -- Lab 57 SIGNS: the sign gate changes sign geometry
-    .. rocks .. ";sd=" .. self:_pcSignDigest(input) .. ";vt=" .. (VoxelTrees.active() and "1" or "0")
+    .. ((input.mapId=="FR_CELADON_CITY" or input.mapId=="FR_CELADON_CITY_DEPARTMENT_STORE_ROOF") and ";celadonEaves=1" or "")
+    .. (input.mapId=="FR_SILPH_CO_1F" and ";liveSpray=2" or "")
+    .. (input.kind=="indoor" and ";planes=1" or "") .. rocks .. ";sd=" .. self:_pcSignDigest(input) .. ";vt=" .. (VoxelTrees.active() and "1" or "0")
 end
 
 -- Top of _build. -> nil (cache off / bypassed) | ctx; ctx.rec is a finished record on a hit.
@@ -1746,8 +1866,11 @@ function Scene:_pcBegin(key, input, signState, host)
     if SignRuntime then host.signUpload, host.signRelease = SignRuntime.upload, SignRuntime.release end
     local rec,why = pc:tryLoad(self, rk, full, input, plan, host)
     if why==PCmod.CANCELLED then return {cancelled=true} end
-    if rec then SilphStone.attach(rec,input,V.require);RockOutline.attach(rec,input,nil,V.require) end
-    if rec then rec.interiorDoorState=InteriorDoorLive.new(input.atlas) end
+    if rec then Scene.attachFlues(rec,input);Scene.attachFountain(rec,input);SilphStone.attach(rec,input,V.require);RockOutline.attach(rec,input,nil,V.require) end
+    if rec then
+      rec.interiorDoorState=InteriorDoorLive.new(input.atlas)
+      rec.stockOver=input.atlas.stockInventory and input.atlas.overImage or nil
+    end
     host.signState = nil
     if treeGeneration~=VoxelTrees.generation() or voxelTreeMode~=(VoxelTrees.active()==true) then
       if rec then releaseRecord(rec) end
@@ -1869,10 +1992,26 @@ end
 -- Lab 55 seam: the ONE place a finished record enters the cache (a precache
 -- would hook in here). Same statements, same order as Lab 52's _buildJob
 -- tail; then a deferred mask job (FAR SHADOWS "defer") when one is due.
+local Visibility49
+if love and love.system and love.system.getOS and love.system.getOS()=='Android' then
+  local ok,lib=pcall(require,'src.render.QuestVisibility')
+  if ok then Visibility49=lib else print('[FR49] Lua visibility fallback '..tostring(lib)) end
+end
 function Scene:_commit(job, rec)
+  -- Static chunk bounds are immutable after build. Keep moving map offsets per draw.
+  if Visibility49 and Visibility49.layers and not rec.shell and not rec.compiledCaveQuery then
+    rec.staticSelect=Visibility49.layers(rec)
+  end
+  if Visibility49 and not rec.staticSelect then
+    for _,layer in ipairs({'opaque','under','over','keyed'}) do
+      local a=rec[layer]
+      if a and #a>=8 then a.select49=Visibility49.boxes(a,false) end
+    end
+  end
   local store = job.border and self.borders or self.cache
   local old = store[job.key]
   if job.border then rec.edgeRects=job.edgeRects end
+  if job.stream and job.key=="FR_SAFFRON_CITY_CONNECTION" then rec.gateReuse=true end
   store[job.key] = rec
   if not job.border and (rec.compiledCaveQuery or (old and old.compiledCaveQuery)) then
     CavePlacement.refreshPlacements(self)
@@ -2027,8 +2166,15 @@ local Edge = {
   FR_ROUTE_15=true, FR_ROUTE_17=true, FR_ROUTE_18=true, FR_ROUTE_19=true,
   FR_FUCHSIA_CITY=true
 }
+Edge.preparePairs={FR_ROUTE_11='FR_VERMILION_CITY',FR_VERMILION_CITY='FR_ROUTE_11',
+    FR_ROUTE_7='FR_CELADON_CITY',FR_CELADON_CITY='FR_ROUTE_7'}
+function Edge.approach(root,other)
+  if Edge[root]==true then return not other or Edge[other]==true end
+  local dst=Edge.preparePairs[root]
+  return dst and (not other or other==dst)
+end
 function Edge.next(self,game,focus)
-  if not (focus and streaming() and Edge[self.rootId]==true and self:ready()
+  if not (focus and streaming() and Edge.approach(self.rootId) and self:ready()
       and self.rootDef and farMode()=='off' and Solar.mode()=='fixed') then return end
   local t=now()
   if t<(self._edgeCheck or 0) then return end
@@ -2037,7 +2183,7 @@ function Edge.next(self,game,focus)
   if not center or (self.residentTris or 0)>=Scene.RESIDENT_TRIS then return end
   local best,dist=nil,16*16
   for _,p in ipairs(self.placed) do
-    if not p.border and p.key~=self.rootId and Edge[p.key]==true then
+    if not p.border and p.key~=self.rootId and Edge.approach(self.rootId,p.key) then
       local L=p.def and p.def.midLayout
       local cached=self.cache[p.key]
       if L and cached and not cached.failed and not cached.empty then
@@ -2148,7 +2294,7 @@ function Scene:sync(game)
     if streaming() then
       self.streamGeneration=(self.streamGeneration or 0)+1
       local a=self.active
-      if a and a.job.speculative then
+      if a and (a.job.speculative or a.job.deferredGate and a.job.stream) then
         if shiftX~=nil and rootId==a.job.key and not self.cache[rootId] then
           a.job.adopted=true;a.job.root=true;a.job.ox=0;a.job.oy=0
           a.job.generation=self.streamGeneration
@@ -2161,6 +2307,7 @@ function Scene:sync(game)
     local previous=shiftX~=nil and self.rootId or nil
     self._edgeCheck,self._edgeTried=nil,nil
     self.rootId, self.rootDef = rootId, rootDef
+    self.inletArrival = nil
     self.placed = {}
     -- Lab 55: deferred mask jobs survive a root change (their records stay
     -- cached); there are none unless FAR SHADOWS is "defer"
@@ -2171,13 +2318,33 @@ function Scene:sync(game)
     for i, e in ipairs(entries) do
       self.placed[#self.placed + 1] = { key = e.id, id = e.id, def = e.def, ox = e.ox, oy = e.oy }
       local rec = self.cache[e.id]
+      -- The entire western skyline is in sight at the Route 7 gate. A hard
+      -- arrival needs the city's actual GPU record, even from >8 tiles away.
+      -- Ordinary scroll connections keep the predictive streaming policy.
+      -- The inlet is visible from the doorstep, beyond the usual eight-cell
+      -- radius. Prioritize only a placed, missing inlet on a hard cut. A
+      -- walking re-root still streams without a new presentation barrier.
+      local inlet=shiftX==nil and ((rootId=="FR_PALLET_TOWN" and e.id=="FR_ROUTE_21_NORTH")
+        or (rootId=="FR_ROUTE_21_NORTH" and e.id=="FR_PALLET_TOWN"))
+      local skyline=inlet or (questPump and shiftX==nil and rootId=="FR_ROUTE_7"
+        and e.id=="FR_CELADON_CITY" and streaming())
+      if skyline and rec and (rec.failed or rec.empty) then
+        self.cache[e.id]=nil
+        rec=nil
+      end
+      if rec and (rec.gateReuse or skyline) and i~=1 and rec.layoutVersion~=WS.layoutVersion(e.def.midLayout) then
+        self.cache[e.id]=nil
+        releaseRecord(rec)
+        rec=nil
+      end
       local stale = rec and not rec.failed and i == 1
         and rec.layoutVersion ~= WS.layoutVersion(e.def.midLayout)
       if not rec or rec.failed or stale then
         local L = e.def.midLayout or {}
+        if inlet then self.inletArrival=e.id end
         -- a stale (but drawable) root keeps its old meshes and rebuilds last
         self.queue[#self.queue + 1] = { key = e.id, id = e.id, ox = e.ox, oy = e.oy,
-          w = L.width or 0, h = L.height or 0, root = i == 1, staleRoot = stale or nil }
+          w = L.width or 0, h = L.height or 0, root = i == 1, staleRoot = stale or nil, arrival = skyline or nil }
       end
     end
     if self.active and self.active.job.adopted then
@@ -2254,6 +2421,8 @@ function Scene:_nextJob(focus, far)
     local d = 0
     if j.staleRoot or j.maskOnly or j.lowPri then -- Lab 55: deferred masks / look-switch rebuilds last
       d = limit
+    elseif j.arrival then
+      d = math.min(.6,limit) -- after the root and its own border
     elseif not j.root and not j.border and j.w then
       local dx = math.max(j.ox - fx, 0, fx - (j.ox + j.w))
       local dz = math.max(j.oy - fz, 0, fz - (j.oy + j.h))
@@ -2292,6 +2461,17 @@ function Scene:_finish(job, ok, done, err, co)
     if not store[job.key] then
       store[job.key] = { key = job.key, failed = true, reason = reason, used = now(), sig = job.sig }
     end
+  end
+  -- The stream fallback above retains the latch for its native retry.
+  -- A terminal failure must still exit loading, as on the Route 7 gate.
+  if job.arrival and self.inletArrival==job.key then
+    local r=self.cache[job.key]
+    self.inletArrival=nil
+    self.log("arrival "..self.rootId.." "..job.key.." "..(r and not r.failed and not r.empty and "drawable" or "failed"))
+  end
+  if job.arrival and self.rootId=="FR_ROUTE_7" then
+    local city=self.cache[job.key]
+    self.log("arrival Route7 Celadon "..(city and not city.failed and not city.empty and "drawable" or "failed"))
   end
   if job.warmBorder then self:_evict() end
   if job.key == self.rootId then self.lastRootBuild = now() end
@@ -2369,6 +2549,15 @@ function Scene:pump(game, opts)
     local rec = self.cache[self.rootId]
     if streaming() and not rec and sx==nil and opts.deferRoot then
       for _,j in ipairs(self.queue) do if j.border and j.rootId==self.rootId then j.prime=true end end
+      if questPump then
+        -- This is a hard cut with no resident destination, between frames.
+        -- The previous draw list belongs to a different coordinate system.
+        -- Keeping it visible through the hold prevented the LRU from
+        -- releasing the departed map even when over budget.
+        self.visible={}
+        local ok,err=pcall(Stream.warmGate,self)
+        if not ok then self.log("stream3352 gate warm skipped "..tostring(err)) end
+      end
     end
     if streaming() and sx~=nil and not rec then
       -- Preserve the normal readiness check. An unfinished connection owns
@@ -2384,6 +2573,10 @@ function Scene:pump(game, opts)
       -- blocked the frame for 0.2-1.1 s). Nothing draws a root without geometry (View:prepare answers "building").
       if not queued(self.queue, self.rootId) then
         table.insert(self.queue, 1, { key = self.rootId, id = self.rootId, root = true })
+      end
+      if questPump and streaming() and self.rootId=="FR_ROUTE_2" then
+        local idx=queued(self.queue,self.rootId)
+        if idx then self.queue[idx].deferredGate=true end
       end
       self.rootDeferrals = (self.rootDeferrals or 0) + 1
     elseif not rec or rec.failed then
@@ -2424,7 +2617,8 @@ function Scene:pump(game, opts)
           pumpStage(self,"idle-solar-and-cache",false)
           Solar.pump(self, yieldPoint)
           -- Lab 57: cache writes (and deletes) run only in frames with no build job, one write per frame
-          if self.precache and PCmod then pcall(self.precache.pump, self.precache, self, stop) end
+          if self.precache and PCmod then pcall(self.precache.pump, self.precache, self,
+            opts.budgetMs==1.25 and started+.0022 or stop) end
           break
         end
         if streaming() and job.w and not(job.root or job.run or job.maskOnly or job.border or job.lowPri) then
@@ -2442,14 +2636,18 @@ function Scene:pump(game, opts)
         deadline=stop
       end
       if questPump and opts.budgetMs==6 and (streaming() or not opts.deferRoot) and p and j.w and j.h
-          and not (j.root or j.border or j.run or j.maskOnly) and j.key~=self.rootId then
+          and not (j.root or j.border or j.run or j.maskOnly or j.arrival) and j.key~=self.rootId then
         local root=self.cache[self.rootId]
         local dx=math.max(j.ox-p.x,0,p.x-(j.ox+j.w))
         local dz=math.max(j.oy-p.z,0,p.z-(j.oy+j.h))
         if root and not root.failed and (streaming() or dx*dx+dz*dz>=144) then
           -- Include setup already spent in this pump, preserving a half-ms
           -- lease when setup was expensive so queued work always advances.
-          stop=math.min(stop,math.max(self._pumpTiming.start+(streaming() and .0015 or .002),started+.0005))
+          local slice=streaming() and .0015 or .002
+          -- Save frame time on distant prefetch. Re-evaluate every pump
+          -- so the normal budget returns as soon as the player approaches.
+          if streaming() and j.speculative and not j.adopted and dx*dx+dz*dz>=144 then slice=.00085 end
+          stop=math.min(stop,math.max(self._pumpTiming.start+slice,started+.0005))
           deadline=stop
         end
       end
@@ -2466,13 +2664,20 @@ function Scene:pump(game, opts)
   return sx, sz, changed
 end
 
+local function reuseStamp(r)
+  local t=r.used or 0
+  -- One shared entrance backdrop, four different gates. Rebuilding this
+  -- particular neighbor blocks arrival, so give it a short LRU advantage.
+  if r.gateReuse then return t+180 end
+  return t
+end
 local function evictStore(store, limit, keep)
   local list, count = {}, 0
   for key, rec in pairs(store) do
     count = count + 1
     if not keep[key] then list[#list + 1] = rec end
   end
-  table.sort(list, function(a, b) return (a.used or 0) < (b.used or 0) end)
+  table.sort(list, function(a, b) return reuseStamp(a)<reuseStamp(b) end)
   local i = 1
   while count > limit and list[i] do
     releaseRecord(list[i])
@@ -2533,7 +2738,7 @@ function Scene:_evictBudget(focus, far)
       end
     end
   end
-  table.sort(cand, function(a, b) return (a.rec.used or 0) < (b.rec.used or 0) end)
+  table.sort(cand, function(a, b) return reuseStamp(a.rec)<reuseStamp(b.rec) end)
   local n = 0
   for _, c in ipairs(cand) do
     if total <= Scene.RESIDENT_TRIS then break end
@@ -2700,7 +2905,7 @@ function Scene:buildsDue(focus, far)
   for _, j in ipairs(self.queue) do
     if not (j.staleRoot or j.maskOnly or j.lowPri) then
       local d = 0
-      if not j.root and not j.border and j.w then
+      if not j.root and not j.border and not j.arrival and j.w then
         local dx = math.max(j.ox - fx, 0, fx - (j.ox + j.w))
         local dz = math.max(j.oy - fz, 0, fz - (j.oy + j.h))
         d = math.sqrt(dx * dx + dz * dz)
@@ -2721,7 +2926,7 @@ function Scene:criticalDue(focus,far)
   local n=0
   local function count(j)
     if not j or j.maskOnly or j.staleRoot or j.lowPri or j.run then return end
-    if j.key==self.rootId or j.key==self.rootId..'#border' then n=n+1;return end
+    if j.arrival or j.key==self.rootId or j.key==self.rootId..'#border' then n=n+1;return end
     if j.w and j.h and not j.border and focus then
       local dx=math.max(j.ox-focus.x,0,focus.x-j.ox-j.w)
       local dz=math.max(j.oy-focus.z,0,focus.z-j.oy-j.h)
@@ -2735,6 +2940,9 @@ function Scene:criticalDue(focus,far)
 end
 
 function Scene:ready()
+  -- Also covers desktop's short neighbor warm-up timeout and a cached root
+  -- with a missing shore. Never wait on unrelated background generation.
+  if self.inletArrival then return false end
   local rec = self.rootId and self.cache[self.rootId]
   return rec ~= nil and not rec.failed and not rec.empty
 end
@@ -3074,7 +3282,9 @@ function Scene:prepareFrame(env)
         rec.keyedTex = Mip.keyed(img, frame, env.mips) or img
       end
     end
-    local over = liveImage(rec.pair, nil, true)
+    -- Stock colours occupy a reserved slot on the room-local OVER copy.
+    -- Rebinding the shared tileset here makes the contents transparent.
+    local over = rec.stockOver or liveImage(rec.pair, nil, true)
     rec.liveOverTex = over -- worker "atmos" (GW-P4): raw atlas image, for Emissive mask sizing
     rec.overTex = (over and env.mips) and Mip.get(over, frame) or over
   end
@@ -3127,12 +3337,16 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
       local sent = false
       local ox, oz = rec.ox, rec.oz
       local inside
-      if shareRange and layer ~= "shellDraw" and #chunks >= 4 then
+      local selected=rec.eyeLayers and rec.eyeLayers[layer] or chunks.select49 and chunks.select49(planes,ox,oz,env.camX,env.camZ,env.far*env.far)
+      if selected then chunks=selected
+      elseif shareRange and layer ~= "shellDraw" and #chunks >= 4 then
         chunks = rangeList(chunks, ox, oz, env)
         inside = chunks.inside
       end
       local far2 = env.far * env.far
       for i, ch in ipairs(chunks) do
+        local pass=selected
+        if not pass then
         local x0, z0, x1, z1 = ch.x0 + ox, ch.z0 + oz, ch.x1 + ox, ch.z1 + oz
         local inRange = inside and inside[i]
         if not inRange then
@@ -3140,7 +3354,9 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
           local dz = math.max(z0 - env.camZ, 0, env.camZ - z1)
           inRange = dx * dx + dz * dz <= far2
         end
-        if inRange and boxVisible(planes, x0, ch.y0, z0, x1, ch.y1, z1) then
+        pass=inRange and boxVisible(planes, x0, ch.y0, z0, x1, ch.y1, z1)
+        end
+        if pass then
           if not sent then
             sent = true
             Shaders.send(shader, "u_mvp", "row", rec.mvp)
@@ -3168,7 +3384,9 @@ local function drawLayer(self, shader, layer, tex, env, planes, counters, sizes)
             -- there), not a window's frame or the wall around it. "keyed"
             -- chunks never get VertexEmit, so they read v_emit=0.
             local emitImg
-            if rec.pair then
+            -- Managed lighting renders its own panes. Both world shaders
+            -- set u_emitGain=0 here; no legacy mask can contribute.
+            if rec.pair and not env.lightingManaged then
               local liveImg = (layer == "over") and rec.liveOverTex or rec.liveTex
               local layerKey = (layer == "over") and "over" or "under"
               -- Lab 55 EYE SCRATCH: one maskFor per frame per map layer (its
@@ -3241,10 +3459,324 @@ local function bindSignMap(self, shader, rec, env)
 end
 
 -- review R3: cutout-under and over sample mipmapped mirrors too
+function Scene.storeTexture(rec)return rec.storeTex end
+function Scene.districtTexture(rec)return rec.districtTex end
+function Scene.districtOverTexture(rec)return rec.districtOverTex end
+local function grottoTex(rec)return rec.grottoTex end
 local function opaqueTex(rec) return rec.opaqueTex or rec.liveTex end
 local function underTex(rec) return rec.opaqueTex or rec.liveTex end
 local function overTex(rec) return rec.overTex end
 local function keyedTex(rec) return rec.keyedTex or rec.liveTex end
+
+-- One static batch for all four chimneys. Both eyes see the same phase.
+do
+  local shader,puffs,stamp,phase
+  local code=[[
+varying vec2 offsetUV;
+varying float density;
+#ifdef VERTEX
+uniform highp mat4 u_mvp;
+uniform highp vec3 eye;
+uniform highp float phase;
+vec4 position(mat4 transform_projection, vec4 p) {
+  float t=fract(phase+p.y);
+  float drift=t*t;
+  vec3 origin=vec3(p.x+.94*drift+.13*t*sin(9.*t+p.x),5.52+t*3.1,37.875-.42*drift);
+  vec3 aim=normalize(eye-origin);
+  vec3 side=normalize(cross(vec3(0.,1.,0.),aim)+vec3(.0001,0.,0.));
+  vec3 up=cross(aim,side);
+  offsetUV=VertexTexCoord.xy;
+  density=smoothstep(0.,.09,t)*(1.-smoothstep(.25,1.,t));
+  vec3 q=origin+(.185+.62*t)*(side*offsetUV.x+up*offsetUV.y);
+  return u_mvp*vec4(q,1.);
+}
+#endif
+#ifdef PIXEL
+uniform float visibility;
+vec4 effect(vec4 col,Image tex,vec2 uv,vec2 px) {
+  vec2 q=(floor(offsetUV*7.)+.5)/7.;
+  float a=1.-smoothstep(.22,1.,dot(q,q));
+  return vec4(.76,.79,.81,.39*a*density*visibility);
+}
+#endif
+]]
+  function Scene.attachFlues(rec,input)
+    if input.mapId~='FR_ROUTE_10' or input.isBorder or input.pair~='general__rom_082d4b0c'
+       or not input.cellAt or input.width~=24 or input.height~=80 then return end
+    for x=4,10,2 do
+      for i,m in ipairs{797,805,813,662}do
+        local c=input.cellAt(x,33+i)
+        if not c or c.mid~=m then return end
+      end
+    end
+    rec.flues=true
+  end
+  function Scene.drawFlues(rec,env,counters)
+    local x,z=env.camX-rec.ox,env.camZ-rec.oz
+    local d2=(x-7.5)^2+(z-37.875)^2
+    local far=math.min(env.far or 38,38)
+    if d2>=far*far then return end
+    local g=love.graphics
+    if not puffs then
+      local verts={}
+      for i=0,3 do for j=0,7 do
+        for _,p in ipairs{{-1,-1},{1,-1},{1,1},{1,1},{-1,1},{-1,-1}}do
+          verts[#verts+1]={4.5+i*2,j/8+i*.293,0,p[1],p[2]}
+        end
+      end end
+      puffs=g.newMesh({{'VertexPosition','float',3},{'VertexTexCoord','float',2}},verts,'triangles','static')
+      shader=g.newShader(code)
+    end
+    if not env.frame or stamp~=env.frame then
+      phase=(love.timer.getTime()*.29)%1
+      stamp=env.frame
+    end
+    g.push('all')
+    g.setShader(shader);g.setDepthMode('lequal',false);g.setMeshCullMode('none')
+    g.setBlendMode('alpha','alphamultiply')
+    shader:send('u_mvp','row',rec.mvp)
+    shader:send('eye',{x,env.camY or 2.45,z})
+    shader:send('phase',phase)
+    shader:send('visibility',math.min(1,(1-math.sqrt(d2)/far)*4))
+    g.draw(puffs);g.pop()
+    counters.calls=counters.calls+1;counters.tris=counters.tris+64
+  end
+end
+-- The two fountain families share one static mesh per design. Water movement
+-- runs on the GPU, with the same clock for both eyes and no per-drop updates.
+do
+ local shader,stamp,clock
+ local designs={}
+ local program=[[
+varying highp vec3 flow;
+varying highp vec3 localP;
+varying vec3 stone;
+uniform highp float tick;
+#ifdef VERTEX
+uniform highp mat4 u_mvp;
+attribute vec3 FlowInfo;
+attribute vec3 Surface;
+vec4 position(mat4 transform_projection,vec4 p) {
+ flow=FlowInfo;
+ stone=Surface;
+ // Offset the second lobby basin without splitting the batch.
+ float seconds=tick+.347*step(18.,p.x);
+ float phase=6.2831853*seconds;
+ if(flow.x>3.5){
+   // Start each drop at its source. Shrink into the pool before recycling.
+   bool spray=flow.x>5.8;
+   float seed=flow.y;
+   float v=fract(17.37*seed);
+   float rate=spray?3.+floor(8.*v)/8.:1.5+floor(4.*v)/16.;
+   float t=fract(seconds*rate+seed);
+   vec2 d=vec2(cos(flow.z),sin(flow.z));
+   float height=flow.x-(spray?6.:4.);
+   float rise=spray?.22+.28*v:.38+.23*v;
+   float scale=smoothstep(0.,.09,t)*(1.-smoothstep(.86,1.,t));
+   vec3 bead=Surface*scale;
+   float vy=rise-2.*(rise+height)*t;
+   bead.y*=.78+.38*abs(vy);
+   p.xyz+=bead;
+   p.xz+=d*t*(spray?.08+.105*v:.42+.24*v);
+   p.y+=t*(rise-(rise+height)*t);
+   stone=vec3(.78,.94,1.);
+ } else if(flow.x>1.5){
+   float t=flow.y;
+   float angle=flow.z;
+   vec2 d=vec2(cos(angle),sin(angle));
+   float pulse=sin(phase*.6875-3.1*t+angle*2.);
+   float fine=sin(phase*2.375-8.5*t+angle*3.);
+   if(flow.x<2.5){
+     // Water slows as it climbs. Keep the foot of the jet seated.
+     p.xz+=4.*t*max(0.,1.-t)*d*(.007*pulse+.003*fine);
+     p.y+=t*t*(.012*sin(phase*1.125-3.*t)+.007*pulse*max(0.,1.-t));
+   }else{
+     // Small travelling variations, pinned at the nozzle and splash.
+     float w=4.*t*(1.-t);
+     p.xz+=w*(d*(.016*pulse+.005*fine)+vec2(-d.y,d.x)*.006*fine);
+     p.y+=w*(.019*pulse+.006*fine);
+   }
+ }
+ localP=p.xyz;
+ return u_mvp*p;
+}
+#endif
+#ifdef PIXEL
+uniform vec3 gradeMul;
+uniform vec3 gradeAdd;
+uniform vec3 mist;
+uniform vec3 haze;
+uniform float farLimit;
+uniform vec3 eye;
+vec4 effect(vec4 color,Image tex,vec2 uv,vec2 px){
+ vec3 c=stone;
+ float seconds=tick+.347*step(18.,localP.x);
+ if(flow.x>.5 && flow.x<1.5){
+   vec2 xy=floor(flow.yz*23.+.5)/23.;
+   float r=length(xy);
+   float clockPhase=seconds*6.2831853;
+   // The closest of the six actual impact points drives foam and rings.
+   float sector=floor((atan(xy.y,xy.x+.0001)-.25)/1.04719755+.5);
+   float angle=sector*1.04719755+.25;
+   float dist=length(xy-.66*vec2(cos(angle),sin(angle)));
+   float seed=angle*3.;
+   float ripple=sin(33.*dist-clockPhase*1.625+seed);
+   float wave=sin(xy.x*13.+xy.y*8.+clockPhase*.50)
+             +sin(xy.y*16.-xy.x*9.-clockPhase*.625);
+   bool foam=dist<.074+.014*wave || r<.16+.016*wave;
+   bool ring=dist<.26 && ripple>.76 && wave>-.55;
+   bool fleck=wave>1.56;
+   if(stone.x>.5 && !(foam || ring || fleck))discard;
+   c=wave>.16?vec3(.48,.65,.87):vec3(.388,.55,.74);
+   if(r>.93)c*=.85;
+   if(ring || fleck)c=vec3(.56,.78,.95);
+   if(foam)c=vec3(.77,.93,1.);
+ } else if(flow.x>1.5 && flow.x<3.5){
+   // Small, stepped clusters in the original blues. Advect the pattern
+   // along the arc, with no continuous specular gradient.
+   bool rising=flow.x<2.5;
+   float t=floor(flow.y*20.)/20.;
+   float facet=floor(flow.z*1.91+.01);
+   float travel=rising?t*(.65+.35*t):t;
+   float phase=6.2831853*(travel*2.3-seconds*(rising?1.75:2.625));
+   float band=sin(phase+.72*sin(facet*2.))+ .47*cos(phase*1.5+facet);
+   if(rising)
+     c=stone.r<.56?vec3(.49,.70,.91):vec3(.62,.83,1.);
+   if(band>.76)c=vec3(.76,.94,1.);
+   if(band>1.32)c=vec3(.89,.97,1.);
+ }
+ float d=distance(eye,localP);
+ float f=haze.z*clamp((d-haze.x)/max(.001,haze.y-haze.x),0.,1.);
+ if(farLimit>haze.y && haze.z>0.)f+=clamp((d-haze.y)/(farLimit-haze.y),0.,1.)*(1.-haze.z);
+ return vec4(mix(clamp(c*gradeMul+gradeAdd,0.,1.),mist,f),1.);
+}
+#endif
+]]
+ local tau=math.pi*2
+ local function build(lobby)
+  local v={}
+  local function vert(x,y,z,k,u,w,c)
+   return {x,y,z,k,u,w,c[1],c[2],c[3]}
+  end
+  local function tri(a,b,c)
+   v[#v+1]=a;v[#v+1]=b;v[#v+1]=c
+  end
+  local function quad(a,b,c,d)tri(a,b,c);tri(a,c,d)end
+  local function droplet(x,y,z,size,k,offset,angle,h)
+   local function p(i,j,l)return vert(x,y,z,k+h,offset,angle,{i*size,j*size,l*size})end
+   local a,b=p(0,1.5,0),p(0,-1.2,0)
+   local rim={p(1,0,0),p(0,0,1),p(-1,0,0),p(0,0,-1)}
+   for j=1,4 do tri(a,rim[j],rim[j%4+1]);tri(b,rim[j%4+1],rim[j]) end
+  end
+  local function basin(x,y,z,h,r)
+   -- Stepped stone plinth, gold coping and recessed waterline.
+   local profile={{1.23,-.264},{1.23,-.208},{1.18,-.166},{1.18,.01},{1.24,.033},{1.24,.091},{1.19,.135},{1.01,.135},{.97,.081},{.97,-.02}}
+   local colors={{82,82,107},{107,107,123},{123,123,132},{133,119,74},{173,156,90},{219,205,130},{197,181,115},{173,156,90},{103,101,99}}
+   local function wall(a,b,i)
+    local s=.88+.12*math.cos(a+1.6)
+    local c=colors[i]
+    local t={c[1]*s/255,c[2]*s/255,c[3]*s/255}
+    local function p(j,u)
+     local f=profile[j]
+     return vert(x+f[1]*math.cos(u),y+f[2],z+f[1]*math.sin(u),0,0,0,t)
+    end
+    quad(p(i,a),p(i,b),p(i+1,b),p(i+1,a))
+   end
+   local function pool(a,d)
+    local u,w=d*math.cos(a),d*math.sin(a)
+    return vert(x+r*u,y,z+r*w,1,u,w,{lobby and 1 or 0,0,0})
+   end
+   for j=0,31 do
+    local a,b=j*tau/32,(j+1)*tau/32
+    if not lobby then for i=1,#colors do wall(a,b,i) end end
+    tri(pool(a,0),pool(a,1),pool(b,1))
+   end
+   -- Rising column, broad crown and six falling streams. Each arc
+   -- tapers as gravity accelerates the water down toward the basin.
+   for j=0,11 do
+    local function shaft(i,k)
+     local a=i*tau/12
+     local radii={.165,.104,.134,.201,.115,0}
+     local levels={0,.22,.73,.91,.988,1.01}
+     local d=radii[k]
+     local shade=.91+.09*math.cos(a+2)
+     return vert(x+d*math.cos(a),y+h*levels[k],z+d*math.sin(a),2,levels[k],a,
+       {.62*shade,.83*shade,shade})
+    end
+    for k=1,5 do quad(shaft(j,k),shaft(j+1,k),shaft(j+1,k+1),shaft(j,k+1)) end
+   end
+   for j=0,5 do
+    local a=j*tau/6+.25
+    local dx,dz=math.cos(a),math.sin(a)
+    local function arc(i,k)
+     local t=i/16
+     local d=.66*r
+     local speed=.92+.04*math.sin(3*a)
+     local slope=h*(speed-2*(.82+speed)*t)
+     local len=math.sqrt(slope*slope+d*d)
+     local size=.047*math.sqrt(d/len)+.009*(1-t)
+     local across=size*math.cos(k*tau/3)
+     local up=size*math.sin(k*tau/3)
+     local reach=t*d-up*slope/len
+     local level=h*(.82+t*(speed-(.82+speed)*t))+up*d/len
+     local c=k%3==0 and {.76,.94,1} or {.49,.7,.91}
+     return vert(x+dx*reach-dz*across,y+level,z+dz*reach+dx*across,3,t,a,c)
+    end
+    for i=0,15 do for k=0,2 do quad(arc(i,k),arc(i+1,k),arc(i+1,k+1),arc(i,k+1)) end end
+    for i=1,2 do
+     droplet(x+dx*.096,y+h,z+dz*.096,.017+.007*(i%2),4,j*.193+i*.51,a+.16*i,h)
+     droplet(x+dx*.66*r,y+.006,z+dz*.66*r,.019,6,j*.173+i*.47,a+i*1.9,.006)
+    end
+   end
+  end
+  if lobby then
+   for _,x in ipairs{14.5,21.5} do basin(x,.832,11.65625,1.51,1.04) end
+  else basin(13.5,1.006,20,1.17,.97) end
+  return {mesh=love.graphics.newMesh({{'VertexPosition','float',3},{'FlowInfo','float',3},{'Surface','float',3}},v,'triangles','static'),tris=#v/3}
+ end
+ function Scene.attachFountain(rec,input)
+  if input.isBorder or not input.cellAt then return end
+  if input.mapId=='FR_CELADON_CITY' and input.pair=='general__rom_082d4b3c' and input.width==60 and input.height==40 then
+   for i=0,11 do
+    local c=input.cellAt(12+i%3,18+math.floor(i/3))
+    if not c or c.mid~=717+i then return end
+   end
+   rec.fountain='city'
+  elseif input.mapId=='FR_SILPH_CO_1F' and input.pair=='building__rom_082d4ecc' and input.width==36 and input.height==22 then
+   for _,x in ipairs{14,21} do
+    for i=0,1 do local c=input.cellAt(x,10+i);if not c or c.mid~=990+i then return end end
+   end
+   rec.fountain='lobby'
+  end
+ end
+ local white,zero={1,1,1},{0,0,0}
+ function Scene.drawFountain(rec,env,counters,planes)
+  local lobby=rec.fountain=='lobby'
+  local x,z=env.camX-rec.ox,env.camZ-rec.oz
+  local cx,cz,half=lobby and 18 or 13.5,lobby and 11.65625 or 20,lobby and 4.62 or 1.25
+  if math.max(0,math.abs(x-cx)-half)^2+(z-cz)^2>((env.far or 40)+1.3)^2 or
+   not boxVisible(planes,rec.ox+cx-half,.74,rec.oz+cz-1.26,rec.ox+cx+half,2.55,rec.oz+cz+1.26) then return end
+  local g=love.graphics
+  shader=shader or g.newShader(program)
+  local obj=designs[rec.fountain]
+  if not obj then obj=build(lobby);designs[rec.fountain]=obj end
+  if not env.frame or stamp~=env.frame then clock=love.timer.getTime()%128;stamp=env.frame end
+  local grade=env.grade
+  shader:send('u_mvp','row',rec.mvp)
+  shader:send('tick',clock)
+  shader:send('gradeMul',grade and grade.mul or white)
+  shader:send('gradeAdd',grade and grade.add or zero)
+  shader:send('eye',{x,env.camY or 2.45,z})
+  shader:send('mist',env.fogColor)
+  shader:send('haze',env.fog)
+  shader:send('farLimit',env.fogFar or 0)
+  g.push('all');g.setShader(shader);g.setDepthMode('lequal',true);g.setMeshCullMode('none')
+  g.draw(obj.mesh);g.pop()
+  counters.calls=counters.calls+1;counters.tris=counters.tris+obj.tris
+ end
+end
+
+
 
 function Scene:draw(env)
   env=InteriorRoomStyle.drawEnv(self,env) -- local shadow-free room view; caller env untouched
@@ -3274,13 +3806,41 @@ function Scene:draw(env)
     end
     counters = { calls = 0, tris = 0 }
   end
+  -- The returned lists are private to this record. Refresh them even
+  -- for a stationary head: each eye has its own clip planes.
+  if Visibility49 then
+    if Visibility49.beginPlanes then Visibility49.beginPlanes(planes) end
+    for _,r in ipairs(self.visible) do
+      if r.staticSelect then
+        r.eyeLayers=r.staticSelect(planes,r.ox,r.oz,env.camX,env.camZ,env.far*env.far)
+      end
+    end
+  end
   if env.gpuDetail=="staticLayers" then pcall(env.gpuTimer.beginGpuPass,"staticLayers",env.gpuEye) end
   g.setShader(opaque)
   Shaders.frame(opaque, env)
   drawLayer(self, opaque, "opaque", opaqueTex, env, planes, counters, true)
+    -- The fully raised desktop orbit can pass through the vaulted mesh.
+    -- Use the existing cutaway only above its lowest safe camera height.
+    local highOrbit=env.roomMode=="follow" and self.rootId and self.cache[self.rootId]
+    if env.roomMode~="dollhouse" and not (highOrbit and highOrbit.grottoClearY
+      and (env.camY or 0)>=highOrbit.grottoClearY-.06) then
+    drawLayer(self,opaque,"grotto",grottoTex,env,planes,counters,true)
+  end
+  local storefront
+  -- Select the extra layers only when this map or a visible neighbour owns one.
+  for _,site in ipairs(self.visible or {}) do
+    if site.storeDeck then drawLayer(self,opaque,"storeDeck",Scene.storeTexture,env,planes,counters,true);break
+    elseif site.district then
+      drawLayer(self,opaque,"district",Scene.districtTexture,env,planes,counters,true)
+      storefront=true
+      break
+    end
+  end
   drawLayer(self, opaque, "shellDraw", opaqueTex, env, planes, counters, true) -- interiors-team (S4): the room shell
   g.setShader(cutout)
   Shaders.frame(cutout, env, 0.5)
+  if storefront then drawLayer(self,cutout,"districtOver",Scene.districtOverTexture,env,planes,counters,true) end
   drawLayer(self, cutout, "under", underTex, env, planes, counters, true)
   drawLayer(self, cutout, "over", overTex, env, planes, counters, true)
   drawLayer(self, cutout, "keyed", keyedTex, env, planes, counters, true)
@@ -3303,6 +3863,7 @@ function Scene:draw(env)
     if t0 then pt.sample(4, t0) end
   end
   if env.gpuDetail=="grass" then pcall(env.gpuTimer.endGpuPass,"grass",env.gpuEye) end
+  if Visibility49 and Visibility49.endPlanes then Visibility49.endPlanes() end
   if env.gpuDetail=="propsLighting" then pcall(env.gpuTimer.beginGpuPass,"propsLighting",env.gpuEye) end
   if self.lighting then
     for _,rec in ipairs(self.visible or{})do
@@ -3312,6 +3873,8 @@ function Scene:draw(env)
   if env.gpuDetail=="propsLighting" then pcall(env.gpuTimer.endGpuPass,"propsLighting",env.gpuEye) end
   g.setShader()
   for _,rec in ipairs(self.visible or {}) do
+    if rec.fountain then Scene.drawFountain(rec,env,counters,planes) end
+    if rec.flues and boxVisible(planes,rec.ox+3.5,5.2,rec.oz+36.5,rec.ox+12.5,9.5,rec.oz+39) then Scene.drawFlues(rec,env,counters) end
     if rec.stoneMesh then SilphStone.draw(rec,env,counters) end
     if rec.rockOutline then RockOutline.draw(rec,counters) end
   end

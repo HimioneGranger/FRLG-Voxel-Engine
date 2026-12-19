@@ -2,16 +2,18 @@
 local V=...
 local S={}
 -- Outdoor placements checked against the foreground renderer, including the 3344 crossing fixtures.
-local ALLOW={FR_ROUTE_1=true,FR_ROUTE_15=true,FR_ROUTE_18=true,FR_ROUTE_22=true,FR_ROUTE_2=true,FR_PEWTER_CITY=true,FR_ROUTE_3=true,FR_ROUTE_4=true,
+local ALLOW={FR_FUCHSIA_CITY=true,FR_ROUTE_19=true,FR_VERMILION_CITY=true,FR_ROUTE_11=true,FR_ROUTE_1=true,FR_ROUTE_15=true,FR_ROUTE_18=true,FR_ROUTE_22=true,FR_ROUTE_2=true,FR_PEWTER_CITY=true,FR_ROUTE_3=true,FR_ROUTE_4=true,
   FR_CERULEAN_CITY=true,FR_ROUTE_24=true,FR_ROUTE_25=true,
-  FR_ROUTE_5=true,FR_ROUTE_8=true,FR_ROUTE_9=true,FR_ROUTE_17=true}
+  FR_ROUTE_5=true,FR_ROUTE_8=true,FR_ROUTE_9=true,FR_ROUTE_17=true,
+  FR_ROUTE_6=true,FR_ROUTE_7=true,FR_ROUTE_16=true,FR_ROUTE_10=true,FR_ROUTE_12=true,FR_LAVENDER_TOWN=true,FR_CELADON_CITY=true,FR_SAFFRON_CITY=true,FR_SAFFRON_CITY_CONNECTION=true}
 local Snapshot=V.require('perf/FrPrepareCpuSnapshot')
 local Geometry=V.require('perf/FrStreamGeometry')
 local vt=V.require('render/FrlgVoxelTrees')
 local clock=love.timer.getTime
 local source
 function S.close(scene)
-  local p=scene.nextProducer
+  local p=scene.nextProducer or scene.idleProducer
+  scene.idleProducer=nil
   if p then
     p.stop:push(true)
     scene.lastProducer=p.thread
@@ -28,6 +30,32 @@ function S.valid(scene,j)
   return false
 end
 -- Limit native atlas warm-up to a cold root's existing loading screen.
+-- Prepare only pinned code, never a map, while a cold outdoor gate
+-- already has to build the root. The regular token also covers startup.
+function S.warmGate(scene)
+  if scene.streamingDisabled or not love.thread or scene.nextProducer
+    or (scene.lastProducer and scene.lastProducer:isRunning())
+    or (scene.idleProducer and scene.idleProducer.thread:isRunning()) then return end
+  local gate=scene.rootId
+  local inside=gate=='FR_ROUTE_5_SOUTH_ENTRANCE' or gate=='FR_ROUTE_6_NORTH_ENTRANCE'
+    or gate=='FR_ROUTE_7_EAST_ENTRANCE' or gate=='FR_ROUTE_8_WEST_ENTRANCE'
+  if scene.cache.FR_SAFFRON_CITY_CONNECTION then return end
+  if not inside and gate~='FR_ROUTE_5' and gate~='FR_ROUTE_6' and gate~='FR_ROUTE_7' and gate~='FR_ROUTE_8' then return end
+  for _,j in ipairs(scene.queue) do
+    if inside or (j.key=='FR_SAFFRON_CITY_CONNECTION' and not j.root and not j.maskOnly) then
+      local T=love.thread
+      if not source then source=assert(V.mod:read('lib/perf/FrStreamWorker.lua')) end
+      local p={inbox=T.newChannel(),out=T.newChannel(),stop=T.newChannel(),available=T.newChannel()}
+      p.thread=T.newThread(source)
+      p.inbox:push({compileOnly=true})
+      p.available:push(true)
+      p.thread:start(p.inbox,p.out,p.stop,p.available)
+      scene.idleProducer=p
+      scene.log('stream3352 gate warm '..gate)
+      return
+    end
+  end
+end
 function S.prime(scene,checkpoint)
   -- On cold arrival, warm at most two adjacent pairs during the existing
   -- loading screen. This does not admit a city's own mesh to the worker.
@@ -49,12 +77,15 @@ function S.prime(scene,checkpoint)
   end
 end
 function S.admit(scene,j,input,plan,mode)
-  if not (j and not j.nativeRetry and ALLOW[j.key] and (j.adopted or (not j.root and j.key~=scene.rootId))
+  local gateRoot=j and j.root and j.key=="FR_ROUTE_2" and scene.rootId==j.key
+      and j.deferredGate and not j.staleRoot and coroutine.running()~=nil
+  if not (j and not j.nativeRetry and ALLOW[j.key] and (gateRoot or j.adopted or (not j.root and j.key~=scene.rootId))
       and j.key==input.mapId and not (j.run or j.maskOnly or j.lowPri or j.border or input.isBorder)
       and scene.retroGrass and scene.voxelTrees and vt.active() and scene.active and scene.active.job==j
       and not scene.cache[j.key] and not scene.nextProducer and not scene.streamingDisabled
       and (plan==nil or plan=='skip' or (plan=='now' and mode=='fixed'))) then return false end
-  if scene.lastProducer and scene.lastProducer:isRunning() then return false end
+  if scene.lastProducer and scene.lastProducer:isRunning() and
+     (not j.speculative or j.root or not coroutine.running()) then return false end
   if input.kind=='cave' or input.kind=='indoor' or not love.thread then return false end
   j.stream=true;j.layout=input.layoutVersion;j.fixedSetting=scene.shadows;j.mode=mode;j.plan=plan
   j.treeGeneration=vt.generation();j.generation=scene.streamGeneration
@@ -78,31 +109,62 @@ local function install(cache,name,desc,held,checkpoint)
 end
 function S.collect(scene,j,input,sun,yieldPoint)
   local start=clock()
+  -- A canceled worker may still be unwinding. Do not let that brief
+  -- overlap move the entire next speculative mesh to the player thread.
+  while scene.lastProducer and scene.lastProducer:isRunning() do
+    assert(clock()-start<2,'previous worker did not retire')
+    scene.streamWaiting=true
+    coroutine.yield()
+    scene.streamWaiting=nil
+  end
+  scene.lastProducer=nil
   local T=love.thread
-  local p={inbox=T.newChannel(),out=T.newChannel(),stop=T.newChannel()}
+  -- One worker per scene. Claim the previous producer only while its
+  -- idle token is available. Retirement consumes that same token.
+  local p=scene.idleProducer
+  scene.idleProducer=nil
+  local warm=p and p.thread:isRunning() and p.available:pop()
+  if not warm then
+    p={inbox=T.newChannel(),out=T.newChannel(),stop=T.newChannel(),available=T.newChannel()}
+  end
   scene.nextProducer=p
   if not source then source=assert(V.mod:read('lib/perf/FrStreamWorker.lua')) end
-  p.thread=T.newThread(source)
+  yieldPoint()
+  if not warm then p.thread=T.newThread(source) end
+  yieldPoint()
   local pair=input.pair
   local ts=assert(scene.source.NativeTileset.get(pair))
   local u,o=scene:_atlasData(pair)
   assert(u and (not ts.layered or o),'canonical atlas unavailable')
   -- Transfer private pixel copies. Palette animation and RTC repaint remain live.
-  local tiles={imageData=u:clone(),overImageData=o and o:clone(),cols=ts.cols,
+  yieldPoint()
+  local under=u:clone()
+  yieldPoint()
+  local tiles={imageData=under,overImageData=o and o:clone(),cols=ts.cols,
      layered=ts.layered,cpuAtlas=true,midToSlot=ts.midToSlot}
   yieldPoint()
   local held,resident={},{}
   for name,v in pairs(scene.voxelTrees.templates)do held[name]=v;resident[name]=true end
-  local s=Snapshot.capture(input,yieldPoint,{methods={},texels={}})
-  local grid,callbacks=s.grid,s.callbacks
+  local s=Snapshot.capture(input,yieldPoint,{methods={},texels={}},true)
+  local grid,callbacks,cellRows=s.grid,s.callbacks,s.cellRows
+  s.cellRows={}
   s.grid={};s.callbacks={}
   local n=0
   for k,v in pairs(callbacks)do s.callbacks[k]={};for _ in pairs(v)do n=n+1 end end
   local ch=p.inbox
-  ch:push({rows=input.height,callbacks=n,id=j.key,pair=pair,resident=resident,
+  ch:push({cells=#cellRows,rows=input.height,callbacks=n,id=j.key,pair=pair,resident=resident,
     sun=sun,tiles=tiles,horizons=V.mod.options:get('contextual_horizons')})
-  p.thread:start(ch,p.out,p.stop)
+  yieldPoint()
+  if not warm then p.thread:start(ch,p.out,p.stop,p.available) end
+  yieldPoint()
   ch:push(s)
+  yieldPoint()
+  for i=1,#cellRows,32 do
+    local batch={}
+    for k=i,math.min(i+31,#cellRows) do batch[k]=cellRows[k] end
+    ch:push(batch)
+    yieldPoint()
+  end
   for y=0,input.height-1 do
     local row={}
     for x=1,input.width do local k=y*input.width+x;row[k]=grid[k]end
@@ -133,9 +195,17 @@ function S.collect(scene,j,input,sun,yieldPoint)
     obj=receive()
   end
   assert(obj.id==j.key and scene.nextProducer==p and S.valid(scene,j),'stale destination')
-  scene.nextProducer=nil;scene.lastProducer=p.thread
+  scene.nextProducer=nil;scene.idleProducer=p
   yieldPoint()
   local g=Geometry.restore(obj.payload,yieldPoint)
+  if obj.emptyBlocks then
+    assert(j.key=='FR_FUCHSIA_CITY')
+    for _,i in ipairs(obj.emptyBlocks) do
+      local r=assert(g.stats.blockInfo[i])
+      assert(r.minX==nil and r.minY==nil and r.maxX==nil and r.maxY==nil)
+      r.minX,r.minY,r.maxX,r.maxY=math.huge,math.huge,-math.huge,-math.huge
+    end
+  end
   for k,rows in pairs(streams) do
     if k=='_buildings' then g.stats.buildingInfo=rows else g[k]=rows end
   end
@@ -162,8 +232,8 @@ function S.collect(scene,j,input,sun,yieldPoint)
   assert((obj.mask~=nil)==(sun~=nil))
   g.streamBuffer=obj.buffer
   g.streamShadow=obj.mask and {mask=obj.mask,top=obj.top,hidden=obj.hidden,capped=obj.capped}
-  scene.log(('stream3342 cpu %s snapshotWall=%.1f setup=%.1f mesh=%.1f shadow=%.1f pack=%.1f wall=%.1f reused=%d/%d'):format(
-    j.key,(sent-start)*1000,obj.setup,obj.mesh,obj.shadow,obj.pack,(clock()-start)*1000,reuse,total))
+  scene.log(('stream3342 cpu %s snapshotWall=%.1f setup=%.1f mesh=%.1f shadow=%.1f pack=%.1f wall=%.1f reused=%d/%d warm=%d cells=%d/%d'):format(
+    j.key,(sent-start)*1000,obj.setup,obj.mesh,obj.shadow,obj.pack,(clock()-start)*1000,reuse,total,warm and 1 or 0,#cellRows,input.width*input.height))
   return g
 end
 -- Project the last few frames of actual motion. Ignore resets/rebases and stay

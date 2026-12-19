@@ -76,10 +76,10 @@ renderer:release();check(released==created,'all template and instance resources 
 local options=assert(loadfile(O..'lib/quest/VrControls.lua'))()
 local spec
 for _,s in ipairs(options.LOOK_SPECS)do check(s.key~='fr_tree_low','retired row is absent');if s.key=='fr_trees'then spec=s end end
-check(spec and spec.kind=='choice'and spec.default=='sheet'and spec.label=='TREES','one native TREES choice')
-check(options.current({get=function()end},spec)=='sheet','default preserves original Cards')
+check(spec and spec.kind=='choice'and spec.default=='voxel'and spec.label=='TREES','one native TREES choice')
+check(options.current({get=function()end},spec)=='voxel','medium voxel trees are the default')
 local value='sheet'
-for i,label in ipairs{'VOXEL','VOXEL LOW RES','VOXEL NATIVE TEST','CARDS'}do
+for i,label in ipairs{'VOXEL MEDIUM','VOXEL LOW RES','VOXEL NATIVE TEST','CARDS'}do
  value=options.stepped(spec,value,1,{})
  check(options.display(spec,value)==label,'native choices cycle in requested order '..i)
 end
@@ -105,7 +105,7 @@ local stored={fr_trees='voxel',fr_tree_low=true}
 check(not options.migrateTrees({id='FRLG_VOXEL'},{mods={modOptions={FRLG_VOXEL=stored}},refuse=true})and stored.fr_tree_low==true and stored.fr_trees=='voxel','failed writer retains previous pair')
 require=original
 local main=read(O..'main.lua')
-local branch=assert(main:match('elseif p.key == "fr_trees" then\n(.-)    elseif p.key == "voxel_view"'))
+local branch=assert(main:match('elseif p.key == "fr_trees" then\n(.-)    elseif p.key == "world_style"'))
 local changed,active,native
 local chunk=assert(loadstring('return function(V,p,R) '..branch..' end'))()
 for _,case in ipairs{{'sheet',false,false},{'voxel',false,true},{'voxel_low',true,true},{'voxel_native_test',false,true}}do

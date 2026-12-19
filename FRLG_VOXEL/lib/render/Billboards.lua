@@ -279,21 +279,9 @@ end
 -- cardverts OFF builds the six nested tables and a fresh cardShadow record per card exactly as Lab 57 did; ON fills
 -- reused rows and records in place. cull ON also stores the card's bounding sphere (centre and half diagonal).
 -- Returns false when no mesh could be made (count is restored).
-local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, srec, sxf, reuse, cull)
-  -- Compare exact inputs, never a quantised pose: head movement, UV animation,
-  -- lifts and scale changes still upload immediately. Slots may change owners.
-  local i = self.count + 1
-  local mesh = self.meshes[i]
-  local uploads = self.cardUploads
-  if not uploads then uploads = {}; self.cardUploads = uploads end
-  local prev = uploads[i]
-  local changed = not mesh or not prev or prev[1] ~= x0 or prev[2] ~= z0
-    or prev[3] ~= x1 or prev[4] ~= z1 or prev[5] ~= base or prev[6] ~= top
-    or prev[7] ~= u0 or prev[8] ~= v0 or prev[9] ~= u1 or prev[10] ~= v1
-  local verts
-  if changed then
-    if reuse then
-      verts = cardRows(self)
+local function uploadVisible(self,mesh,slot)
+  local x0,z0,x1,z1,base,top,u0,v0,u1,v1=slot[1],slot[2],slot[3],slot[4],slot[5],slot[6],slot[7],slot[8],slot[9],slot[10]
+      local verts = cardRows(self)
       local r = verts[1]
       r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
       r = verts[2]
@@ -306,12 +294,46 @@ local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, 
       r[1], r[2], r[3], r[4], r[5] = x1, top, z1, u1, v0
       r = verts[6]
       r[1], r[2], r[3], r[4], r[5] = x0, top, z0, u0, v0
+  mesh:setVertices(verts)
+  slot.pending=nil
+end
+
+local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, srec, sxf, reuse, cull, tx, tz)
+  tx,tz=tx or 0,tz or 0
+  -- Compare exact inputs, never a quantised pose: head movement, UV animation,
+  -- lifts and scale changes still upload immediately. Slots may change owners.
+  local i = self.count + 1
+  local mesh = self.meshes[i]
+  local uploads = self.cardUploads
+  if not uploads then uploads = {}; self.cardUploads = uploads end
+  local prev = uploads[i]
+  local changed = not mesh or not prev or prev[1] ~= x0 or prev[2] ~= z0
+    or prev[3] ~= x1 or prev[4] ~= z1 or prev[5] ~= base or prev[6] ~= top
+    or prev[7] ~= u0 or prev[8] ~= v0 or prev[9] ~= u1 or prev[10] ~= v1 or prev[11]~=tx or prev[12]~=tz
+  local defer=mesh and reuse and cull and tx==0 and tz==0
+  if prev and prev.pending and not defer then changed=true end
+  local verts
+  if changed and not defer then
+    if reuse then
+      verts = cardRows(self)
+      local r = verts[1]
+      r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
+      r = verts[2]
+      r[1], r[2], r[3], r[4], r[5] = x1, base, z1, u1, v1
+      r = verts[3]
+      r[1], r[2], r[3], r[4], r[5] = x1+tx, top, z1+tz, u1, v0
+      r = verts[4]
+      r[1], r[2], r[3], r[4], r[5] = x0, base, z0, u0, v1
+      r = verts[5]
+      r[1], r[2], r[3], r[4], r[5] = x1+tx, top, z1+tz, u1, v0
+      r = verts[6]
+      r[1], r[2], r[3], r[4], r[5] = x0+tx, top, z0+tz, u0, v0
     else
       verts = {
         { x0, base, z0, u0, v1, 0, 1, 0 }, { x1, base, z1, u1, v1, 0, 1, 0 },
-        { x1, top, z1, u1, v0, 0, 1, 0 },
-        { x0, base, z0, u0, v1, 0, 1, 0 }, { x1, top, z1, u1, v0, 0, 1, 0 },
-        { x0, top, z0, u0, v0, 0, 1, 0 },
+        { x1+tx, top, z1+tz, u1, v0, 0, 1, 0 },
+        { x0, base, z0, u0, v1, 0, 1, 0 }, { x1+tx, top, z1+tz, u1, v0, 0, 1, 0 },
+        { x0+tx, top, z0+tz, u0, v0, 0, 1, 0 },
       }
     end
   end -- changed vertex inputs
@@ -333,11 +355,12 @@ local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, 
     if not okM then self.count = i - 1; return false end
     mesh = m
     self.meshes[i] = mesh
-  elseif changed then
+  elseif changed and not defer then
     mesh:setVertices(verts)
   end
   if changed then
-    prev = prev or {}; uploads[i] = prev
+    prev = prev or {}; uploads[i] = prev; prev[11],prev[12]=tx,tz
+    prev.pending=defer and true or nil
     prev[1], prev[2], prev[3], prev[4], prev[5] = x0, z0, x1, z1, base
     prev[6], prev[7], prev[8], prev[9], prev[10] = top, u0, v0, u1, v1
   end
@@ -345,8 +368,8 @@ local function pushCard(self, image, x0, z0, x1, z1, base, top, u0, v0, u1, v1, 
   self.cardR[i], self.cardG[i], self.cardB[i], self.cardA[i], self.cardPremul[i] = 1, 1, 1, 1, false
   if cull then
     local hx, hy, hz = (x1 - x0) * 0.5, (top - base) * 0.5, (z1 - z0) * 0.5
-    self.cardCX[i], self.cardCY[i], self.cardCZ[i] = (x0 + x1) * 0.5, (base + top) * 0.5, (z0 + z1) * 0.5
-    self.cardRad[i] = mathsqrt(hx * hx + hy * hy + hz * hz) + 1e-4
+    self.cardCX[i], self.cardCY[i], self.cardCZ[i] = (x0 + x1+tx) * 0.5, (base + top) * 0.5, (z0 + z1+tz) * 0.5
+    self.cardRad[i] = mathsqrt(hx * hx + hy * hy + hz * hz + (tx*tx+tz*tz)*.25) + 1e-4
   end
   return true
 end
@@ -354,10 +377,206 @@ end
 -- W5 (owmons): one upright card from an image + UV rect, the same quad the
 -- engine-sprite path below builds. (dx, dz) is the unit direction the card
 -- faces. Returns false when no mesh could be made.
-local function emitCard(self, image, u0, v0, u1, v1, x, z, base, w, h, dx, dz, srec, sxf, reuse, cull)
+-- Back-facing PC cast. The trainer's actual sleeve and hand occupy
+-- three columns and four rows. Lift them beside the shoulder, then
+-- let the body occlude the hand as it moves forward, away from us.
+local throwFrames={
+ -- End time, lead foot advance (px), dip, sleeve dx/dy, ball x/y.
+ -- Plant just before release (.40), hold through the dip, then recover.
+ {.075,0, 0,  0, 0, 6,25},
+ {.14, 0, 0,  1,-1, 7,24},
+ {.21, 0, 0,  1,-2, 7,23},
+ {.28, 0, 0,  1,-3, 7,22},
+ {.34, 1, 0,  1,-4, 7,21},
+ {.40, 1, 0,  0,-4, 6,21},
+ {.47, 1, 1, -1,-3, 6,21},
+ {.54, 1, 0, -2,-2, 6,21},
+ {.61, 0, 0, -1,-1, 6,21},
+ {.68, 0, 0,  0, 0, 6,21},
+}
+-- Desktop recall borrows Fly's landing pose without invoking a field move.
+-- Left/top and support colour for the painted ball in each 16x32 pose.
+-- The final pose holds while the real party effect returns to the wrist.
+local recallHands={
+  [0]={[2]={4,22,3,22},[3]={11,20,11,20},[4]={12,17,13,22}},
+  [7]={[2]={9,22,9,21},[3]={1,20,4,23},[4]={0,16,2,21}},
+}
+local recallSheets=setmetatable({},{__mode="k"})
+local function recalling(ow,gid,gesture,a,env)
+ if gid==3 then gid=0 elseif gid==10 then gid=7 end
+ if not gesture.normalId and recallHands[gid] then gesture.normalId=gid end
+ gid=gesture.normalId or gid
+ local hands=recallHands[gid]
+ if not hands or not ow.fieldMoveFrame then return end
+ local id=gid==7 and 10 or 3 -- FireRed field move sheets for normal ids 7 and 0
+ local spr=ow.getDraw(id)
+ if not (spr and spr.imageData and spr.width==16 and spr.height==32 and spr.frameCount>=5) then return end
+ local sheet=recallSheets[spr.image]
+ if not sheet then
+  local data=love.image.newImageData(16,224)
+  data:paste(spr.imageData,0,0,0,0,16,160)
+  local frames,sockets={},{}
+  for i=0,4 do
+   local row=i*32
+   frames[i]=love.graphics.newQuad(0,row,16,32,16,224)
+   local p=hands[i]
+   if p then
+    local x,y=p[1],p[2]
+    local r,g,b,a=data:getPixel(p[3],row+p[4])
+    -- Restore only the area covered by the painted prop. Retain the
+    -- fingers underneath and the outline on the trainer-facing side.
+    for j=0,3 do for k=0,3 do
+     if i==4 and ((gid==0 and k>=2) or (gid==7 and k<2)) then
+      data:setPixel(x+k,row+y+j,0,0,0,0)
+     else data:setPixel(x+k,row+y+j,r,g,b,a) end
+    end end
+    local cx,cy=x+2,y+2
+    if i==4 then
+     -- The native prop is five pixels tall, with a one-pixel outline.
+     -- Seat the smaller sphere on the glove and clear the outer rim.
+     for k=0,3 do
+      if (gid==0 and k==3) or (gid==7 and k==0) then
+       data:setPixel(x+k,row+y+4,0,0,0,0)
+      else data:setPixel(x+k,row+y+4,r,g,b,a) end
+     end
+     -- Clear remaining paint above the smaller ball, following the hat.
+     for j=0,2 do
+      local inner=gid==0 and 12 or 3
+      local rim=gid==0 and 13 or 2
+      data:setPixel(inner,row+y+j,data:getPixel(gid==0 and 11 or 4,row+y+j))
+      if j==0 then data:setPixel(rim,row+y+j,0,0,0,1)
+      else data:setPixel(rim,row+y+j,0,0,0,0) end
+     end
+     cx=gid==0 and 13.75 or 2.25
+     cy=y+3.65
+    end
+    sockets[i]={side=(cx-8)/16,up=1-cy/32}
+   end
+  end
+  -- Reuse the walking sheet's head, coat, pack and shoes. The small
+  -- raised glove comes from the final field move, with no painted ball.
+  local base=ow.getDraw(gid)
+  if not (base and base.imageData and base.width==16 and base.height==32) then return end
+  local normal=base.imageData
+  for i=5,6 do
+   frames[i]=love.graphics.newQuad(0,i*32,16,32,16,224)
+   data:paste(normal,0,i*32,0,(i==5 and 2 or 1)*32,16,32)
+  end
+  local function pixel(i,x,y,sx,sy)
+   data:setPixel(x,i*32+y,normal:getPixel(sx,32+sy))
+  end
+  local function erase(i,x,y)data:setPixel(x,i*32+y,0,0,0,0) end
+  -- Retire the hanging sleeve from the profile. Keep its outline
+  -- against the pack, then turn the elbow forward by three pixels.
+  for y=24,27 do
+   for x=7,8 do pixel(5,x,y,6,y) end
+  end
+  local hx,hy=2,25
+  local function glove(i,x,y)
+   data:setPixel(x,i*32+y,normal:getPixel(hx,hy))
+  end
+  local function ink(i,x,y)pixel(i,x,y,5,30)end
+  for x=2,6 do ink(5,x,23);ink(5,x,26) end
+  for x=2,5 do
+   for y=24,25 do
+    if x<4 then glove(5,x,y) else pixel(5,x,y,6,24) end
+   end
+  end
+  for y=23,25 do ink(5,1,y) end
+  -- Back view uses the same short raised sleeve as the cast.
+  for y=23,26 do for x=12,14 do
+   if x>=13 then erase(6,x,y) end
+   local _,_,_,alpha=normal:getPixel(x,32+y)
+   if alpha>.1 then pixel(6,x+1,y-3,x,y) end
+  end end
+  sockets[5]={side=-6.5/16,up=1-23/32}
+  sockets[6]={side=6.5/16,up=1-20/32}
+  local img=love.graphics.newImage(data)
+  img:setFilter('nearest','nearest')
+  sheet={image=img,imageData=data,width=16,height=32,frameCount=7,quads=frames,hands=sockets,mirrorHand={side=-sockets[5].side,up=sockets[5].up}}
+  recallSheets[spr.image]=sheet
+ end
+ -- For the held pose, project the follower onto the camera's horizontal
+ -- axes. Keep the last direction near a boundary and after the effect ends.
+ local t=gesture.age
+ local i=ow.fieldMoveFrame(math.min(23,math.floor(t*60)))
+ local dir=gesture.castDir
+ if i==4 and gesture.subjectX then
+  local dx,dz=gesture.subjectX/CELL-a.x,gesture.subjectZ/CELL-a.z
+  local sn,cs=math.sin(env.followYaw),math.cos(env.followYaw)
+  local side,front=dx*cs-dz*sn,dx*sn+dz*cs
+  local factor=dir and 1.20 or 1
+  if math.abs(side)>math.abs(front)*factor and math.abs(side)>.06 then
+   dir=side>0 and 'right' or 'left'
+  elseif math.abs(front)>math.abs(side)*factor and math.abs(front)>.06 then
+   dir=front>0 and 'down' or 'up'
+  end
+  gesture.castDir=dir
+ end
+ if i==4 and dir and dir~='down' then
+  local flip=dir=='right'
+  local frame=dir=='up' and 6 or 5
+  return sheet,frame,flip and sheet.mirrorHand or sheet.hands[frame],flip
+ end
+ return sheet,i,sheet.hands[i],false
+end
+local throwSheets=setmetatable({},{__mode="k"})
+local function throwSheet(spr)
+ local src=spr.imageData
+ local w,h=src:getDimensions()
+ if w~=16 or h<224 then return end
+ local n=#throwFrames
+ local sheet=love.image.newImageData(32,32*n)
+ local frames,edges={},{}
+ for i,p in ipairs(throwFrames) do
+  local row=(i-1)*32
+  local step,dip=p[2],p[3]
+  for y=23,26 do for x=12,14 do
+   sheet:setPixel(8+x+p[4],row+y+p[5]+dip,src:getPixel(x,32+y))
+  end end
+  -- Keep the cap and pack together and the feet on the ground.
+  for y=0,31 do
+   -- Anchor the waist seam so a dipped torso pixel cannot spill into the legs.
+   local leg=y>=26
+   for x=0,15 do
+    if x<13 or x>14 or y<23 or y>26 then
+     -- Advance just the left shoe in the two back-facing sprites.
+     -- The right sole stays at row 30, so the card and its shadow stay grounded.
+     local advance=(y>=28 and x>=3 and x<=6) and step or 0
+     local r,g,b,a=src:getPixel(x,32+math.min(31,y+advance))
+     if a>.1 then sheet:setPixel(8+x,row+y+(leg and 0 or dip),r,g,b,a) end
+    end
+   end
+  end
+  -- Cache each pose's outside pixel boundary once, including the cap.
+  local edge=0
+  for y=0,31 do
+   for x=31,16+edge,-1 do
+    local _,_,_,alpha=sheet:getPixel(x,row+y)
+    if alpha>.1 then edge=x-15;break end
+   end
+  end
+  edges[i]=edge
+  frames[i]=love.graphics.newQuad(0,row,32,32,32,n*32)
+ end
+ local img=love.graphics.newImage(sheet)
+ img:setFilter('nearest','nearest')
+ return {image=img,imageData=sheet,width=32,height=32,frameCount=n,quads=frames,throwEdges=edges}
+end
+local function throwing(spr,gid,t)
+ if not t or t>=throwFrames[#throwFrames][1] or (gid~=0 and gid~=7) or not spr.imageData then return end
+ local s=throwSheets[spr.image]
+ if s==nil then s=throwSheet(spr) or false;throwSheets[spr.image]=s end
+ if s then
+  for i,p in ipairs(throwFrames)do if t<p[1] then return s,i,p end end
+ end
+end
+
+
+local function emitCard(self, image, u0, v0, u1, v1, x, z, base, w, h, dx, dz, srec, sxf, reuse, cull, tx, tz)
   local rx, rz = dz * (w / 2), -dx * (w / 2)
   local x0, z0, x1, z1 = x - rx, z - rz, x + rx, z + rz
-  return pushCard(self, image, x0, z0, x1, z1, base, base + h, u0, v0, u1, v1, srec, sxf, reuse, cull)
+  return pushCard(self, image, x0, z0, x1, z1, base, base + h, u0, v0, u1, v1, srec, sxf, reuse, cull, tx, tz)
 end
 
 -- Track C (Lab 54): colour + premultiplied flag for the card just emitted.
@@ -463,6 +682,7 @@ local function prepareExternal(self, a, env, slot, reuse, cull)
   end
   local w, h = fw / CELL * k * (tonumber(xs) or 1), fh / CELL * k
   local drop = artBottom and math.max(0, fh - 1 - artBottom) / CELL * k or 0
+  if env.cardAspect and not a.waterRing and not a.nativePixelScale then h,drop=h*env.cardAspect,drop*env.cardAspect end
   local lift = (a.liftPx or 0) / CELL * (a.liftScaled and k or 1)
   local base = ground + lift + 0.01 - drop
   if a.skyPasser then
@@ -477,7 +697,8 @@ local function prepareExternal(self, a, env, slot, reuse, cull)
   local len = math.sqrt(dx * dx + dz * dz)
   if len < 1e-4 then dx, dz, len = 0, 1, 1 end
   dx, dz = dx / len, dz / len
-  if not emitCard(self, image, u0, v0, u1, v1, a.x, a.z, base, w, h, dx, dz, srec, sxf, reuse, cull) then return end
+  local shift=a.rushShift or 0
+  if not emitCard(self, image, u0, v0, u1, v1, a.x+dz*shift, a.z-dx*shift, base, w, h, dx, dz, srec, sxf, reuse, cull) then return end
   if col ~= nil or a.color ~= nil or a.premultiplied then tintLast(self, col or a.color, a.premultiplied) end -- Track C
   self.externalCount = self.externalCount + 1
   if a.key ~= nil then
@@ -571,6 +792,17 @@ local function build(self, actors, env, memoReq, reuse, cull, memo, scaleOn)
   for i = 1, #actors do
     local a = actors[i]
     if a.pose then
+      -- The follower can share the trainer's spawn until the first step.
+      -- Leave its gameplay state alone and omit just the coincident card.
+      if env.followPitch and a.kind=='follower' and not a.rushShift then
+        for j=1,#actors do
+          local p=actors[j]
+          if p.player then
+            if (p.x-a.x)^2+(p.z-a.z)^2 < .20^2 then goto continue end
+            break
+          end
+        end
+      end
       if lim2 and a.cullable == true then
         local dx, dz = a.x - cullX, a.z - cullZ
         if dx * dx + dz * dz > lim2 then goto continue end
@@ -589,6 +821,22 @@ local function build(self, actors, env, memoReq, reuse, cull, memo, scaleOn)
       if spr and spr.image and spr.quads then
         local facing = relativeFacing(a.facing, a.x, a.z, env.viewX, env.viewZ, env.cardDir)
         local okP, frame, flip = pcall(OwSprites.pose, spr, facing, a.walkPhase, a.stepFlip, a.opts)
+        local socket,recallPose,recallHand
+        local releaseSheet,releaseFrame,releaseHand
+        if env.followPitch and a.player and self.previewWrist then
+          -- Query the actual .40 s wrist without changing the current sprite.
+          releaseSheet,releaseFrame,releaseHand=throwing(spr,tonumber(a.gid),.40)
+        end
+        if (env.followPitch or env.cardDir) and a.player and self.recallGesture then
+          local action,index,hand,mirror=recalling(OwSprites,tonumber(a.gid),self.recallGesture,a,env)
+          if action then
+            spr,frame,flip,okP=action,index,mirror,true
+            recallPose,recallHand=index,hand
+          end
+        elseif env.followPitch and a.player and self.throwAge then
+          local action,index,hand=throwing(spr,tonumber(a.gid),self.throwAge)
+          if action then spr,frame,flip,okP,socket=action,index,false,true,hand end
+        end
         local q = okP and spr.quads[frame]
         if q then
           local qx, qy, qw, qh = q:getViewport()
@@ -606,8 +854,9 @@ local function build(self, actors, env, memoReq, reuse, cull, memo, scaleOn)
           local ground = ground0
           if not memo then ground = env.heightAt(a.x, a.z) or env.defaultGround or 0 end
           -- R1: the lowest art row (not the frame's edge) meets the ground
-          local _, artBottom = Billboards.artRows(spr)
+          local artTop, artBottom = Billboards.artRows(spr)
           local drop = artBottom and math.max(0, fh - 1 - artBottom) / CELL * k or 0
+          if env.cardAspect and not a.waterRing and not a.nativePixelScale then h,drop=h*env.cardAspect,drop*env.cardAspect end
           local base = ground + (a.liftPx or 0) / CELL + 0.01 - drop
           local dx, dz
           if env.cardDir then
@@ -618,7 +867,36 @@ local function build(self, actors, env, memoReq, reuse, cull, memo, scaleOn)
           local len = math.sqrt(dx * dx + dz * dz)
           if len < 1e-4 then dx, dz, len = 0, 1, 1 end
           dx, dz = dx / len, dz / len
-          if not emitCard(self, spr.image, u0, v0, u1, v1, a.x, a.z, base, w, h, dx, dz, srec, sxf, reuse, cull) then return end
+          local x,z,tx,tz=a.x,a.z,0,0
+          if (env.followPitch or (env.cardDir and self.recallGesture)) and a.player then
+            local sn,cs=math.sin(env.followPitch or 0),math.cos(env.followPitch or 0)
+            dx,dz=math.sin(env.followYaw),math.cos(env.followYaw)
+            x,z=x-dx*sn*drop,z-dz*sn*drop
+            tx,tz=dx*sn*h,dz*sn*h
+            base,h=base+(1-cs)*drop,h*cs
+            -- Same pitched plane and opaque rows as the trainer. Store in world pixels.
+            self.trainerCard={socket=socket,recallPose=recallPose,recallHand=recallHand,x=x*CELL,y=base*CELL,z=z*CELL,upX=tx*CELL,upY=h*CELL,upZ=tz*CELL,
+              dx=dx,dz=dz,w=w*CELL,foot=drop/(fh/CELL*k),span=((artBottom or fh-1)-(artTop or 0)+1)/fh}
+            -- The walking sheet can resume before the ball finishes its arc.
+            if releaseSheet or (self.throwAge and self.throwAge<.78) then
+              local c=self.trainerCard
+              local ex,ey,ez=env.viewX-x,env.viewY-base,env.viewZ-z
+              c.edge=socket and spr.throwEdges[frame]*c.w/32 or c.w*.5
+              c.top=(fh-(artTop or 0))*k
+              c.eyeUp=((ex*dx+ez*dz)*sn+ey*cs)*CELL
+              c.eyeSide=(ex*dz-ez*dx)*CELL
+              c.eyeDepth=((ex*dx+ez*dz)*cs-ey*sn)*CELL
+              c.pitchCos,c.pitchSin=cs,sn
+              if releaseSheet then
+                local _,bottom=Billboards.artRows(releaseSheet)
+                local up=((bottom or 31)+.5-releaseHand[7])*k
+                c.releaseEdge=math.max(releaseSheet.throwEdges[releaseFrame],releaseHand[6]+1)*k
+                c.releaseX,c.releaseY,c.releaseZ=a.x*CELL+dx*sn*up,
+                  ground*CELL+(a.liftPx or 0)+.01*CELL+cs*up,a.z*CELL+dz*sn*up
+              end
+            end
+          end
+          if not emitCard(self, spr.image, u0, v0, u1, v1, x,z,base,w,h,dx,dz,srec,sxf,reuse,cull,tx,tz) then return end
         end
       end
     end
@@ -678,6 +956,7 @@ local function uploadBlobs(self)
 end
 
 function Billboards:prepare(actors, env)
+  self.trainerCard=nil
   self.count = 0
   self.blobCount = 0
   -- W5 (owmons): per-frame external-card and hit-target bookkeeping
@@ -783,6 +1062,7 @@ function Billboards:draw(env)
   Shaders.frame(cutout, env, 0.5)
   Shaders.texSize(cutout, nil)
   Shaders.send(cutout, "u_mvp", "row", env.vp)
+  if env.celLight then Shaders.celLight(cutout,env,true) end
   -- review R5: each card reads the shadow mask of the map it stands on
   local bound = 0
   -- Track C (Lab 54): colour / blend state changes only where a card differs
@@ -807,11 +1087,14 @@ function Billboards:draw(env)
         g.setBlendMode("alpha", p and "premultiplied" or "alphamultiply"); pm = p
         Shaders.send(cutout, "u_premul", p and 1 or 0) -- Lab 57: haze scaled by alpha on premultiplied cards
       end
+      local slot=self.cardUploads[i]
+      if slot.pending then uploadVisible(self,self.meshes[i],slot) end
       g.draw(self.meshes[i])
     end
     ::skip::
   end
   if cr ~= 1 or cg ~= 1 or cb ~= 1 or ca ~= 1 then g.setColor(1, 1, 1, 1) end
+  if env.celLight then Shaders.celLight(cutout,env,false) end
   if pm then g.setBlendMode("alpha", "alphamultiply"); Shaders.send(cutout, "u_premul", 0) end
   g.setShader()
   return drawn

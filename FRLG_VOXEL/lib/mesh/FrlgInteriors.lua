@@ -308,6 +308,23 @@ function Ctx:classify(floorMid)
           if not okS then self:note("Ceiling snapshot", errS) end
         end
         PT.classify(self, loadMod)
+        -- The scripted counter blocks a floor tile and extends a wall
+        -- through the plant. Release those two cells before counter
+        -- grouping. Use the existing 3D pot and a witnessed plain floor.
+        if self.mapId=='FR_VIRIDIAN_CITY_MART' and self.env.atlas.stockInventory and
+          self.env.require('mesh/interiors/props/InteriorApplianceProfile').get(self,'Counter') then
+          local a,b=self:at(1,2),self:at(1,3)
+          if a.mid==694 and b.mid==703 and self:at(1,4).mid==704 and
+             self:at(5,3).mid==641 and a.role=='wall' and b.role=='wall' then
+            self:step('Viridian counter backing',function(ctx)
+              ctx:unwall(1,2,3,{as='flat'})
+              for _,c in ipairs{a,b} do
+                ctx:set(c,'groundMid',641)
+                ctx:set(c,'suppressDecal',true)
+              end
+            end)
+          end
+        end
       end
     end
     if self:opt("INTERIORS_PROPFIX") then -- props (build/props/CORE_HOOK.md)

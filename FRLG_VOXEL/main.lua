@@ -103,9 +103,9 @@ local frlgOptionRows = mod.options:define({
   },
   {
     key = "camera", type = "choice", label = "VOXEL CAMERA",
-    choices = { { "FIRST PERSON", "first" }, { "THIRD PERSON", "third" }, { "3/4 VIEW", "overview" } },
+    choices = { { "FIRST PERSON", "first" }, { "THIRD PERSON", "third" }, { "3/4 VIEW", "overview" }, { "CLASSIC", "classic" }, { "CLOSE FOLLOW", "close" } },
     default = "first",
-    help = "First person at the trainer's eye height; a raised camera behind the trainer; or 3/4 VIEW like the original screen (Quest: a seated table-top model).",
+    help = "Classic looks down from the south. VR follow views: click the right stick to aim or cancel. Look at a target, hold the right trigger and release.",
   },
   {
     key = "mouse_keyboard", type = "toggle", label = "MOUSE & KEYBOARD", default = false,
@@ -182,6 +182,10 @@ local frlgOptionRows = mod.options:define({
   {
     key = "foveation", type = "toggle", label = "VOXEL FOVEATION", default = true,
     help = "Fixed foveated rendering (sharp in the centre, softer at the edges, saves GPU). ON uses the headset's medium level; there is no other level. Changes at once.",
+  },
+  {
+    key = "world_style", type = "choice", label = "WORLD STYLE", choices = { { "CLASSIC", "classic" }, { "ANIME INK", "ink" }, { "ANIME PLUS", "plus" } }, default = "classic",
+    help = "Classic, black outlines, or outlines with cel lighting and character highlights. Both anime styles use extra GPU time.",
   },
   {
     key = "shadows", type = "toggle", label = "VOXEL SHADOWS", default = true,
@@ -297,6 +301,10 @@ local frlgOptionRows = mod.options:define({
     default = "3",
     help = "Quest: how often the hidden flat 2D game frame is redrawn while you walk the 3D world with no menu or text open. ADAPTIVE refreshes every third frame and every twelfth while the watch is away. Menus, text, battles and the flat panel draw every frame. EVERY FRAME is the old behaviour.",
   },
+  {
+    key = "classic_zoom", type = "number", label = "CLASSIC ZOOM", default = 100, min = 80, max = 180, step = 5,
+    help = "Classic magnification in percent. Try 145 for a closer view. On PC use the wheel or Page Up / Down.",
+  },
   -- W2 (cam34): 3/4 VIEW angle and zoom, applied live (render/Camera.lua)
   {
     key = "view34_angle", type = "number", label = "VOXEL 3/4 ANGLE", default = 45, min = 35, max = 55, step = 5,
@@ -309,8 +317,8 @@ local frlgOptionRows = mod.options:define({
 })
 local RetroGrass = V.require("grass/RetroGrass")
 frlgOptionRows[#frlgOptionRows+1]={key="fr_trees",type="choice",label="TREES",
- choices={{"CARDS","sheet"},{"VOXEL","voxel"},{"VOXEL LOW RES","voxel_low"},{"VOXEL NATIVE TEST","voxel_native_test"}},default="sheet",
- help="CARDS: flat native-art trees. VOXEL: detailed 3D trees. VOXEL LOW RES: coarser 3D trees for slower systems. VOXEL NATIVE TEST uses detailed trees with native opaque repeats combined in Viridian Forest. Select VOXEL for the control or for GPU-edited tree materials. Changing between voxel modes applies immediately; changing to or from Cards rebuilds nearby maps."}
+ choices={{"CARDS","sheet"},{"VOXEL MEDIUM","voxel"},{"VOXEL LOW RES","voxel_low"},{"VOXEL NATIVE TEST","voxel_native_test"}},default="voxel",
+ help="CARDS: flat native-art trees. VOXEL MEDIUM uses the medium 3D trees by default. VOXEL LOW RES: coarser 3D trees for slower systems. VOXEL NATIVE TEST uses detailed trees with native opaque repeats combined in Viridian Forest. Use VOXEL MEDIUM for edited tree materials. Changing between voxel modes applies immediately; changing to or from Cards rebuilds nearby maps."}
 frlgOptionRows[#frlgOptionRows+1]={key="fr_grass_shape",type="choice",label="GRASS SHAPE",choices={{"UPRIGHT","upright"},{"WIDE + LAYERED","layered"}},default="upright",help="Grass shape. Applies live; grass bends when you walk through it."}
 local grassRenderer
 local function opt(key)
@@ -505,6 +513,7 @@ if S.android then
     end
   end
 end
+S.worldStyle = opt("world_style") or "classic"
 S.mapStreaming = S.android == true and opt("perf_next_map_stream") ~= false
 local mouseControls, mouseStep
 local R = nil -- lazily built renderer objects
@@ -738,6 +747,16 @@ local function findMod(id)
   end
   return h or nil
 end
+-- No bridge module is loaded until the optional mod is present.
+local rushBridge
+local function rushForFrame(game)
+  local h = findMod("KANTO_RUSH")
+  local api = h and type(h.exports) == "table" and h.exports.renderer or nil
+  if type(api) ~= "table" then api = nil end
+  if api and not rushBridge then rushBridge = V.require("quest/RushBridge").new(log) end
+  if rushBridge then rushBridge:begin(api, game) end
+  return rushBridge
+end
 -- SKIP WINDOW PRESENT: the engine's love.run reads love._pacerOuterLoop.presentGate.
 -- stereo = this frame (questFrame) really submitted the stereo world. The engine
 -- skips the hidden window's clear/present/cap-sleep only then, and still presents
@@ -840,7 +859,7 @@ local function ensureRenderer()
   if not ControlsHelp.installed() then installControlsHelp() end
   if R then return R end
   grassRenderer = RetroGrass.new({shape=opt("fr_grass_shape"),ground="native"})
-  local treeStyle=opt("fr_trees")
+  local treeStyle=opt("fr_trees") or "voxel"
   V.require("render/FrlgVoxelTrees").setForestCopies(treeStyle=="voxel_native_test")
   V.require("render/FrlgVoxelTrees").setLowQuality(treeStyle == "voxel_low")
   V.require("render/FrlgVoxelTrees").setActive(treeStyle == "voxel" or treeStyle == "voxel_low" or treeStyle == "voxel_native_test")
@@ -878,6 +897,7 @@ local function ensureRenderer()
   local turnStyle, snapDeg = "snap", 30 -- Lab 7: SNAP 30 is the default turn
   if VrControls then turnStyle, snapDeg = VrControls.resolveTurn(opt) end
   local camera = Mods.Camera.new({ mode = opt("camera"), vr = S.android,
+    classicZoom = opt("classic_zoom"),
     angle = opt("view34_angle"), zoom = opt("view34_zoom"), -- W2 (cam34)
     turnStyle = turnStyle, snapDeg = snapDeg, turnSpeed = opt("turn_speed") }) -- Lab 8 / Lab 7
   local panel = Mods.Panel.new()
@@ -988,10 +1008,23 @@ end
 -- back AFTER the change (not the raw `mode`/nxt argument) because setMode
 -- can reject or clamp an invalid value; only notifies when the mode
 -- actually changed, so re-selecting the same mode is a no-op.
+function Mods.followAvailable()
+  local catch=findMod('FRLG_CATCH')
+  if not (catch and catch.exports and catch.exports.catching) then return false end
+  local gear=findMod('VR_INTERACTIONS_BACKPACK_LAB')
+  local ex=gear and gear.exports
+  if ex and ex.followBusy and ex.followBusy() then return false end
+  local bridge=findMod('VRITK_FRLG_HOST')
+  local compat=bridge and bridge.exports and bridge.exports.compat
+  local tab=compat and compat.tablet
+  return not (tab and tab.presented and tab.presented())
+end
+
 local function applyCameraMode(r, mode, nxt)
-  local prev = r.camera.mode
+  local prev = r.camera.preset
   if nxt then r.camera:nextMode() else r.camera:setMode(mode) end
-  if r.camera.mode ~= prev then
+  if r.camera.preset ~= prev then
+    r.input:resetFollowCatch()
     r.hostApi:notifyModeChanged(r.camera.mode, r.camera:metresPerCell())
   end
 end
@@ -1000,6 +1033,7 @@ end
 local function fail(where, err)
   if mouseControls then mouseControls:release() end
   if S.failed then return end
+  if rushBridge then rushBridge:leave("renderer-failed", true) end
   S.failed = where .. ": " .. tostring(err)
   log("voxel view disabled for this session, flat fallback: " .. S.failed)
   -- W4 / CRITIQUE #8: a permanent failure is a HARD invalidate (not the
@@ -1276,7 +1310,11 @@ mod.hooks:wrap("input.focus", function(nextFn, game, ev)
 end, 90)
 end
 
+local cameraPage
 local function teardown(reason)
+  if cameraPage then cameraPage(false) end
+  if rushBridge then rushBridge:leave(reason or "teardown", true) end
+  if S.fieldScan then S.fieldScan:reset() end
   if saveView then saveView:reset() end
   if mouseControls then mouseControls:release() end
   if bootPrepare then bootPrepare:reset() end
@@ -1417,7 +1455,7 @@ local function drawDesktop(ctx, battle3d)
     for i = 1, 2 do
       local c = r.view:canvas("sbs" .. i, ew, ph)
       if not c then return false end
-      local okE, errE = r.view:renderEye(c, views[i], { hostApi = r.hostApi, eyeIndex = i,
+      local okE, errE = r.view:renderEye(c, views[i], { worldStyle = S.worldStyle, hostApi = r.hostApi, eyeIndex = i,
         battle = bp }) -- W6
       if not okE then fail("render", errE); return false end
       g.setColor(1, 1, 1, 1)
@@ -1428,7 +1466,7 @@ local function drawDesktop(ctx, battle3d)
     local c = r.view:canvas("mono", pw, ph)
     if not c then return false end
     local eye = { pose = nil, fov = Mods.Camera.monoFov(pw / ph, r.camera:monoFovY()) }
-    local okE, errE = r.view:renderEye(c, eye, { pitch = r.camera:monoPitch(), battle = bp }) -- W6
+    local okE, errE = r.view:renderEye(c, eye, { worldStyle = S.worldStyle, pitch = r.camera:monoPitch(), battle = bp }) -- W6
     if not okE then fail("render", errE); return false end
     g.setColor(1, 1, 1, 1)
     g.draw(c, 0, 0, 0, sx, sy)
@@ -1711,9 +1749,10 @@ local function loadingStep(r, game, dt, want3d, battle3d, hard)
   if collect then
     S.warmed = false
     local kb0 = collectgarbage("count")
-    local kb1 = VoxelLoading.collect(r.pacer)
-    log(("loading screen: held %.1f s%s, due=%d, full collect behind the black screen: heap %.0f MB -> %s MB")
-      :format(LD.lastElapsed or 0, LD.lastCapped and " (CAPPED)" or "", due, kb0 / 1024, kb1 and ("%.0f"):format(kb1 / 1024) or "?"))
+    local gcAt=clock()
+    local kb1,method = VoxelLoading.collect(r.pacer)
+    log(("loading screen: before warm pass %.1f s%s, due=%d, %s GC %.2f ms, heap %.0f MB -> %s MB")
+      :format(LD.elapsed or 0, "", due, method or "full", (clock()-gcAt)*1000, kb0 / 1024, kb1 and ("%.0f"):format(kb1 / 1024) or "?"))
   end
   return hold == true, warm == true
 end
@@ -1730,8 +1769,8 @@ local function cloudPrewarm(r, frame, holdingNow)
   local ok, done, info = pcall(wh.prewarm, wh, holdingNow and "loading" or "idle", not holdingNow)
   if not ok then cloudWarm.done = true; logOnce("cloudwarm", "cloud prewarm failed: " .. tostring(done)); return end
   if done then
-    if info == "unavailable" and cloudWarm.tries < 40 then -- the weather compat publishes its hook after mods.loaded
-      cloudWarm.tries = cloudWarm.tries + 1; cloudWarm.next = frame + 60
+    if (info == "unavailable" or info == "clouds off" or info == "not installed") and cloudWarm.tries < 40 then -- the weather compat publishes its hook after mods.loaded
+      cloudWarm.tries = cloudWarm.tries + 1; cloudWarm.next = frame + 12
     else
       cloudWarm.done = true
     end
@@ -1753,9 +1792,16 @@ local function questFrame(frame)
     local signature = table.concat(fields, "|")
     logOnce("presentation:" .. signature, "presentation gates game/boot/enabled/voxel/error/gaveUp/xr/titleActive/titlePhase/titleFailed=" .. signature)
   end
-  if not S.bootEnabled then return end
+  if not S.bootEnabled then
+    if rushBridge then rushBridge:leave("renderer-disabled", true) end
+    return
+  end
   local game = currentGame()
-  if game and game.phase == "boot" and S.preintroReady ~= true and not immersiveIntroScene() then
+  local rush = rushForFrame(game)
+  if game and game.phase == "boot" and (S.preintroReady ~= true or
+      (S.fieldScan and S.fieldScan.portal and game.boot and game.boot.fadeThen=="continue"))
+      and not immersiveIntroScene() then
+    if rush then rush:leave("boot", true) end
     if S.titleXRScene then
       S.titleXRScene.updateXR(nil, nil, 0, { epoch = S.titleXREpoch, frame = frame, unavailable = true })
       S.titleXRScene = nil
@@ -1763,14 +1809,23 @@ local function questFrame(frame)
     -- A title may have started XR before loading; keep submitting its native panel.
     if R and R.xr.started then
       local controls = R.xr:frame({ wantWorld = false, wantPanel = true, panelFollow = true,
+        loadingEyes = S.fieldScan and S.fieldScan.portal and function(eyes)
+          if bootPrepare and (bootPrepare.error or (bootPrepare.host and bootPrepare.host.shown and not bootPrepare.done)) then return end
+          return S.fieldScan:boot(game,eyes,bootPrepare)
+        end,
         panelCanvas = function(nativeScale)
           if bootPrepare and bootPrepare.selected and not bootPrepare.done and bootPrepare.lastCanvas then
             return bootPrepare.lastCanvas
           end
           return R.panel:quadCanvas(frame, Mods.XRSession.QUAD_W, Mods.XRSession.QUAD_H, nativeScale)
         end })
+      if R.xr.scanSubmitted then S.preparationPresented=true end
       R.hostApi.lastControls = controls
-      R.input:apply(controls, { menuOpen = true, faceLook = false, battleWalk = false, suppress = {} })
+      if rush and rush:blockInput(controls) then
+        R.input:releaseAll()
+      else
+        R.input:apply(controls, { menuOpen = true, faceLook = false, battleWalk = false, suppress = {} })
+      end
       if not R.xr.started then R.hostApi:notifySessionStopped("session-lost"); R.hostApi.lossReported = true end
     end
     return
@@ -1808,6 +1863,7 @@ local function questFrame(frame)
   end
   local introScene = immersiveIntroScene()
   if introScene then
+    if rush then rush:leave("intro", true) end
     love.graphics.setCanvas()
     -- This is an intro frame, not an overworld/gear frame.
     r.hostApi:setWorldActive(false, "immersive-intro")
@@ -1841,7 +1897,7 @@ local function questFrame(frame)
     end
     -- Portal intent owns menu actions while tracked; native title/naming keep menu mapping.
     local actions = {}
-    if titleInputOwned then
+    if titleInputOwned or (rush and rush:blockInput(controls)) then
       r.input:releaseAll()
     else
       actions = r.input:apply(controls, {
@@ -1861,7 +1917,7 @@ local function questFrame(frame)
   local dt = dtNow()
   -- First-use cloud work normally follows a submitted loading panel. A hot
   -- streaming session can also have shown the field without any loading panel.
-  if not cloudWarm.done and (S.preparationPresented or (S.mapStreaming and r.streamPresented)
+  if game and game.phase~='quest_log' and not cloudWarm.done and (S.preparationPresented or (S.mapStreaming and r.streamPresented)
       or (OutdoorPerf.loadingScreen == false and (S.mapStreaming or OutdoorPerf.precacheFirstLoad == false))) then
     cloudPrewarm(r, frame, false)
   end
@@ -1893,7 +1949,7 @@ local function questFrame(frame)
     if prepShow then want3d = false end
   end
   if game and game.phase == "field" and not prepShow and not S.failed then
-    local okP, errP, pumpDx, pumpDz = pcall(r.view.pump, r.view, game, { budgetMs = (want3d and not (S.loading and S.loading.holding)) and 6 or 12 })
+    local okP, errP, pumpDx, pumpDz = pcall(r.view.pump, r.view, game, { budgetMs = (want3d and not (S.loading and S.loading.holding)) and 6 or (S.loading and S.loading.holding and 5 or 12) })
     if not okP then
       logOnce("pump", "map build pump failed: " .. tostring(errP))
       fail("pump", errP)
@@ -1927,6 +1983,14 @@ local function questFrame(frame)
   local center
   local renderStart, renderMs = 0, nil
   local mr = Mr.find(mod, S.frame) and Mr.s:frame({ battle = battle3d == true, field = field == true, menu = open == true, want3d = want3d == true, dt = dt }) or nil -- PORTAL_MR P1 (nil without PORTAL_MR)
+  local rushField = rush and rush.api and (field or fieldPhase(game)) and S.voxelOn and not S.failed
+    and not battle3d and not mr and r.camera.mode == "first" and not r.camera.seat
+    and rush:matchesField(game, r.scene.rootId)
+  local rushContinues = rushField and not open
+  local rushEligible = rushContinues and field and want3d and not prepShow and not holding and not warming
+  if rush and not rushContinues then
+    rush:leave("field", not rushField)
+  end
   local collector
   if r.pacer and r.pacer.collector and r.pacer.collector.stage~=0 then
     collector=r.pacer:collectorBeforeFrame(field==true and want3d==true and not open and not battle3d,
@@ -1956,16 +2020,25 @@ local function questFrame(frame)
         local bdim = bp:moveDim()
         if bdim > 0 then veil = roomVeil(veil, bdim) end
       end
+      local rushHoldRoom = rushContinues and rush:holdRoom()
       if FreeMove then -- Lab 7: room-scale walking (first person, 3D field, FREE movement only)
         local okR, room = pcall(FreeMove.roomFrame, { hx = center.pos[1], hz = center.pos[3],
           yaw = r.camera:turnYaw(), m = Mods.Camera.METRES_PER_CELL, dt = dt, game = game,
-          allowed = r.camera.mode == "first" and not r.camera.follow and not r.camera.seat and not bp })
-        r.camera:setRoom(okR and room or nil)
+          allowed = not rushHoldRoom and r.camera.mode == "first" and not r.camera.follow and not r.camera.seat and not bp })
+        if not rushHoldRoom then r.camera:setRoom(okR and room or nil) end
         local dim = FreeMove.roomDim()
         if dim > 0 then veil = roomVeil(veil, dim) end
       end
+      local followBall=r.input:followFrame(r.xr.lastControls,dt,r.billboards,
+        field and r.camera.mode=='third' and not (bp or rushHoldRoom or open or holding or warming or prepShow or r.camera.seat),
+        Mods.followAvailable)
       local tProbe = clock()
       local ok, why = r.view:prepare(game, dt, center, { cameraOffset = camOffset,
+        rushPrepare = rushEligible and function(view, player, actors)
+          return rush:prepare({view = view, camera = r.camera, scene = view.scene, game = game,
+            session = game.session, player = player, actors = actors, dt = dt, frame = frame,
+            controls = r.xr.lastControls, head = center, views = v, hostApi = r.hostApi})
+        end or nil,
         battle = bp and bp:viewOpts() or nil })
       if not ok then S.prepWhy = why; return nil, why end
       local probePrep = (clock() - tProbe) * 1000
@@ -1975,10 +2048,14 @@ local function questFrame(frame)
       -- W4: layer update once per world frame, right after prepare
       -- succeeds (vritk-hook/DESIGN.md 2a Layers "Rules").
       local layerCtx = r.hostApi:beginFrame({
-        dt = dt, controls = r.xr.lastControls, views = v,
+        dt = dt, controls = rush and rush:layerInput(r.xr.lastControls) or r.xr.lastControls, views = v,
         head = center, menuOpen = handsMenu, field = not battle3d, battle = battle3d == true, -- W6
       })
+      if followBall then
+        layerCtx.followBall,layerCtx.trainerCard=followBall,r.billboards.trainerCard
+      end
       r.hostApi:updateLayers(layerCtx)
+      if rush then rush:applyClaim(r.hostApi) end
 
       local tabletMod=findMod('VRITK_FRLG_HOST');local tablet=tabletMod and tabletMod.exports and tabletMod.exports.compat and tabletMod.exports.compat.tablet;local tabletOwnsCard=tablet and tablet.presented() or false
       local out = {}
@@ -1991,7 +2068,7 @@ local function questFrame(frame)
         if not c then return nil, "eye canvas allocation failed" end
         probeCanv = probeCanv + (clock() - tc0) * 1000
         local te0 = clock()
-        local okE, errE = r.view:renderEye(c, v[i], {
+        local okE, errE = r.view:renderEye(c, v[i], { worldStyle = S.worldStyle,
           uiCanvas = Rn and Rn.canvas, showCard = not bp and not tabletOwnsCard, veil = veil, -- W6: battle card/fade
           hostApi = r.hostApi, eyeIndex = i, -- W4
           battle = bp, -- W6
@@ -2005,6 +2082,16 @@ local function questFrame(frame)
       -- Lab 57 LOADING SCREEN warm-up: the eyes were rendered for real (first-use work done); do not submit them
       if warming then S.warmed = true; return nil, "building" end
       return out
+    end,
+    loadingEyes = S.fieldScan and S.fieldScan.view and function(eyes)
+      if not (prepShow or battle3d or ControlsHelp.isOpen() or (prepareHost and prepareHost.failure))
+          and VoxelLoading and OutdoorPerf.loadingScreen~=false and vritk:active() and S.loading
+          and VoxelLoading.shouldShow({enabled=true,failed=S.failed~=nil,battle=false,
+            menu=loadingMenuOpen()==true,phase=game and game.phase,holding=holding,reason=S.prepWhy}) then
+        local pair=S.fieldScan:draw(game,eyes,S.loading,loadingO)
+        if pair then S.loadShownFrame=frame end
+        return pair
+      end
     end,
     panelCanvas = function(nativeScale)
       if ControlsHelp.isOpen() then return ControlsHelp.canvas(Mods.XRSession.QUAD_W,Mods.XRSession.QUAD_H) end
@@ -2042,8 +2129,9 @@ local function questFrame(frame)
   local xrStatus = (world == nil and type(views) == "string") and views or nil
   if not xrStatus and world == false and r.xr.panelSubmitted == true then
     if prepShow and prepareHost and S.prepareCanvasFrame == frame then prepareHost:presentedFrame(); S.preparationPresented = true end
-    if S.loadShownFrame == frame then S.preparationPresented = true end
   end
+  if not xrStatus and world==false and S.loadShownFrame==frame and
+      (r.xr.panelSubmitted or r.xr.scanSubmitted) then S.preparationPresented=true end
   if saveView then
     saveView:setInXR(false)
     local okPreview, previewError = pcall(function()
@@ -2058,6 +2146,7 @@ local function questFrame(frame)
     end)
     if not okPreview then logOnce("save-view-preview", "save preview unavailable: "..tostring(previewError)) end
   end
+  if world and S.fieldScan and S.fieldScan.view then S.fieldScan:finish() end
   if xrStatus then views = nil end -- never let a status string reach centerPose/hand code below
   S.slackWorld = world == true and r.xr.started == true
   S.slackMenu = menuPanel == true and world == false and not xrStatus
@@ -2095,7 +2184,13 @@ local function questFrame(frame)
   -- above actually ran beginFrame (panel-only frames, lost-session frames,
   -- and menu/unfocused frames all skip it, and previously left these three
   -- fields frozen at whatever the last WORLD frame set).
-  r.hostApi.lastControls, r.hostApi.menuOpen, r.hostApi.field = controls, open == true, field == true
+  if rush then
+    rush:finish(controls, world, reason or xrStatus,
+      rushContinues and rush:matchesField(game, r.scene.rootId), dt)
+  end
+  if not world then r.input:resetFollowCatch() end
+  r.hostApi.lastControls = rush and rush:layerInput(controls) or controls
+  r.hostApi.menuOpen, r.hostApi.field = open == true, field == true
   r.hostApi.battle = battle3d == true -- W6
 
   r.hostApi:setWorldActive(world == true, reason or xrStatus) -- W4 / CRITIQUE #8, review fix #7
@@ -2118,7 +2213,24 @@ local function questFrame(frame)
   p.n = p.n + 1
   if world then p.world = p.world + 1 end
   if renderMs then p.ms = p.ms + renderMs; p.max = math.max(p.max, renderMs) end
-  if p.n >= 300 then
+  local hz=tonumber(r.xr.actualRefreshRate) or 0
+    local wanted=tonumber(r.xr.requestedRefreshRate) or 0
+    local stamp=clock()
+    local changed=p.observed and (p.observed~=hz or p.wanted~=wanted or p.map~=r.scene.rootId)
+    if changed then
+      log(('WindowRate022 change previousHz=%.1f requestedHz=%.1f observedHz=%.1f root=%s'):format(p.observed,wanted,hz,tostring(r.scene.rootId)))
+      p=S.perf or p
+      p.n,p.world,p.ms,p.max,p.t0=1,world and 1 or 0,renderMs or 0,renderMs or 0,stamp
+      p.previous,p.late,p.worst=nil,0,0
+    end
+    if p.previous then
+      local ms=(stamp-p.previous)*1000
+      p.worst=math.max(p.worst or 0,ms)
+      if hz>0 and ms>1500/hz then p.late=(p.late or 0)+1 end
+    end
+    p.previous,p.map,p.wanted,p.observed=stamp,r.scene.rootId,wanted,hz
+    if p.n >= 300 then
+      log(('WindowRate022 map=%s requestedHz=%.1f observedHz=%.1f intervals=%d submitFPS=%.2f longIntervals=%d worstMS=%.2f cpuEyePairMS=%.3f'):format(tostring(p.map),wanted,hz,p.n-1,(p.n-1)/math.max(.001,stamp-p.t0),hz>0 and (p.late or 0) or -1,p.worst or 0,p.ms/math.max(1,p.world)))
     local st = r.scene:stats()
     log(("timing n=%d fps=%.1f world=%d eyes-cpu avg=%.1fms max=%.1fms root=%s maps=%d drawnTris=%d drawCalls=%d visibleMaps=%d state=%s")
       :format(p.n, p.n / math.max(0.001, clock() - p.t0), p.world, p.ms / math.max(1, p.world),
@@ -2159,7 +2271,7 @@ local function questFrame(frame)
   local companion=findMod('VR_INTERACTIONS_BACKPACK_LAB')
   local editor=companion and companion.exports and companion.exports.gearAdjustment
   local gearEditing=editor and editor.active and editor.active()
-  if gearEditing or prepShow then -- Lab 59: the prepare screen takes no game input (B skips it, read by PrepareHost)
+  if (rush and rush:blockInput(controls)) or gearEditing or prepShow then -- Lab 59: the prepare screen takes no game input (B skips it, read by PrepareHost)
     r.input:releaseAll()
     return -- includes both-click confirm and the release latch; no walk/turn/toggle
   end
@@ -2210,9 +2322,25 @@ mod.events:on("render.frame_drawn", function(payload)
   S.wearAway = false -- Lab 50: likewise, set again only by a completed wearable check
   S.slackWorld, S.slackMenu = false, false
   presentGate.stereo = false
-  if not (payload and payload.kind == "game") then afterQuestFrame(); return end
+  if not (payload and payload.kind == "game") then
+    if rushBridge then rushBridge:leave("non-game-frame", true) end
+    afterQuestFrame()
+    return
+  end
   local state = graphicsState()
+  if S.fieldScan and S.fieldScan.waiting and game and game.phase~='quest_log' then
+    local event=S.fieldScan.waiting
+    S.fieldScan.waiting=nil
+    if event.game~=game or not pcall(S.fieldScan.resume,S.fieldScan,event) then S.fieldScan:reset() end
+  end
   local ok, err = pcall(questFrame, frame)
+  if ok and S.fieldScan and S.fieldScan.job then
+    local captured,why=pcall(S.fieldScan.tick,S.fieldScan,game,R)
+    if not captured then
+      unwind(state);S.fieldScan:cancel()
+      logOnce('scan-write','[FieldScan] capture skipped '..tostring(why))
+    end
+  end
   if saveView then saveView:setInXR(false) end
   if not ok then
     S.slackWorld, S.slackMenu = false, false
@@ -2261,6 +2389,7 @@ end
 mod.exports._installExitWrappers = installExitWrappers
 
 mod.events:on("game.ready", function(payload)
+  if cameraPage then cameraPage(true) end
   S.game = payload and payload.game or S.game
   if VrControls then -- Lab 7: the old VOXEL TURN value becomes TURN MODE + SNAP ANGLE, once
     local okM, errM = pcall(VrControls.migrate, { id = mod.id }, S.game)
@@ -2296,6 +2425,8 @@ mod.events:on("mod.options_changed", function(p)
       V.require("render/FrlgVoxelTrees").setForestCopies(p.value=="voxel_native_test")
       V.require("render/FrlgVoxelTrees").setLowQuality(p.value == "voxel_low")
       if R then R.scene:setVoxelTrees(p.value == "voxel" or p.value == "voxel_low" or p.value == "voxel_native_test") end
+    elseif p.key == "world_style" then
+      S.worldStyle = p.value
     elseif p.key == "voxel_view" then
       S.voxelOn = p.value ~= false
     elseif p.key == "movement" then -- Lab 8
@@ -2355,6 +2486,8 @@ mod.events:on("mod.options_changed", function(p)
       applyCameraMode(R, p.value, false) -- W4 / CRITIQUE #8, review fix #4
     elseif p.key == "shadows" and R then
       R.view:setShadows(p.value ~= false)
+    elseif p.key == "classic_zoom" and R then
+      R.camera:setClassic(p.value)
     elseif p.key == "view34_angle" and R then   -- W2 (cam34)
       R.camera:setOverview(p.value, nil)
     elseif p.key == "view34_zoom" and R then    -- W2 (cam34)
@@ -2369,6 +2502,81 @@ mod.events:on("map.entered", function(payload)
     log("map entered " .. tostring(payload.mapId) .. " via " .. tostring(payload.via))
   end
 end)
+
+-- FireRed's cart menu calls Rows.group directly. Add one page after native
+-- grouping, so normal cart rows, mod hooks and other display groups survive.
+cameraPage = function(enabled)
+  local Rows = engine("src.ui.game3.option_rows")
+  if not (Rows and Rows.group) then return end
+  local state = Rows.__frlgFieldCamera
+  if not state then
+    state = {group=Rows.group}
+    Rows.__frlgFieldCamera = state
+    Rows.group = function(rows, open, ...)
+      local page = state.group(rows, open, ...)
+      if state.make and type(open) == "function" then
+        local at = #page+1
+        for i,row in ipairs(page) do
+          if row.id == "frlg.camera" then return page end
+          if row.id == "group.graphics" then at = i+1 end
+        end
+        local camera, style = state.make(open)
+        table.insert(page, at, camera)
+        if style then table.insert(page, at+1, style) end
+      end
+      return page
+    end
+  end
+  state.make = nil
+  if not enabled then return end
+  local schema = {}
+  for _,spec in ipairs(frlgOptionRows) do schema[spec.key] = spec end
+  state.make = function(open)
+    local items = {}
+    local function add(key, label)
+      local spec = assert(schema[key],key)
+      local function value()
+        if key == "camera" and R and R.camera then return R.camera.preset end
+        return opt(key) or spec.default
+      end
+      local function index()
+        local current = value()
+        for n, pair in ipairs(spec.choices) do if pair[2] == current then return n end end
+        return 1
+      end
+      items[#items+1] = {id="frlg.camera."..key,label=label,
+        value=function()
+          if spec.choices then return spec.choices[index()][1] end
+          return tostring(value())..(key=="view34_angle" and " DEG" or "%")
+        end,
+        step=function(ctx,dir)
+          local game = ctx and ctx.game
+          if not (game and game.mods and game.options and game.writeOptions) then return false end
+          local delta = dir and dir < 0 and -1 or 1
+          local nextValue
+          if spec.choices then
+            nextValue = spec.choices[(index()-1+delta)%#spec.choices+1][2]
+          else
+            local n = tonumber(value()) or spec.default
+            nextValue = math.max(spec.min, math.min(spec.max, n + delta*spec.step))
+            if nextValue == n then return false end
+          end
+          local Manager = engine("src.mods.ManagerState")
+          if not (Manager and Manager.new) then return false end
+          local bridge = {save={options=game.options},mods=game.mods,writeOptions=function()game:writeOptions()end}
+          return Manager.new(bridge):setOption(mod.id,key,nextValue) ~= false
+        end}
+    end
+    local style
+    add("camera","VIEW")
+    add("classic_zoom","CLASSIC ZOOM")
+    add("view34_angle","3/4 ANGLE")
+    add("view34_zoom","3/4 ZOOM")
+    return {id="frlg.camera",label="CAMERA",group=true,value=function() return "5 VIEWS" end,
+      activate=function()open("CAMERA",items)end},style
+  end
+end
+cameraPage(true)
 
 -- Desktop hotkeys: F7 voxel view, F8 camera, F9 stereo preview.
 local mouseToggleHeld = false
@@ -2475,7 +2683,29 @@ saveView = V.require("quest/SaveViewCapture").new({
     return canvas
   end,
 })
+if S.android then
+  S.fieldScan=V.require('quest/FieldScan').new(mod.storage,log)
+  mod.events:on('save.committed',function(e)
+    local ok,why=pcall(function()
+      S.fieldScan:cancel()
+      if not S.voxelOn or not saveView.last then return end
+      local ctx,eligible=saveViewContext(e.game)
+      if eligible and ctx.x==saveView.last.x and ctx.y==saveView.last.y then
+        S.fieldScan:arm(e,R,saveView.last)
+      end
+    end)
+    if not ok then S.fieldScan:cancel();logOnce('scan-arm','[FieldScan] skipped '..tostring(why)) end
+  end)
+  mod.events:on('save.loaded',function(e)
+    if not S.voxelOn then return end
+    local ok,why=pcall(S.fieldScan.resume,S.fieldScan,e)
+    if not ok then S.fieldScan:finish();logOnce('scan-read','[FieldScan] unavailable '..tostring(why)) end
+  end)
+end
 mod.exports.saveView={
+  pull=function(boot,image,renderer)
+    if S.fieldScan and S.voxelOn then S.fieldScan:pull(boot,image,renderer) end
+  end,
   arm=function(game,attemptId)return saveView:arm(game,attemptId)end,
   take=function(token)return saveView:take(token)end,
   release=function(token)return saveView:release(token)end,
@@ -2488,7 +2718,7 @@ mod.exports.status = function()
   }
   if R then
     st.scene = R.scene:stats()
-    st.camera = { mode = R.camera.mode, follow = R.camera.follow, x = R.camera.x,
+    st.camera = { mode = R.camera.mode, preset=R.camera.preset, classicZoom=R.camera.classicZoom, follow = R.camera.follow, x = R.camera.x,
                   y = R.camera.y, z = R.camera.z, yaw = R.camera.yaw }
     st.eye = { calls = R.view.eyeCalls, tris = R.view.eyeTris, visibleMaps = R.view.visibleMaps,
                shadows = R.view.shadows, mips = R.view.mips, haze = R.view.haze,

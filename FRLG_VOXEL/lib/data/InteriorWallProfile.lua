@@ -143,10 +143,21 @@ function M.drawEnv(scene,env)
 end
 -- One admission contract shared by options, geometry, and atlas ownership.
 -- Canonical atlas.texels is source art (not a time-of-day live GPU readback).
+local function matchesPins(mapId,p,atlas,cellAt)
+ local mart=mapId=='FR_VIRIDIAN_CITY_MART' and V.require('mesh/interiors/props/InteriorApplianceProfile')
+ local clear=mart and mart.viridianCounter(mapId,atlas,cellAt)
+ for _,v in ipairs(p.pinCells or{})do
+  local c=cellAt(v[1],v[2])
+  if mart then
+   if not mart.matchCell(c,v,clear) then return nil end
+  elseif not c or c.mid~=v[3] then return nil end
+ end
+ return true
+end
 function M.admit(mapId,pair,atlas,cellAt)
  local p=P[mapId]
  if not p or pair~=p.pair or not atlas or type(atlas.texels)~="function" or type(cellAt)~="function" then return nil end
- for _,v in ipairs(p.pinCells or{})do local c=cellAt(v[1],v[2]);if not c or c.mid~=v[3]then return nil end end
+ if not matchesPins(mapId,p,atlas,cellAt) then return nil end
  for _,w in ipairs(p.artWitnesses or{})do
   local t=atlas.texels(w.mid,w.layer)
   if w.pixels==false then if t~=nil then return nil end
@@ -245,7 +256,7 @@ function M.atlas(self, mapId, def, atlas)
  end
  if not p or not p.door then return atlas end
  local d=p.door;local matched=false
- for _,v in ipairs(p.pinCells or{})do local c=def.midLayout and def.midLayout:cellAt(v[1],v[2]);if not c or c.mid~=v[3]then return atlas end end
+ if not matchesPins(mapId,p,atlas,function(x,y)return def.midLayout and def.midLayout:cellAt(x,y)end) then return atlas end
  for _,w in ipairs(def.warps or {}) do
   if w.destMap==(exitMap or d.sourceMap) then matched=true end
  end

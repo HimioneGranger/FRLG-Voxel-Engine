@@ -6,6 +6,15 @@ A 3D voxel/render engine for FireRed and LeafGreen: reviewed buildings,
 **Engine only:** requires a compatible Gen1Recomp Gen 3 host and your own game
 data. The host, ROMs, saves and optional gameplay mods are not included.
 
+## Beta 0.9.1 · build 3360
+
+- The renderer now defaults to medium voxel trees. Existing tree choices stay in place.
+- Updated cliffs, terraces, caves, the Indigo Plateau approach, the Power Plant, Celadon and gym roof trim.
+- Updated map preparation, adjacent route streaming, camera movement and stereo rendering.
+- Added the renderer side of the TM Case, including three slots, quick browsing, direct pickup and tablet alignment.
+
+Install the FRLG_VOXEL folder in a compatible Gen 3 host's mods directory and keep your local game data. Installations with the older backpack integration keep their existing inventory controls. The new grips and complete physical backpack require a matching interaction mod and host. The Quest APK, host menus, optional gameplay mods, live window data and game assets are separate. Standard window textures remain available. First use can require map preparation. Physical headset testing of this revision is pending.
+
 ## Beta 0.9.1 · build 3347
 
 - Round shrubs curve inward at the base across 18 maps. The Safari Zone uses the new bush shape at its original one-tile height in all four areas.

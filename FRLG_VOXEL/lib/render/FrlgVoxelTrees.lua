@@ -220,6 +220,11 @@ local function safariFit(order,west)
 end
 
 
+local Visibility49
+if love and love.system and love.system.getOS and love.system.getOS()=='Android' then
+  local ok,lib=pcall(require,'src.render.QuestVisibility')
+  if ok then Visibility49=lib else print('[FR49] Lua visibility fallback '..tostring(lib)) end
+end
 function R:build(rec,out)
   self:releaseRecord(rec)
   if not out or #out.trees==0 then return 0 end
@@ -297,6 +302,7 @@ function R:build(rec,out)
     span.x1,span.z1,span.y1=max(span.x1,b.x1),max(span.z1,b.z1),max(span.y1,b.y1)
   end
   groups.spans=spans
+  if Visibility49 then groups.select49=Visibility49.trees(order,groups) end
   rec.frVoxelTrees,rec.frVoxelTreeGroups,rec.frVoxelOwner=order,groups,self
   self.records[rec]=true
   return tris
@@ -369,6 +375,15 @@ function R:draw(scene,env,planes,visible,shader,counters)
         -- Use one block size throughout arm's reach, fade only beyond the path.
         lod[2],lod[3]=8,11
         start2,finish2=64,121
+        -- Only the live Viridian medium pair. Preserve the shader's 8..11
+        -- blend and its head-centre camera. The 4x4 Bayer cutoffs span
+        -- 1/32..31/32. Even allowing 1/16 cell distance and 1/128 weight
+        -- error, the skipped pass covers zero pixels within 3/16 of each end.
+        -- These selection bounds feed both the Lua and native selectors.
+        if detail and groups.detail and not landscape and not groups.safari
+           and rec.key=="FR_VIRIDIAN_FOREST" and not rec.isBorder then
+          start2,finish2=8.1875^2,10.8125^2
+        end
       else
         lod[2],lod[3]=M.TRANSITION_START_CELLS,M.TRANSITION_END_CELLS
       end
@@ -379,6 +394,16 @@ function R:draw(scene,env,planes,visible,shader,counters)
       local ox,oz,camX,camZ=rec.ox,rec.oz,env.camX,env.camZ
       local buckets=rec.frVoxelTrees
       local fast=scene.boxVisible==visible
+      local native=false
+      if fast and transition and groups.select49 then
+        if rec.forestRepeatCount then
+          useCompact=detail or (ForestCopies.enabled and ForestCopies.admit(scene,rec,shader))
+        end
+        local flags=(detail and 1 or 0)+(groups.safari and 2 or 0)+(low and 4 or 0)+(useCompact and 8 or 0)
+        native,inside=groups.select49(planes,ox,oz,camX,camZ,farSquared,start2,finish2,flags)
+      end
+      if not native then
+      for _,g in ipairs(groups)do g.visibleKey=nil end
       for _,span in ipairs(groups.spans) do
         local x0,z0,x1,z1=span.x0+ox-.001,span.z0+oz-.001,span.x1+ox+.001,span.z1+oz+.001
         local dx,dz=max(x0-camX,0,camX-x1),max(z0-camZ,0,camZ-z1)
@@ -409,6 +434,22 @@ function R:draw(scene,env,planes,visible,shader,counters)
                 if useCompact==nil then useCompact=ForestCopies.admit(scene,rec,shader) end
                 if useCompact then offsets=bucket.forestCompact end
               end
+              local batch
+              if allIn and detail and not groups.safari then
+                local ax=max(bucket.x0+ox-camX,0,camX-bucket.x1-ox)
+                local az=max(bucket.z0+oz-camZ,0,camZ-bucket.z1-oz)
+                if ax*ax+az*az>finish2+.01 then
+                  batch=(bucket.stable or bucket.nearGroup==bucket.farGroup) and bucket.nearGroup or bucket.farGroup
+                end
+              end
+              if batch then
+                local rows,n=batch.rows,batch.count
+                for i=1,#offsets do
+                  local v=offsets[i]
+                  if rows[n+i]~=v then rows[n+i]=v;batch.dirty=true end
+                end
+                batch.count=n+#offsets
+              else
               for _,offset in ipairs(offsets) do
                 local x,y,z=offset[1]+ox,offset[2],offset[3]+oz
                 local admitted=allIn
@@ -432,12 +473,14 @@ function R:draw(scene,env,planes,visible,shader,counters)
                   else
                     append(d2<=nearSquared and bucket.nearGroup or bucket.farGroup,offset)
                   end
+                  end
                 end
               end
             end
           end
         end
       end
+      end -- interpreter fallback
       local previousCull
       for _,g in ipairs(groups) do
         if g.count>0 then

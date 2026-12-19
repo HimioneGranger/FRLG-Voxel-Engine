@@ -253,4 +253,68 @@ function InputMap:_freeIntent(controls, ctx, sup)
   pcall(FreeMove.setIntent, x, z, m, o)
 end
 
+-- Tracked third-person field throw. Read the controller once per XR
+-- frame, before the shared trainer card is built, never once per eye.
+function InputMap:resetFollowCatch()
+  self.followBall,self.followSwing,self.followClick=nil,nil,nil
+end
+
+function InputMap:followFrame(c,dt,bb,enabled,available)
+  bb.throwAge,bb.previewWrist,bb.recallGesture=nil,nil,nil
+  if not enabled or not c or not (c.handr and c.handr.pos and c.handr.quat)
+      or c.start or c.toggle or c.stickClickL or (c.gripR or 0)>.45 or (c.gripL or 0)>.45 then
+    self:resetFollowCatch()
+    return
+  end
+  local click=c.stickClickR==true
+  local edge=click and self.followClick==false
+  self.followClick=click
+  local trigger=tonumber(c.triggerR)
+  local q=self.followBall
+  if not trigger or trigger~=trigger or ((edge or q) and not available()) then
+    self:resetFollowCatch()
+    return
+  end
+  if q and q.done then self.followBall=nil;q=nil end
+  if edge and not self.followSwing then
+    if q then q=nil
+    elseif trigger<.35 then q={vr=true,age=0,pose={age=.4,castDir='up'}} end
+    self.followBall=q
+  end
+  dt=math.max(0,math.min(dt or 0,.1))
+  local swing=self.followSwing
+  if swing then
+    swing=swing+dt
+    if swing>=.68 then swing=nil end
+  end
+  if q then
+    local function ease(x)
+      x=math.min(1,math.max(0,x));return x*x*(3-2*x)
+    end
+    q.age=q.age+dt
+    if not q.token and q.age>.5 then self:resetFollowCatch();return end
+    q.pop=ease(q.age/.14)
+    q.growth=ease((q.age-.16)/.18)
+    q.size=.4375+.5625*q.growth
+    if not q.release then
+      if not q.charge and trigger>.6 then q.charge=0 end
+      if q.charge then
+        if trigger<.35 then q.release=q.charge;q.charge=nil
+        else q.charge=math.min(1,q.charge+dt) end
+      end
+    end
+    q.wind=ease((q.charge or q.release or 0)/.14)
+    if (q.charge or q.release) and q.growth>=1 and not swing then
+      q.drawBack=math.max(0,(q.drawBack or .28)-1.75*dt)
+      if q.release and q.drawBack==0 then swing=0 end
+    end
+    q.waitThrow=not swing or swing<.40
+    bb.previewWrist=not q.release
+    bb.recallGesture=not (swing or q.drawBack) and q.pose or nil
+  end
+  self.followSwing=swing
+  bb.throwAge=swing or (q and q.drawBack)
+  return q
+end
+
 return InputMap

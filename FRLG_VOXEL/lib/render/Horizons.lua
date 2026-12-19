@@ -73,9 +73,10 @@ local function register(area,eye)
  return {(-25+3*ramp((x-32)/5))*(1-k)-33*k,-9*k}
 end
 local reserve={}
-local function prepareReserve()
+local function prepareReserve(step)
  local g=love.graphics
  for i,radius in ipairs({118,91,78}) do
+  if not reserve[i] then
   local name='reserve'..i..'.png'
   local file=love.filesystem.newFileData(assert(V.mod:read('assets/horizons/'..name)),name)
   local image=g.newImage(file,{mipmaps=true});file:release()
@@ -90,10 +91,12 @@ local function prepareReserve()
   end
   local mesh=g.newMesh(format,points,'strip','static');mesh:setTexture(image)
   reserve[i]={mesh=mesh,image=image}
+  if step then step() end
+  end
  end
 end
 
-local function init()
+local function init(step)
  local config=assert(load(assert(V.mod:read('assets/horizons/placements.lua')), '@horizon-placements'))()
  positions=config.positions;regions=config.regions
  local Fog=V.require('render/FogBackdrop')
@@ -117,6 +120,7 @@ local function init()
   local mesh=love.graphics.newMesh(format,{a,b,cc,a,cc,dd},'triangles','static');mesh:setTexture(image)
   items[#items+1]={mesh=mesh,image=image,config=c,colors=Style.get(c.asset,image),
    top=top,bottom=bottom}
+  if step then step() end
  end
  for area in pairs(charts)do
   local k='FR_SAFARI_ZONE_'..area
@@ -163,7 +167,7 @@ end
 local function draw(vp,eye,m,env,mapId)
  local area=mapId:match('^FR_SAFARI_ZONE_(%u+)$')
  local safari=charts[area]
- if safari and not reserve[1] then prepareReserve() end
+ if safari and not reserve[3] then prepareReserve() end
  local offset=safari and register(area,eye) or positions[mapId];local g=love.graphics
  g.setShader(shader);g.setDepthMode();g.setMeshCullMode('none');g.setColor(1,1,1,1);g.setBlendMode('alpha')
  shader:send('u_vp','row',vp);shader:send('u_eye',eye)
@@ -208,7 +212,29 @@ local function draw(vp,eye,m,env,mapId)
   atmosphere='Live fog range/palette; whole-landform attenuation and low mist; native terrain unchanged'}
  return rendered
 end
+-- Only the preparation job yields. If Continue skips before completion,
+-- drain the very same job before the first draw using the partial state.
+local pending
+local function advance()
+ local ok,why=coroutine.resume(pending)
+ if not ok then H.release();return false,tostring(why) end
+ if coroutine.status(pending)=='dead' then pending=nil end
+ return not pending
+end
+function H.prepareStep()
+ if V.mod.options:get('contextual_horizons')==false then return true end
+ if not pending then
+  if positions and reserve[3] then return true end
+  pending=coroutine.create(function()
+   if not positions then init(coroutine.yield) end
+   prepareReserve(coroutine.yield)
+   print('[FR49] prepared sky images and three Safari layers')
+  end)
+ end
+ return advance()
+end
 function H.release()
+ pending=nil
  for _,v in ipairs(reserve)do v.mesh:release();v.image:release()end;reserve={}
  for _,item in ipairs(items or {}) do item.mesh:release();item.image:release() end
  Style.release()
@@ -226,6 +252,10 @@ end
 function H.active(mapId,outdoor)
  if not outdoor or H.failed then return false end
  if V.mod.options:get('contextual_horizons')==false then return false end
+ while pending do
+  local done,why=advance()
+  if why then break end
+ end
  if not positions then
   local ok,why=pcall(init)
   if not ok then H.release();H.failed=tostring(why);print('[Horizons] disabled: '..H.failed);return false end

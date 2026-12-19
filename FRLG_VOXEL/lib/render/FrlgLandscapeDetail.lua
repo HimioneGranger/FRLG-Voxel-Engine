@@ -14,6 +14,10 @@ local kinds={
 local function unpackBytes(text)
   return love.data.decompress('string','zlib',love.data.decode('string','base64',text))
 end
+-- The current donor is read on every build. Only reuse the expanded
+-- bytes if every sampled color still matches this exact patch spec.
+-- Each record retains its own texture and normal release path.
+local recent=setmetatable({},{__mode='k'})
 local function make(spec,ts)
   local colors={['\0']='\0\0\0\0'}
   for j,a in ipairs(spec.palette) do
@@ -25,7 +29,15 @@ local function make(spec,ts)
     assert(alpha==1,'tree donor transparency')
     colors[string.char(j)]=string.char(math.floor(r*255+.5),math.floor(g*255+.5),math.floor(b*255+.5),255)
   end
-  local rgba=unpackBytes(spec.refs):gsub('.',colors)
+  local prev=recent[spec]
+  local rgba=prev and prev.rgba
+  if rgba then
+    for k,c in pairs(colors) do if prev.colors[k]~=c then rgba=nil;break end end
+  end
+  if not rgba then
+    rgba=unpackBytes(spec.refs):gsub('.',colors)
+    recent[spec]={colors=colors,rgba=rgba}
+  end
   assert(#rgba==256*128*4)
   local image=love.image.newImageData(256,128,'rgba8',rgba)
   local tex=love.graphics.newImage(image,{mipmaps=false})

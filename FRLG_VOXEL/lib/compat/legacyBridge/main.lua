@@ -202,6 +202,16 @@ local function layerUpdate(ctx)
     S.lastMode = mode
   end
   S.voxelActive = true
+  -- The PC follow cameras submit only a world-space party prop and its FX.
+  local pc=ctx.controls
+  if mode=="third" and pc and pc.desktop and pc.trainerParty and ctx.field and not ctx.battle then
+    local api=pc.trainerAPI
+    if api and api.trainerFrame then
+      local packet=api.trainerFrame(pc.card,pc.gesture,ctx.dt)
+      if packet then return {trainer=api,packet=packet} end
+    end
+    return nil
+  end
   if mode ~= "first" then return nil end
 
   -- W4 review fix #3: claim the hands controls every frame VRITK is
@@ -321,7 +331,7 @@ local function layerUpdate(ctx)
 
   pcall(V.require('compat/Gen3NativeText').prepare)
   local okSpin,spin=pcall(Mods.Gen3JuggleSpin.prepare,pxFrame)
-  return { pxFrame = pxFrame, records = records, spin=okSpin and spin or nil }
+  return { desktop=ctx.controls and ctx.controls.desktop and ctx.controls or nil, pxFrame = pxFrame, records = records, spin=okSpin and spin or nil }
 end
 
 -- ALLOC TRIM: one payload table, refilled before each hands draw and cleared
@@ -348,18 +358,33 @@ local function layerDraw(record, eye)
   if not vpPx then return end
   local voxel = V.require("Voxel3D")
   if not voxel.beginEye(vpPx, eyePosPx, eye.nativeFlash, eye.worldLighting) then return end
+  if record.trainer then
+    local ok,why=pcall(record.trainer.trainerDraw,record.packet)
+    voxel.endEye()
+    if not ok then error(why) end
+    return
+  end
   pcall(Mods.QuestHandProps.draw)
   pcall(Mods.QuestStereoLayers.draw, record.records)
   pcall(Mods.Gen3JuggleSpin.draw,record.spin)
   -- Hands are local interaction geometry, intentionally exempt from world darkness.
   voxel.flashExempt(true)
+  local visible=record.pxFrame.hands
+  local pc=record.desktop
+  if pc and visible then
+    visible={left=pc.leftVisible and visible.left or nil,right=pc.rightVisible and visible.right or nil}
+  end
+  if pc and not (pc.leftVisible or pc.rightVisible) then
+    voxel.endEye()
+    return
+  end
   if trim then
-    HANDS_PAYLOAD.hands = record.pxFrame.hands
+    HANDS_PAYLOAD.hands = visible
     HANDS_PAYLOAD.worldFromLocal = record.pxFrame.worldFromLocal
     pcall(Mods.QuestHandsRenderer.draw, HANDS_PAYLOAD)
     HANDS_PAYLOAD.hands, HANDS_PAYLOAD.worldFromLocal = nil, nil
   else
-    pcall(Mods.QuestHandsRenderer.draw, { hands = record.pxFrame.hands, worldFromLocal = record.pxFrame.worldFromLocal })
+    pcall(Mods.QuestHandsRenderer.draw, { hands = visible, worldFromLocal = record.pxFrame.worldFromLocal })
   end
   voxel.endEye()
 end

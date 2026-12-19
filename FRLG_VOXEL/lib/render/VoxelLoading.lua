@@ -85,10 +85,20 @@ function M:update(o)
   return true, false, true
 end
 
--- Full collect behind the black screen. SLACK owns the collector only for stereo world frames; the lease is
+-- Desktop only. Quest never drains the entire Lua heap in the submit path. SLACK owns the collector only for stereo world frames; the lease is
 -- released here (idempotent) before the explicit collect, and SLACK re-takes it on the next stereo frame.
 -- gc is injected for tests. -> heap KB after
 function M.collect(pacer, gc)
+  if not gc and love.system and love.system.getOS()=="Android" then
+    local slack=pacer and pacer.slack
+    if slack and slack.owned then
+      slack.cycleActive=true
+    else
+      -- One small unit, then automatic GC until stereo reacquires the lease.
+      pcall(collectgarbage,"step",16)
+    end
+    return collectgarbage("count"),"incremental"
+  end
   gc = gc or collectgarbage
   if pacer and type(pacer._slackRelease) == "function" then pcall(pacer._slackRelease, pacer, "loading screen collect") end
   pcall(gc, "collect")

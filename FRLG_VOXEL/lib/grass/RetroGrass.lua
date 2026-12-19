@@ -227,6 +227,11 @@ function R:canInstance(kind,selected)
  self.instanced=ok;self.instanceChecked=ok
  return ok
 end
+local Visibility49
+if love and love.system and love.system.getOS and love.system.getOS()=='Android' then
+  local ok,lib=pcall(require,'src.render.QuestVisibility')
+  if ok then Visibility49=lib else print('[FR49] Lua visibility fallback '..tostring(lib)) end
+end
 function R:build(rec,cells,yield,selected)
  selected=shape(selected or self.shape);rec.retroShape=selected
  selected=localStyle(self,rec,cells,selected)
@@ -283,6 +288,7 @@ function R:build(rec,cells,yield,selected)
  if useInstances and #order>=2 then
   local packs={list={},motion={}}
   rec.grassRuns=packs
+  if Visibility49 then packs.select49=Visibility49.boxes(rec.retroChunks,rec.key=='FR_VIRIDIAN_FOREST') end
   for i=1,math.min(4,math.floor(#order/2)) do
    local ok,stream=pcall(love.graphics.newMesh,M.INSTANCE_FORMAT,#cells,'points','stream')
    if not ok or not stream then break end
@@ -298,6 +304,43 @@ end
 -- Both eyes may alternate two perfectly stable, slightly different runs.
 -- Reserve a matched buffer for the rest of this eye, preserving draw order.
 -- No additional buffers, no global ownership and no hash-based matches.
+local function clipRest(ch,ox,oz,planes)
+ local count=ch.instanceCount
+ if not count or count>16 or count<2 then return end
+ local t=ch.template
+ local rows=ch.eyeRows
+ local used=count
+ for i=1,#planes do
+  local p=planes[i]
+  local a,b,c=p[1],p[2],p[3]
+  local minX=a>=0 and ch.x0 or ch.x1
+  local minY=b>=0 and ch.y0 or ch.y1
+  local minZ=c>=0 and ch.z0 or ch.z1
+  local margin=.01*(math.abs(a)+math.abs(b)+math.abs(c))+1e-5
+  local bias=p[4]+a*ox+c*oz+margin
+  if a*minX+b*minY+c*minZ+bias<0 then
+   -- Only chunks straddling this plane need a per-instance test.
+   local d=bias+a*(a>=0 and t.x1 or t.x0)+b*(b>=0 and t.y1 or t.y0)+c*(c>=0 and t.z1 or t.z0)
+   local src=used==count and ch.offsets or rows
+   if not rows then rows={};ch.eyeRows=rows end
+   local n=0
+   for j=1,used do
+    local v=src[j]
+    if a*v[1]+b*v[2]+c*v[3]+d>=0 then n=n+1;rows[n]=v end
+   end
+   used=n
+   if used==0 then return 0 end
+  end
+ end
+ if used==count then return end
+ local mask,bit,nextIndex=0,1,1
+ for i=1,count do
+  if nextIndex<=used and ch.offsets[i]==rows[nextIndex] then mask=mask+bit;nextIndex=nextIndex+1 end
+  bit=bit*2
+ end
+ ch.eyeCount=used
+ return mask
+end
 local function submitRun(runs,index,list,first,last)
  local len=last-first+1
  local best,age
@@ -306,7 +349,10 @@ local function submitRun(runs,index,list,first,last)
   if not trial.failed then
    if trial.len==len and trial.keys[1]==list[first] and trial.keys[len]==list[last] then
     local same=true
-    for k=2,len-1 do if trial.keys[k]~=list[first+k-1] then same=false;break end end
+    for k=1,len do
+     local ch=list[first+k-1]
+     if trial.keys[k]~=ch or trial.masks[k]~=ch.eyeMask then same=false;break end
+    end
     if same then
      runs[index],runs[j]=trial,runs[index]
      trial.used=runs.tick
@@ -323,11 +369,13 @@ local function submitRun(runs,index,list,first,last)
  local keys=slot.keys
  do
   local rows,n=slot.rows,0
+  slot.masks=slot.masks or {}
   slot.len=nil
   for i=first,last do
    local c=list[i];keys[i-first+1]=c
-   local offsets=c.offsets
-   for j=1,c.instanceCount do n=n+1;rows[n]=offsets[j] end
+   slot.masks[i-first+1]=c.eyeMask
+   local offsets=c.eyeMask and c.eyeRows or c.offsets
+   for j=1,(c.eyeMask and c.eyeCount or c.instanceCount) do n=n+1;rows[n]=offsets[j] end
   end
   local ok=pcall(slot.stream.setVertices,slot.stream,rows,1,n)
   if not ok then slot.failed=true;return end
@@ -368,6 +416,33 @@ function R:_drawState(scene,env,planes,visible,opaque,cutout,counters)
  for _,rec in ipairs(scene.visible or {}) do
   local runs=rec.grassRuns or single
   local list,motion,n=runs.list,runs.motion,0
+  local selected,masks
+  if scene.boxVisible==visible and runs.select49 then
+   selected,masks=runs.select49(planes,rec.ox,rec.oz,env.camX,env.camZ,env.far*env.far)
+  end
+  if selected then
+   for ix,ch in ipairs(selected) do
+    local active=false
+    if ch.kind~='floor' then
+     u=u or self.motion:uniforms()
+     active=Deform.affects(u,ch.x0+rec.ox,ch.y0,ch.z0+rec.oz,ch.x1+rec.ox,ch.y1,ch.z1+rec.oz)
+    end
+    local mask=not active and masks and masks[ix] or nil
+    ch.eyeMask=mask
+    if mask~=0 then
+     n=n+1;list[n]=ch;motion[n]=active
+     if mask and ch.last49~=mask then
+      local rows=ch.eyeRows or {};ch.eyeRows=rows
+      local used=0
+      for j=1,ch.instanceCount do
+       if mask%2==1 then used=used+1;rows[used]=ch.offsets[j] end
+       mask=math.floor(mask/2)
+      end
+      ch.eyeCount=used;ch.last49=ch.eyeMask
+     end
+    end
+   end
+  else
   for _,ch in ipairs(rec.retroChunks or {}) do
    local x0,z0,x1,z1=ch.x0+rec.ox,ch.z0+rec.oz,ch.x1+rec.ox,ch.z1+rec.oz
    local dx=math.max(x0-env.camX,0,env.camX-x1);local dz=math.max(z0-env.camZ,0,env.camZ-z1)
@@ -377,7 +452,15 @@ function R:_drawState(scene,env,planes,visible,opaque,cutout,counters)
      u=u or self.motion:uniforms()
      motion[n]=Deform.affects(u,x0,ch.y0,z0,x1,ch.y1,z1)
     else motion[n]=false end
+    ch.eyeMask=nil
+    if not motion[n] and ch.kind~='floor' and ch.template and rec.grassRuns
+       and rec.key=='FR_VIRIDIAN_FOREST' and scene.boxVisible==visible then
+     ch.last49=nil
+     ch.eyeMask=clipRest(ch,rec.ox,rec.oz,planes)
+     if ch.eyeMask==0 then n=n-1 end
+    end
    end
+  end
   end
   runs.tick=(runs.tick or 0)+1
   local i,slotIndex=1,1

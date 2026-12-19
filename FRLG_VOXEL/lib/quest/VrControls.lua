@@ -71,6 +71,7 @@ M.DISPLAY_SPECS = {
     min = 70, max = 130, step = 10, default = 100, suffix = "%" },
   { id = "frlgvoxel:refresh", key = "refresh_rate", label = "REFRESH", kind = "choice",
     dynamic = "refresh", default = 72 },
+  { id = "frlgvoxel:world-style", key = "world_style", label = "WORLD STYLE", kind = "choice", choices = { { "CLASSIC", "classic" }, { "ANIME INK", "ink" }, { "ANIME PLUS", "plus" } }, default = "classic" },
   { id = "frlgvoxel:foveation", key = "foveation", label = "FOVEATION", kind = "toggle", default = true },
 }
 -- Keep diagnostics separate from display quality. Both fit without pagination
@@ -104,7 +105,7 @@ M.LOOK_SPECS = {
     choices = { { "MOVING", "moving" }, { "FIXED", "fixed" }, { "OFF", "off" } }, default = "fixed" },
 }
 M.LOOK_SPECS[#M.LOOK_SPECS+1]={id="frlgvoxel:voxel-trees",key="fr_trees",label="TREES",kind="choice",
- choices={{"CARDS","sheet"},{"VOXEL","voxel"},{"VOXEL LOW RES","voxel_low"},{"VOXEL NATIVE TEST","voxel_native_test"}},default="sheet"}
+ choices={{"CARDS","sheet"},{"VOXEL MEDIUM","voxel"},{"VOXEL LOW RES","voxel_low"},{"VOXEL NATIVE TEST","voxel_native_test"}},default="voxel"}
 M.SPEED_GROUP = { id = "group.vroutspeed", label = "OUTDOOR SPEED" }
 M.SPEED_SPECS = {
   { id = "frlgvoxel:frame-hoist", key = "perf_frame_hoist", label = "FRAME HOIST", kind = "toggle", default = true },

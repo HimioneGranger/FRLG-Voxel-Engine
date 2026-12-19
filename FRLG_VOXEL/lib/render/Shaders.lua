@@ -67,6 +67,7 @@ varying mediump float v_up;
 // construction, with no stale-uniform risk.
 varying mediump float v_emit;
 varying highp vec2 v_darkXZ;
+varying mediump float v_roomY;
 uniform highp vec3 u_fog;
 uniform highp float u_fogFar;
 uniform highp vec4 u_radialFog;
@@ -95,6 +96,7 @@ vec4 position(mat4 transform_projection, vec4 vertex_position)
   v_uv = VertexTexCoord.xy;
   v_emit = VertexEmit;
   v_darkXZ = vertex_position.xz;
+  v_roomY = vertex_position.y;
   highp float len = length(VertexNormal);
   highp vec2 push = vec2(0.0);
   if (len > 0.0001) {
@@ -142,6 +144,9 @@ highp float fogAmount() {
 uniform mediump vec4 u_fogColor;
 uniform vec3 u_worldMul;
 uniform vec3 u_worldAdd;
+uniform highp vec4 u_fixture;
+uniform Image u_lamps;
+
 uniform Image u_shadow;
 uniform mediump float u_shadowOn;
 uniform mediump float u_hscale;
@@ -168,6 +173,7 @@ uniform mediump float u_waterFade;
 // Regrade the Safari vegetation before time of day, shadows and fog.
 // A live record can share the very same animated atlas with Fuchsia.
 uniform bool u_safariPalette;
+uniform mediump float u_celLight;
 mediump vec3 safariColor(mediump vec3 base) {
   mediump float mask = clamp(16.0 * (base.g - max(base.r, base.b)), 0.0, 1.0);
   // Both painted rest-house greens share a 16 or 17 / 255 B-R gap.
@@ -215,6 +221,25 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
   }
   mediump float shade = min(v_base + v_sun * lit, 1.04);
   if (u_safariPalette) c.rgb = safariColor(c.rgb);
+  if (u_celLight > 0.5) {
+    // Native leaves and sprites already carry much of their shading in
+    // the art. Band that value together with the live sun and occlusion.
+    // No world-space or screen-space pattern, so the eyes agree.
+    mediump float value = dot(c.rgb,vec3(0.27,0.61,0.12));
+    mediump float tone = 0.54*shade + 0.46*value;
+    mediump float mid = smoothstep(0.578,0.605,tone);
+    mediump float sun = smoothstep(0.805,0.837,tone);
+    mediump float bands = 0.55+0.25*mid+0.275*sun;
+    shade = mix(shade,bands,0.82*smoothstep(0.3,0.56,shade));
+    mediump vec3 pigment = mix(vec3(value),c.rgb,1.18);
+    mediump vec3 cool = pigment*vec3(0.72,0.81,1.06)+vec3(0.036,0.046,0.108);
+    mediump vec3 base = pigment*vec3(0.94,0.995,1.05)+vec3(0.0,0.012,0.029);
+    mediump vec3 warm = pigment*vec3(1.04,0.995,0.88)+vec3(0.061,0.026,0.0);
+    mediump vec3 paint = mix(mix(cool,base,mid),warm,sun);
+    // Roll off the brightest paper whites to keep paving and siding readable.
+    paint -= 0.52 * max(paint - vec3(0.80), vec3(0.0));
+    c.rgb = mix(c.rgb,clamp(paint,0.0,1.0),smoothstep(0.025,0.16,value));
+  }
   mediump vec3 graded = c.rgb * shade * u_gradeMul + u_gradeAdd;
   // coordinator review round 2 (2026-09-28): open water (ponds, the Sea.lua
   // plane -- both draw through this same OPAQUE shader) stayed vivid,
@@ -270,6 +295,17 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
     mediump vec3 poolAdd = poolRaw * (poolMax > 0.55 ? 0.55 / max(poolMax, 0.0001) : 1.0);
     graded += poolAdd;
   }
+if (u_fixture.z>0.0) {
+    mediump vec2 field=Texel(u_lamps,v_darkXZ*u_fixture.xy).rg;
+    mediump float proximity=clamp(1.0-abs(v_roomY-16.0*field.g)*.47,0.0,1.0);
+    mediump float pool=field.r*(.63+.37*v_up);
+    mediump float panel=proximity*field.r*field.r;
+    mediump vec3 warm=vec3(1.0,.71,.35);
+    mediump vec3 lamp=mix(warm,vec3(.76,.91,1.0),u_fixture.w);
+    mediump float gain=mix(.55,.21,u_fixture.w);
+    mediump float ink=clamp(max(max(c.r,c.g),c.b)*3.2,0.,1.);
+    graded+=lamp*(pool+panel*.6)*u_fixture.z*gain*(graded*.72+ink*.23);
+  }
   graded = clamp(graded*u_worldMul + u_worldAdd*min(1.0, max(max(c.r,c.g),c.b)*4.0),0.0,1.0);
   return applyCaveDark(vec4(mix(graded, u_fogColor.rgb, fogAmount()), 1.0));
 }
@@ -299,6 +335,7 @@ varying mediump float v_up;
 // construction, with no stale-uniform risk.
 varying mediump float v_emit;
 varying highp vec2 v_darkXZ;
+varying mediump float v_roomY;
 uniform highp vec3 u_fog;
 uniform highp float u_fogFar;
 uniform highp vec4 u_radialFog;
@@ -327,6 +364,7 @@ vec4 position(mat4 transform_projection, vec4 vertex_position)
   v_uv = VertexTexCoord.xy;
   v_emit = VertexEmit;
   v_darkXZ = vertex_position.xz;
+  v_roomY = vertex_position.y;
   highp float len = length(VertexNormal);
   highp vec2 push = vec2(0.0);
   if (len > 0.0001) {
@@ -377,6 +415,9 @@ highp float fogAmount() {
 uniform mediump vec4 u_fogColor;
 uniform vec3 u_worldMul;
 uniform vec3 u_worldAdd;
+uniform highp vec4 u_fixture;
+uniform Image u_lamps;
+
 uniform mediump float u_alphaCut;
 // Lab 57: 1.0 while a premultiplied-alpha card is drawn (Billboards): its rgb is already scaled by alpha, so the
 // haze colour must be scaled by alpha too or semi-transparent texels get a bright fog fringe. 0.0 = every other draw.
@@ -403,6 +444,7 @@ uniform mediump float u_waterFade;
 // Regrade the Safari vegetation before time of day, shadows and fog.
 // A live record can share the very same animated atlas with Fuchsia.
 uniform bool u_safariPalette;
+uniform mediump float u_celLight;
 mediump vec3 safariColor(mediump vec3 base) {
   mediump float mask = clamp(16.0 * (base.g - max(base.r, base.b)), 0.0, 1.0);
   // Both painted rest-house greens share a 16 or 17 / 255 B-R gap.
@@ -431,6 +473,14 @@ vec4 applyCaveDark(vec4 color) {
 vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
 {
   mediump vec4 c = TEX_HI(tex, v_uv) * color;
+  mediump float rim = 0.0;
+#ifdef HAS_DERIV
+  if (u_celLight > 1.5 && u_premul < 0.5) {
+    highp vec2 probe = v_uv - dFdx(v_uv)*3.35 + dFdy(v_uv)*3.35;
+    mediump float outside = TEX_HI(tex,clamp(probe,0.0,1.0)).a;
+    rim = (1.0 - outside) * smoothstep(0.075,0.28,gl_FragCoord.w);
+  }
+#endif
   mediump float lod = 0.0;
 #ifdef HAS_DERIV
   if (u_texSize.x > 0.5) {
@@ -460,7 +510,30 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
   }
   mediump float shade = min(v_base + v_sun * lit, 1.04);
   if (u_safariPalette) c.rgb = safariColor(c.rgb);
+  if (u_celLight > 0.5) {
+    // Native leaves and sprites already carry much of their shading in
+    // the art. Band that value together with the live sun and occlusion.
+    // No world-space or screen-space pattern, so the eyes agree.
+    mediump float value = dot(c.rgb,vec3(0.27,0.61,0.12));
+    mediump float tone = 0.54*shade + 0.46*value;
+    mediump float mid = smoothstep(0.578,0.605,tone);
+    mediump float sun = smoothstep(0.805,0.837,tone);
+    mediump float bands = 0.55+0.25*mid+0.275*sun;
+    shade = mix(shade,bands,0.82*smoothstep(0.3,0.56,shade));
+    mediump vec3 pigment = mix(vec3(value),c.rgb,1.18);
+    mediump vec3 cool = pigment*vec3(0.72,0.81,1.06)+vec3(0.036,0.046,0.108);
+    mediump vec3 base = pigment*vec3(0.94,0.995,1.05)+vec3(0.0,0.012,0.029);
+    mediump vec3 warm = pigment*vec3(1.04,0.995,0.88)+vec3(0.061,0.026,0.0);
+    mediump vec3 paint = mix(mix(cool,base,mid),warm,sun);
+    // Roll off the brightest paper whites to keep paving and siding readable.
+    paint -= 0.52 * max(paint - vec3(0.80), vec3(0.0));
+    c.rgb = mix(c.rgb,clamp(paint,0.0,1.0),smoothstep(0.025,0.16,value));
+  }
   mediump vec3 graded = c.rgb * shade * u_gradeMul + u_gradeAdd;
+  if (rim > 0.0) {
+    graded += max(vec3(0.0),vec3(1.0,0.92,0.69)*u_gradeMul-graded)
+              * (0.58 * rim * min(1.0,shade));
+  }
   // coordinator review round 2: see Shaders.OPAQUE's matching comment.
   if (u_waterFade != 0.0) {
     mediump float waterK = clamp((c.b - max(c.r, c.g) - 0.10) * 3.0, 0.0, 1.0);
@@ -485,6 +558,17 @@ vec4 effect(vec4 color, Image tex, vec2 tc, vec2 sc)
     mediump float poolMax = max(max(poolRaw.r, poolRaw.g), poolRaw.b);
     mediump vec3 poolAdd = poolRaw * (poolMax > 0.55 ? 0.55 / max(poolMax, 0.0001) : 1.0);
     graded += poolAdd;
+  }
+if (u_fixture.z>0.0) {
+    mediump vec2 field=Texel(u_lamps,v_darkXZ*u_fixture.xy).rg;
+    mediump float proximity=clamp(1.0-abs(v_roomY-16.0*field.g)*.47,0.0,1.0);
+    mediump float pool=field.r*(.63+.37*v_up);
+    mediump float panel=proximity*field.r*field.r;
+    mediump vec3 warm=vec3(1.0,.71,.35);
+    mediump vec3 lamp=mix(warm,vec3(.76,.91,1.0),u_fixture.w);
+    mediump float gain=mix(.55,.21,u_fixture.w);
+    mediump float ink=clamp(max(max(c.r,c.g),c.b)*3.2,0.,1.);
+    graded+=lamp*(pool+panel*.6)*u_fixture.z*gain*(graded*.72+ink*.23);
   }
   graded = clamp(graded*u_worldMul + u_worldAdd*min(1.0, max(max(c.r,c.g),c.b)*4.0),0.0,1.0);
   return applyCaveDark(vec4(mix(graded, u_fogColor.rgb * mix(1.0, min(c.a, 1.0), u_premul), fogAmount()), min(c.a, 1.0)));
@@ -758,9 +842,13 @@ local function sendT(c, shader, name, t)
   local s = c[name]
   local n = #t
   if type(s) == "table" and s.n == n then
-    local same = true
-    for i = 1, n do if s[i] ~= t[i] then same = false; break end end
-    if same then return end
+    if n>=2 and n<=4 then
+      if s[1]==t[1] and s[2]==t[2] and (n<3 or s[3]==t[3]) and (n<4 or s[4]==t[4]) then return end
+    else
+      local same = true
+      for i = 1, n do if s[i] ~= t[i] then same = false; break end end
+      if same then return end
+    end
   elseif type(s) ~= "table" then
     s = {}; c[name] = s -- once per shader and name
   end
@@ -922,10 +1010,21 @@ function Shaders.dark(shader,env,rec)
   if c then sendT(c,shader,"u_darkC",darkCenter)
   else Shaders.send(shader,"u_darkC",darkCenter) end
 end
+local ROOM_OFF={0,0,0,0}
 local WORLD_ONE,WORLD_ZERO={1,1,1},{0,0,0}
+function Shaders.celLight(shader, env, actor)
+  local level=env.celLight and (actor and 2 or 1) or 0
+  sendS(cacheFor(shader),shader,"u_celLight",level)
+end
 function Shaders.frame(shader, env, alphaCut)
+  Shaders.celLight(shader,env,false)
   V.require("render/FrlgTreeLod").disable(shader)
   local wl=env.worldLighting
+local f=wl and wl.params
+  local cache=cacheFor(shader)
+  sendT(cache,shader,'u_fixture',f or ROOM_OFF)
+  if f and f[3]>0 then sendS(cache,shader,'u_lamps',wl.image) end
+
   if Perf.hoist then
     local c=cacheFor(shader);sendT(c,shader,'u_worldMul',wl and wl.mul or WORLD_ONE);sendT(c,shader,'u_worldAdd',wl and wl.add or WORLD_ZERO)
   else

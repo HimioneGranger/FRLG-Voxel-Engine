@@ -87,13 +87,23 @@ local function epx(src, n, yield)
       local i = (2 * y) * m + 2 * x + 1
       out[i], out[i + 1], out[i + m], out[i + m + 1] = p1, p2, p3, p4
     end
-    if yield and y % 32 == 31 then yield() end
+    if yield and y % 8 == 7 then yield() end
   end
   return out
 end
 
 -- tile (array of 256 ints, -1 transparent) -> love Image at 128x128 (nearest); caller releases it
-local function smoothImage(tile, yield)
+-- Share only the last expanded pixel string. The tile is private to
+-- artTile and each caller still owns its texture and GPU lifetime.
+local lastTile, lastBytes
+local function expandedArt(tile, yield)
+  if lastTile then
+    local same = true
+    for i = 1, 256 do
+      if lastTile[i] ~= tile[i] then same = false; break end
+    end
+    if same then return lastBytes end
+  end
   local cur, n = tile, 16
   for _ = 1, 3 do cur = epx(cur, n, yield); n = n * 2 end
   local strs, c4 = {}, {}
@@ -106,8 +116,15 @@ local function smoothImage(tile, yield)
       c4[v] = s
     end
     strs[i] = s
+    if yield and i%1024==0 then yield() end
   end
-  local data = love.image.newImageData(n, n, 'rgba8', table.concat(strs))
+  lastTile, lastBytes = {}, table.concat(strs)
+  for i = 1, 256 do lastTile[i] = tile[i] end
+  return lastBytes
+end
+
+local function smoothImage(tile, yield)
+  local data = love.image.newImageData(128, 128, 'rgba8', expandedArt(tile, yield))
   local img = love.graphics.newImage(data)
   img:setFilter('nearest', 'nearest')
   release(data)
@@ -508,16 +525,21 @@ function M.draw(scene, shader, S, env, planes, boxVisible, counters, bind)
   for i = 1, #visible do
     local rec = visible[i]
     local state = rec.signRuntime
-    local meshes = state and state.meshes
+    local selected = rec.eyeLayers and rec.eyeLayers.signs
+    local meshes = selected or (state and state.meshes)
     if meshes and #meshes > 0 then
       local sent = false
       local ox, oz = rec.ox or 0, rec.oz or 0
       for j = 1, #meshes do
         local ch = meshes[j]
-        local x0, x1, z0, z1 = ch.x0 + ox, ch.x1 + ox, ch.z0 + oz, ch.z1 + oz
-        local dx = math.max(x0 - env.camX, 0, env.camX - x1)
-        local dz = math.max(z0 - env.camZ, 0, env.camZ - z1)
-        if dx * dx + dz * dz <= far2 and boxVisible(planes, x0, ch.y0, z0, x1, ch.y1, z1) then
+        local pass=selected
+        if not pass then
+          local x0, x1, z0, z1 = ch.x0 + ox, ch.x1 + ox, ch.z0 + oz, ch.z1 + oz
+          local dx = math.max(x0 - env.camX, 0, env.camX - x1)
+          local dz = math.max(z0 - env.camZ, 0, env.camZ - z1)
+          pass=dx * dx + dz * dz <= far2 and boxVisible(planes, x0, ch.y0, z0, x1, ch.y1, z1)
+        end
+        if pass then
           if not sent then
             bind(scene, shader, rec, env)
             if not stateSet then
@@ -546,6 +568,7 @@ end
 
 -- Scene:release(): nothing may be left on the GPU once the renderer is gone.
 function M.shutdown()
+  lastTile, lastBytes = nil, nil
   for k, e in pairs(cache) do
     if e.refs <= 0 then e.dropped = true; release(e.texture); cache[k] = nil; stats.released = stats.released + 1 end
   end

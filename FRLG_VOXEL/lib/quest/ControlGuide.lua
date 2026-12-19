@@ -2,6 +2,7 @@
 local M={SECONDS=8}
 M.pages={
  {title='Your controllers',lines={'LEFT STICK  Move / navigate','RIGHT STICK  Turn','A / X  Confirm     B / Y  Back','LEFT MENU  Game menu','LEFT STICK CLICK  3D / panel'}},
+ {title='Third Person and Close Follow',lines={'Click the right stick to ready a ball.','Look at a wild Pokemon to aim.','Hold the right trigger, release to throw.','Mint ring means a hit is lined up.','Click the right stick again to cancel.'}},
  {title='Grab a ball',lines={'Reach to a ball on your belt.','Squeeze the side grip to take it.','Keep holding the grip while aiming.','Release the grip to throw.','Toss upward, then grip again to recatch.'}},
  {title='Watch and equipment',lines={'Raise your left wrist to see the watch.','Aim your free hand at its screen.','Tap it, or press the index trigger.','Reach over a shoulder for your bag.','Squeeze the side grip to take it.'}},
  {title='Battle send-out and recall',lines={'Throw your party ball toward the pale ring.','It marks where YOUR Pokemon will appear.','For recall, aim its held ball at your Pokemon','and squeeze the index trigger.','Reopen controls: idle side grip (L / R).'}},

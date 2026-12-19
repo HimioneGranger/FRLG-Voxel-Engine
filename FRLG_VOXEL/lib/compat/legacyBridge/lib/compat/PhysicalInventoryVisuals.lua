@@ -24,17 +24,137 @@ local function lathe(p,rings,n)
   quad(p,v(i,rings[j]),v(i,rings[j+1]),v(i+1,rings[j+1]),v(i+1,rings[j]))
  end end
 end
+-- TM Case dimensions in metres. The split drum pivots about its rear seam.
+M.slotPitch=.058
+M.lidAngle=-math.rad(109)
+M.seam=.010
+M.hingeZ=-.063
+function M.caseSlot(index,selected,kind)
+ local x=(index-2)*M.slotPitch
+ local y=kind=='usb' and .008 or .0035
+ return x,y+(selected and .005 or 0),.001,selected and -.16 or 0
+end
+local function buildCase(add,open)
+ local gold=add({1,.79,.105,1})
+ local honey=add({.89,.46,.025,1})
+ local light=add({1,.93,.38,1})
+ local ink=add({.075,.105,.17,1})
+ local blue=add({.15,.44,.84,1})
+ local sky=add({.42,.82,1,1})
+ local steel=add({.73,.82,.91,1})
+ local pearl=add({.99,1,1,1})
+ local lining=add({.21,.29,.39,1})
+ local y0=M.seam
+ local openAngle=open and M.lidAngle or 0
+ local cs,sn=math.cos(openAngle),math.sin(openAngle)
+ local function lid(p)
+  local y,z=p[2]-y0,p[3]-M.hingeZ
+  p[2],p[3]=y0+cs*y-sn*z,M.hingeZ+sn*y+cs*z
+  return p
+ end
+ local function lidBox(part,x,y,z,w,h,d)
+  local tmp={vertices={},indices={}}
+  box(tmp,x,y,z,w,h,d)
+  for _,v in ipairs(tmp.vertices) do lid(v) end
+  for i=1,#tmp.vertices,3 do tri(part,tmp.vertices[i],tmp.vertices[i+1],tmp.vertices[i+2]) end
+ end
+ -- Bevel the ends of each half shell and carry the raised gold bands
+ -- over the curved top and underside. Front faces progress toward +Z.
+ local function drum(upper)
+  local half=upper and 1 or -1
+  local rings={{-.102,.88,honey},{-.099,.96,light},{-.095,1,gold},
+   {-.084,1,honey},{-.082,1.045,light},{-.077,1.045,gold},{-.075,1,honey},
+   {.075,1,gold},{.077,1.045,light},{.082,1.045,gold},{.084,1,honey},
+   {.095,1,gold},{.099,.96,light},{.102,.88,honey}}
+  local function rim(x,r,a)
+   local p={x,y0+half*(.0013+.038*r*math.sin(a)),.063*r*math.cos(a)}
+   return upper and lid(p) or p
+  end
+  local function face(part,a,b,c,d)
+   if upper then quad(part,a,b,c,d) else quad(part,d,c,b,a) end
+  end
+  for i=1,16 do
+   local a,b=(i-1)*math.pi/16,i*math.pi/16
+   for j=2,#rings do
+    local u,v=rings[j-1],rings[j]
+    local color=v[3]
+    if not upper and color==gold and i>=4 and i<=13 then color=honey end
+    face(color,rim(u[1],u[2],a),rim(v[1],v[2],a),rim(v[1],v[2],b),rim(u[1],u[2],b))
+   end
+   -- The blue end windows and silver disc centers split with the shell.
+   for _,side in ipairs({-1,1}) do
+    local x=.102*side
+    local function endPt(r,t)
+     local p={x,y0+half*(.0013+.030*r*math.sin(t)),.030*r*math.cos(t)}
+     return upper and lid(p) or p
+    end
+    local lastA,lastB=rim(x,.88,a),rim(x,.88,b)
+    for _,band in ipairs({{1.03,gold},{.95,ink},{.69,blue},{.59,sky},{.28,i<=5 and pearl or steel},{.19,lining},{0,ink}}) do
+     local va,vb=endPt(band[1],a),endPt(band[1],b)
+     if half==side then quad(band[2],lastA,va,vb,lastB) else quad(band[2],lastB,vb,va,lastA) end
+     lastA,lastB=va,vb
+    end
+   end
+  end
+ end
+ drum(false);drum(true)
+ if not open then box(ink,0,y0,0,.203,.003,.124) end
+ -- Seal the seam. Recess the three dark wells below the retaining frame.
+ box(ink,0,-.005,0,.196,.005,.108)
+ for _,side in ipairs({-1,1}) do
+  box(gold,side*.094,.004,0,.014,.011,.11)
+  box(gold,0,.005,side*.055,.187,.009,.013)
+  box(ink,0,.005,side*.047,.175,.010,.007)
+  box(honey,side*.063,.011,-.063,.043,.012,.011)
+  box(steel,side*.063,.012,-.064,.029,.012,.012)
+ end
+ for i=-1,2 do box(lining,(i-.5)*M.slotPitch,.004,0,.005,.012,.09) end
+ for i=-1,1 do
+  local x=i*M.slotPitch
+  for _,s in ipairs({-1,1}) do
+   box(lining,x,.003,s*.040,.054,.010,.007)
+   box(ink,x,.003,s*.039,.023,.011,.0075)
+  end
+  box(ink,x,.010,.05,.034,.002,.009)
+  box(ink,x,-.0005,0,.048,.004,.071)
+ end
+ -- Latch and thumb release
+ box(ink,0,.006,.063,.031,.020,.006)
+ box(steel,0,.006,.067,.025,.015,.004)
+ box(pearl,0,.010,.069,.019,.003,.002)
+ -- Inside of lid. Raised blue bezel with a recessed move readout.
+ lidBox(gold,0,.013,0,.202,.003,.111)
+ lidBox(gold,0,.012,0,.19,.003,.124)
+ lidBox(ink,0,.010,0,.179,.004,.098)
+ lidBox(blue,0,.007,0,.171,.003,.091)
+ lidBox(ink,0,.004,0,.157,.004,.081)
+ -- Top badge. A two-tone disc set into the shell with a deep blue rim.
+ local function badge(x,z,r,y,c)
+  local function at(i,h)
+   local a=i*math.pi/16
+   return lid({x+r*math.cos(a),h,z+r*math.sin(a)})
+  end
+  local center=lid({x,y,z})
+  for i=0,31 do
+   local a,b=at(i,y),at(i+1,y)
+   tri(type(c[1])=='table' and c[i<16 and 1 or 2] or c,center,b,a)
+   quad(blue,at(i,y-(r==.032 and .011 or .0035)),a,b,at(i+1,y-(r==.032 and .011 or .0035)))
+  end
+ end
+ badge(0,0,.032,.051,ink)
+ badge(0,0,.030,.052,blue)
+ badge(0,0,.025,.053,{steel,pearl})
+ lidBox(ink,0,.0538,0,.052,.0018,.004)
+ badge(0,0,.010,.055,ink)
+ badge(0,0,.007,.056,sky)
+ badge(0,0,.004,.057,pearl)
+ for _,side in ipairs({-1,1}) do
+  for j=0,2 do lidBox(light,side*(.046+j*.008),.048,0,.004,.006,.027) end
+ end
+end
 function M.build(kind,open)
  local parts={};local function add(c)local p=part(c);parts[#parts+1]=p;return p end
- if kind=='tm_case' then
-  local shell=add({.14,.27,.46,1});box(shell,0,0,0,.19,.025,.14)
-  local lining=add({.025,.038,.055,1});box(lining,0,.016,0,.173,.009,.123)
-  local lid=add({.20,.39,.64,1});box(lid,0,open and .083 or .026,open and -.061 or 0,.19,open and .14 or .012,open and .012 or .14)
-  local latch=add({.75,.78,.80,1});box(latch,0,.021,.072,.027,.017,.008)
-  if open then
-   local slots=add({.48,.57,.64,1})
-   for i=-2,2 do box(slots,i*.029,.023,-.022,.023,.003,.050)end
-  end
+ if kind=='tm_case' then buildCase(add,open)
  elseif kind=='berry_pouch' then
   local fabric=add({.65,.29,.12,1})
   lathe(fabric,{{-.065,0},{-.063,.038},{-.05,.057},{0,.066},{.038,.047},{.046,.038}},24)

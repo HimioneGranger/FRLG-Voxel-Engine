@@ -3184,6 +3184,107 @@ end
           end
           grid.nativeElevationSideMaterials=materials
         end
+        -- Build connected north rims from the admitted plateau and adjacent surface.
+        -- Group contiguous exposed faces on each raised region. Detect the
+        -- two inside-turn orientations from their adjoining rock, before
+        -- mutating any cell. Existing admission above owns map and art checks.
+        local runs={}
+        for z=1,H-1 do
+          local function exposed(x)
+            local c,n=at(x,z),at(x,z-1)
+            return c and c.safariPlateau and n and not n.safariPlateau
+          end
+          local x=0
+          while x<W do
+            if not exposed(x)then x=x+1
+            else
+              local l=x
+              repeat x=x+1 until x==W or not exposed(x)
+              local r,turn=x,nil
+              if at(l,z-1).mid==114 then l=l+1;turn="left" end
+              if at(r-1,z-1).mid==112 then
+                if turn then return end
+                r=r-1;turn="right"
+              end
+              if r-l<2 then return end
+              runs[#runs+1]={l,r,z,turn}
+            end
+          end
+        end
+        if #runs==0 then return end
+        local ends,turns={},{}
+        local function cornerKey(x,z)return x..":"..z end
+        for _,run in ipairs(runs) do
+          local l,r,z=run[1],run[2],run[3]
+          local low={}
+          for x=l,r-1 do
+            local c,n=at(x,z),at(x,z-1)
+            if not(c and c.safariPlateau and c.hgt==top and not c.nativeElevationStair
+              and n and not n.rock and (n.hgt==base or math.abs(n.hgt-.6)<1e-6 or n.hgt==1))then return end
+            low[x]=n.hgt
+          end
+          run.low=low
+          if run[4] then
+            local x=run[4]=="left" and l-1 or r
+            local c=at(x,z)
+            if not(c and c.hgt==top and not c.nativeElevationStair and at(x,z-1).rockTop==top)then return end
+          end
+        end
+        -- Share four intervals per tile. Match the rolled rock ends at the
+        -- outside knots, narrowing to half a tile at the first walk centre.
+        -- Only free interior samples relax. The deck, foot, steps and joins stay pinned.
+        for _,run in ipairs(runs)do
+          local l,r,z,flat=run[1],run[2],run[3],run[4]
+          local col,low={},run.low
+          for i=0,(r-l)*4 do
+            local x=l+i*.25
+            local inset=math.min(flat=="left" and 1 or x-l,flat=="right" and 1 or r-x,.5)
+            local toe=math.max(low[math.floor(x)] or -1,low[math.ceil(x)-1] or -1)
+            local h={toe}
+            for j=1,3 do h[j+1]=toe+(top-toe)*math.sin(j*math.pi/8)end
+            h[5]=top
+            col[i]={x=x,width=1-inset,h=h}
+          end
+          for pass=1,3 do
+            local nextH={}
+            for i=1,#col-1 do
+              local a,b,c=col[i-1].h,col[i].h,col[i+1].h
+              local h={b[1]}
+              for j=2,4 do h[j]=(a[j]+2*b[j]+c[j])*.25 end
+              h[5]=top;nextH[i]=h
+            end
+            for i=1,#col-1 do col[i].h=nextH[i]end
+          end
+          for x=l,r-1 do
+            local c=at(x,z)
+            c.nativeElevationNorthEdge={strip=col,offset=(x-l)*4,foot=low[x]}
+          end
+          if flat then
+            local x=flat=="left" and l-1 or r
+            at(x,z).nativeElevationNorthEdge={strip=col,turn=flat=="left" and -1 or 1}
+            turns[cornerKey(x,z)]=true
+          end
+          ends[l..":"..z]=true;ends[r..":"..z]=true
+        end
+        -- Reuse the triangle support path in live, streamed and cached scenes.
+        -- Keep unrelated landing and corner returns on the same map.
+        local ramps=grid.caveRamps
+        for i=#ramps,1,-1 do
+          local r=ramps[i]
+          local edge=at(r.x,r.z).nativeElevationNorthEdge
+          if r.northEdge and edge and edge.strip then table.remove(ramps,i)end
+        end
+        grid.terraceSupport={}
+        local returns=grid.nativeElevationTerrainReturns
+        if returns then
+          for i=#returns.segments,1,-1 do
+            local e=returns.segments[i]
+            if (e[1]==e[3] and ends[cornerKey(e[1],math.floor(math.min(e[2],e[4])))])
+              or (e[2]==e[4] and turns[cornerKey(math.floor(math.min(e[1],e[3])),e[2])])then
+              table.remove(returns.segments,i)
+            end
+          end
+        end
         if deps.debugGrid then grid.safariAudit={joins={},tiles=count,stairs=#p.stairs,rim=#p.rim} end
       end)()
     end
@@ -4099,6 +4200,14 @@ end
     for x = 0, W - 1 do
       local c = grid[y][x]
       if c then c.cliffCat = c.category == "CLIFF" end
+      -- Single mixed projecting crown over the right-hand return of the
+      -- Route 12 bank. Without its neighbours this becomes a one-cell tree
+      -- made of wall texture. The complete tree occupies rows 42 and 43.
+      if x==7 and y==41 and W==24 and H==120 and input.mapId=="FR_ROUTE_12" and input.pair=="general__rom_082d4b0c"
+          and c and c.mid==720 and c.hasOver and not c.walkable and at(6,41).mid==180 and at(7,40).mid==114
+          and at(7,42).mid==31 and at(7,43).mid==23 and at(8,41).mid==838 then
+        c.cliffCat=true;c.route12BankEnd=true;c.suppressDecal=true
+      end
     end
   end
   if atlasIsRock and not indoor and not cave then
@@ -4778,7 +4887,7 @@ end
 -- only the turf-foot variant (124); both keep their brown upper rows.
 grid.northCliffCourse=function(mid)
   if input.mapId=="FR_ROUTE_4" then return end -- Its approved producer already places the mirrored donor pieces.
-  if not (mid>=112 and mid<=125 or mid>=128 and mid<=139 or mid>=178 and mid<=181) then return end
+  if not (mid>=104 and mid<=109 and not (input.mapId or ''):match('^FR_SAFARI_ZONE_') or mid>=112 and mid<=125 or mid>=128 and mid<=139 or mid>=178 and mid<=181) then return end
   return underRect(121) or underRect(124)
 end
 grid.nativeSeamProfile=function(id)
@@ -7801,6 +7910,15 @@ end
           return wsum >= C.FOUNTAIN_WATER_MIN * comp.count and sp ~= nil and sp.walkable and sp.hasOver
         end)() then
       comp.kind = "fountain"
+      if input.mapId=='FR_CELADON_CITY' and input.pair=='general__rom_082d4b3c' and W==60 and H==40 and not input.isBorder
+         and comp.minX==12 and comp.maxX==14 and comp.minY==19 and comp.maxY==20 then
+        grid.liveBasin=true
+        for i=0,11 do
+          local v=at(12+i%3,18+math.floor(i/3))
+          if not v or v.mid~=717+i then grid.liveBasin=nil;break end
+        end
+        comp.liveBasin=grid.liveBasin
+      end
       propCount = propCount + 1
     elseif not comp.treeArt and comp.count >= C.BUILDING_MIN_AREA and w >= C.BUILDING_MIN_DIM
         and h >= C.BUILDING_MIN_DIM and comp.diversity >= C.BUILDING_DIVERSITY_MIN
@@ -7893,6 +8011,24 @@ end
         comp.cliff=true
         comp.kind="prop"
         propCount=propCount+1
+      elseif not indoor and not cave and not isBorder and comp.count==12
+          and comp.maxX-comp.minX==2 and comp.maxY-comp.minY==3
+          and (function(l,n)
+            -- A solid stack above a cave warp is terrain, even when the
+            -- three-by-four inner tier meets the house fill threshold.
+            local rows={{152,153,154},{115,113,117},{115,113,117},{123,124,125},{121,169,121}}
+            for j,row in ipairs(rows)do for i,m in ipairs(row)do
+              local v=at(l+i-1,n+j-1)
+              if not v or v.mid~=m or v.hasOver or v.walkable~=(m==169) then return false end
+            end end
+            return at(l+1,n+4).beh==96
+          end)(comp.minX,comp.minY) then
+        comp.cliff=true
+        comp.kind="prop"
+        for _,v in ipairs(comp.cells) do v.nativeArchBank=true end
+        propCount=propCount+1
+
+
       else
         comp.kind = "building"
         buildingCount = buildingCount + 1
@@ -9777,13 +9913,20 @@ local native={cells={
     local lists={opaque,cutoutUnder,cutoutOver,cutoutKeyed}
     -- Preserve roof/eave faces above the actual profile; replace the body
     -- below it. The ceiling comes from the existing roof, never a color run.
-    for _,list in ipairs(lists)do local keep={}
-      for i=1,#list,3 do local t={list[i],list[i+1],list[i+2]};local side
-        for _,v in ipairs(t)do local k=math.abs(v[1]-x0)<.005 and v[6]<-.99 and'W'or math.abs(v[1]-x1)<.005 and v[6]>.99 and'E'or math.abs(v[3]-z0)<.005 and v[8]<-.99 and'N'
+    for _,list in ipairs(lists)do local keep={};local from=1
+      for i=1,#list,3 do
+        if i%1536==1 then deps.yieldSafe() end
+        local side
+        local f=list[i]
+        if f[1]>=x0-1e-8 and f[1]<=x1+1e-8 and f[3]>=z0-1e-8 and f[3]<=z1+1e-8 then
+        for j=i,i+2 do local v=list[j];local k=math.abs(v[1]-x0)<.005 and v[6]<-.99 and'W'or math.abs(v[1]-x1)<.005 and v[6]>.99 and'E'or math.abs(v[3]-z0)<.005 and v[8]<-.99 and'N'
           if not k or side and side~=k or v[1]<x0-1e-8 or v[1]>x1+1e-8 or v[3]<z0-1e-8 or v[3]>z1+1e-8 then side=false;break end;side=k
         end
-        if not side then for _,v in ipairs(t)do keep[#keep+1]=v end
-        else
+        end
+        if side then
+          for j=from,i-1 do if j%2048==0 then deps.yieldSafe() end;keep[#keep+1]=list[j] end
+          from=i+3
+          local t={list[i],list[i+1],list[i+2]}
           for k=1,#knots-1 do local a,b=knots[k],knots[k+1];local aa,bb=ceiling(a),ceiling(b)
             local poly=clip(clip(t,function(v)return v[1]-a end,true),function(v)return v[1]-b end,false)
             -- End planes fall on adjacent knot boundaries; only one interval owns them.
@@ -9794,8 +9937,11 @@ local native={cells={
           end
         end
       end
-      for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
+      if from>1 then
+      for j=from,#list do if j%2048==0 then deps.yieldSafe() end;keep[#keep+1]=list[j] end
+      for i=#list,#keep+1,-1 do list[i]=nil end;for i,v in ipairs(keep)do if i%1024==1 then deps.yieldSafe() end;list[i]=v end
     end
+      end
     local post=subRect(underRect(672),.5/16,.5/16,2.5/16,14.5/16)
     local function emit(ax,az,bx,bz,n)
       local lo,hi=math.min(ax,bx),math.max(ax,bx);local maxY=gy
@@ -9819,15 +9965,20 @@ local native={cells={
 
     if comp.flatHouse then
       local cap={};local r=overRect(678)
-      for _,list in ipairs(lists)do local keep={}
-        for i=1,#list,3 do local t={list[i],list[i+1],list[i+2]};local yes=true;local edge
-          for _,v in ipairs(t)do local x=math.abs(v[1]-x0)<1e-8 and x0 or math.abs(v[1]-x1)<1e-8 and x1 or nil
+      for _,list in ipairs(lists)do local pos=1
+        for i=1,#list,3 do
+          if i%1536==1 then deps.yieldSafe() end
+          local yes=true;local edge
+          for j=i,i+2 do local v=list[j];local x=math.abs(v[1]-x0)<1e-8 and x0 or math.abs(v[1]-x1)<1e-8 and x1 or nil
             if not x or edge and edge~=x or math.abs(v[6])<.99 or v[2]<ceiling(x)-1e-8 or v[2]>ceiling(x)+3/16+1e-8 or v[3]<z0-.3 or v[3]>z1+.3 then yes=false;break end;edge=x
           end
-          if yes then for _,v in ipairs(t)do local q={};for k,val in pairs(v)do q[k]=val end;q[4]=r[1]+(r[3]-r[1])*8.5/16;q[5]=r[2]+(r[4]-r[2])*(8.5+2*(ceiling(edge)+3/16-v[2])/(3/16))/16;q.nativeSaffronHouseEave=comp.minX..','..comp.minY;cap[#cap+1]=q end
-          else for _,v in ipairs(t)do keep[#keep+1]=v end end
+          if yes then for j=i,i+2 do local v=list[j];local q={};for k,val in pairs(v)do q[k]=val end;q[4]=r[1]+(r[3]-r[1])*8.5/16;q[5]=r[2]+(r[4]-r[2])*(8.5+2*(ceiling(edge)+3/16-v[2])/(3/16))/16;q.nativeSaffronHouseEave=comp.minX..','..comp.minY;cap[#cap+1]=q end
+          else
+            if pos~=i then list[pos],list[pos+1],list[pos+2]=list[i],list[i+1],list[i+2] end
+            pos=pos+3
+          end
         end
-        for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
+        for i=#list,pos,-1 do list[i]=nil end
       end
       for _,v in ipairs(cap)do cutoutOver[#cutoutOver+1]=v end
     end
@@ -9836,11 +9987,12 @@ local native={cells={
   end
   grid.saffronHouseBegin=function(comp)
     if not grid.saffronSidingReady or not(comp.flatHouse or comp.nativeBuildingProfile and comp.nativeBuildingProfile.name=='saffron-yellow-boxed-native')then return end
-    grid.saffronHouseBefore={};for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do for _,v in ipairs(list)do grid.saffronHouseBefore[v]=true end end
+    -- Only the hidden house template at 46,18 reads the ownership delta.
+    grid.saffronHouseBefore=grid.saffronHiddenTemplateBefore
   end
   grid.saffronHouseTag=function(comp)
     if not comp.nativeSaffronHouseSides or not grid.saffronHouseBefore then return end
-    for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do for _,v in ipairs(list)do if not grid.saffronHouseBefore[v]and not v.nativeSaffronHouseOwner then v.nativeSaffronHouseOwner=comp.minX..','..comp.minY end end end
+    for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do for i,v in ipairs(list)do if i%1024==1 then deps.yieldSafe() end;if not grid.saffronHouseBefore[v]and not v.nativeSaffronHouseOwner then v.nativeSaffronHouseOwner=comp.minX..','..comp.minY end end end
     grid.saffronHouseBefore=nil
   end
 
@@ -9850,14 +10002,19 @@ local native={cells={
       local ceiling=comp.nativeSaffronHouseCeiling;local x0,x1,z0,z1=comp.minX,comp.maxX+1,comp.minY,comp.maxY+1
       -- Deferred neighbor-facing producers run after each roof. Close their
       -- native three-pixel side returns here, after every deferred emission.
-      for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do local keep={}
-        for i=1,#list,3 do local t={list[i],list[i+1],list[i+2]};local yes=true;local edge
-          for _,v in ipairs(t)do local x=math.abs(v[1]-x0)<.009 and v[6]<-.99 and x0 or math.abs(v[1]-x1)<.009 and v[6]>.99 and x1 or nil
+      for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do local pos=1
+        for i=1,#list,3 do
+          if i%1536==1 then deps.yieldSafe() end
+          local yes=true;local edge
+          for j=i,i+2 do local v=list[j];local x=math.abs(v[1]-x0)<.009 and v[6]<-.99 and x0 or math.abs(v[1]-x1)<.009 and v[6]>.99 and x1 or nil
             if not x or edge and edge~=x or v[2]<ceiling(x)-1e-8 or v[2]>ceiling(x)+3/16+1e-8 or v[3]<z0-.301 or v[3]>z1+.301 then yes=false;break end;edge=x
           end
-          if not yes then for _,v in ipairs(t)do keep[#keep+1]=v end end
+          if not yes then
+            if pos~=i then list[pos],list[pos+1],list[pos+2]=list[i],list[i+1],list[i+2] end
+            pos=pos+3
+          end
         end
-        for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
+        for i=#list,pos,-1 do list[i]=nil end
       end
       local r=subRect(overRect(678),8.5/16,8.5/16,8.5/16,10.5/16);local start=#cutoutOver+1
       wallQuad(cutoutOver,x0,z0-.25,x0,z1+.25,ceiling(x0),ceiling(x0)+3/16,r,N_W)
@@ -9945,28 +10102,54 @@ local native={cells={
     for mid,hh in pairs(q.art)do for i,ly in ipairs{'under','over'}do local t=atlas.texels(mid,ly);local h=0;if t then for j=1,256 do local v=t[j];h=(h*31+(type(v)=='number'and v>=0 and v+2 or 1))%2147483647 end end;if h~=hh[i]then return end end end
     local lists={opaque,cutoutUnder,cutoutOver,cutoutKeyed};local removed={}
     local owned={};for _,mid in ipairs{68,69,70,76,77,78,92,93,94,100,101,102,387,388,389,392,393,394,397,398,400,401,402,437,438,439,312,316,320,324,328,332,814,815}do owned[mid]=true end
-    for li,list in ipairs(lists)do local keep={};removed[li]={}
-      for i=1,#list,3 do local mine=true;local raised=false
-        for j=i,i+2 do local v=list[j];local native=false
-          for mid in pairs(owned)do local ly=li==3 and 'over'or'under';local r=q.art[mid]and atlas.texels(mid,ly)and(li==3 and overRect(mid)or underRect(mid));if r and v[4]>=r[1]-1e-8 and v[4]<=r[3]+1e-8 and v[5]>=r[2]-1e-8 and v[5]<=r[4]+1e-8 then native=true;break end end
-          if not native or v[1]<q.x0-1.03 or v[1]>q.x1+1.03 or v[3]<q.z0-.03 or v[3]>q.z1+3.03 or v[2]<.729 then mine=false end
-          if v[2]>.771 then raised=true end
+    for li,list in ipairs(lists) do
+        -- All three corners must lie in the gate or its shell. Reject the
+        -- first outside vertex before consulting any native material.
+        local rects={}
+        local ly=li==3 and 'over' or 'under'
+        for mid in pairs(owned) do
+          if q.art[mid] and atlas.texels(mid,ly) then
+            rects[#rects+1]=li==3 and overRect(mid) or underRect(mid)
+          end
         end
-        -- Generic block side/rear faces can sample a touching fence's flat
-        -- gray donor. Own only the tall vertical shell plane, never that MID
-        -- globally or the neighboring low fence geometry.
-        local shell=true;local tall=false
-        for j=i,i+2 do local v=list[j]
-          if math.abs(v[7])>.01 or v[2]<.729 or v[2]>6 or v[1]<q.x0-.021 or v[1]>q.x1+.021 or v[3]<q.z0-.021 or v[3]>q.z1+.021 then shell=false end
-          if not((math.abs(v[1]-q.x0)<.021 or math.abs(v[1]-q.x1)<.021)and math.abs(v[6])>.99 or math.abs(v[3]-q.z0)<.021 and math.abs(v[8])>.99)then shell=false end
-          if v[2]>.771 then tall=true end
+        removed[li]={}
+        local xlo,xhi,zlo,zhi,minY=q.x0-1.03,q.x1+1.03,q.z0-.03,q.z1+3.03,.729
+        local pos=1
+        for i=1,#list,3 do
+          if i%1536==1 then deps.yieldSafe() end
+          local first=list[i]
+          local drop=false
+          if first[1]>=xlo and first[1]<=xhi and first[3]>=zlo and first[3]<=zhi and first[2]>=minY then
+            local mine,raised=true,false
+            for j=i,i+2 do local v=list[j];local native=false
+              for _,r in ipairs(rects) do
+                if r and v[4]>=r[1]-1e-8 and v[4]<=r[3]+1e-8 and v[5]>=r[2]-1e-8 and v[5]<=r[4]+1e-8 then native=true;break end end
+              if not native or v[1]<q.x0-1.03 or v[1]>q.x1+1.03 or v[3]<q.z0-.03 or v[3]>q.z1+3.03 or v[2]<.729 then mine=false end
+              if v[2]>.771 then raised=true end
+            end
+            -- Generic block side/rear faces can sample a touching fence's flat
+            -- gray donor. Own only the tall vertical shell plane, never that MID
+            -- globally or the neighboring low fence geometry.
+            local shell=true;local tall=false
+            for j=i,i+2 do local v=list[j]
+              if math.abs(v[7])>.01 or v[2]<.729 or v[2]>6 or v[1]<q.x0-.021 or v[1]>q.x1+.021 or v[3]<q.z0-.021 or v[3]>q.z1+.021 then shell=false end
+              if not((math.abs(v[1]-q.x0)<.021 or math.abs(v[1]-q.x1)<.021)and math.abs(v[6])>.99 or math.abs(v[3]-q.z0)<.021 and math.abs(v[8])>.99)then shell=false end
+              if v[2]>.771 then tall=true end
+            end
+            if shell and tall then mine=true;raised=true end
+            drop=mine and raised
+          end
+          if not drop then
+            if pos~=i then list[pos],list[pos+1],list[pos+2]=first,list[i+1],list[i+2] end
+            pos=pos+3
+          else
+            local dst=removed[li]
+            dst[#dst+1],dst[#dst+2],dst[#dst+3]=first,list[i+1],list[i+2]
+          end
         end
-        if shell and tall then mine=true;raised=true end
-        local dest=mine and raised and removed[li]or keep;for j=i,i+2 do dest[#dest+1]=list[j]end
-      end
-      for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
-    end
-    local starts={};for i,l in ipairs(lists)do starts[i]=#l end
+        for i=#list,pos,-1 do list[i]=nil end
+        end
+        local starts={};for i,l in ipairs(lists)do starts[i]=#l end
     local gy,top,cap=.75,3.75,4
     local function uv(mid,ly,a,b,c,d)return subRect(ly=='over'and overRect(mid)or underRect(mid),a,b,c,d)end
     local P={opaque,uv(437,'under',0,.75,1,1),tw=1,th=.25}
@@ -10032,7 +10215,9 @@ local native={cells={
     for _,q in ipairs{{120,1349129251},{121,1369142683},{122,1874665756}}do for _,ly in ipairs{'under','over'}do local t=atlas.texels(q[1],ly);local h=0;if t then for i=1,256 do local v=t[i];h=(h*31+(type(v)=='number'and v>=0 and v+2 or 1))%2147483647 end end;if h~=(ly=='under'and q[2]or 0)then return end end end
     local lists={opaque,cutoutUnder,cutoutOver,cutoutKeyed};local removed={}
     for li,list in ipairs(lists)do local keep={};removed[li]={}
-      for i=1,#list,3 do local mine=true;local raised=false;local rockTop=true
+      for i=1,#list,3 do
+        if i%1536==1 then deps.yieldSafe() end
+        local mine=true;local raised=false;local rockTop=true
         for j=i,i+2 do local v=list[j];local r1,r2=underRect(120),underRect(121)
           local tex=(v[4]>=r1[1]-1e-8 and v[4]<=r1[3]+1e-8 and v[5]>=r1[2]-1e-8 and v[5]<=r1[4]+1e-8)or(v[4]>=r2[1]-1e-8 and v[4]<=r2[3]+1e-8 and v[5]>=r2[2]-1e-8 and v[5]<=r2[4]+1e-8)
           if not tex or v[1]<4 or v[1]>7 or v[3]<6 or v[3]>10 or v[2]<2 then rockTop=false end
@@ -10071,10 +10256,13 @@ local native={cells={
       local model={["cutoutUnder"]={},["cutoutOver"]={{["v"]={0,1.75,4.004,0,1,0,0,1},["mid"]=84},{["v"]={1,1.75,4.004,1,1,0,0,1},["mid"]=84},{["v"]={1,2.75,4.004,1,0,0,0,1},["mid"]=84},{["v"]={0,1.75,4.004,0,1,0,0,1},["mid"]=84},{["v"]={1,2.75,4.004,1,0,0,0,1},["mid"]=84},{["v"]={0,2.75,4.004,0,0,0,0,1},["mid"]=84},{["v"]={1,1.75,4.004,0,1,0,0,1},["mid"]=103},{["v"]={2,1.75,4.004,1,1,0,0,1},["mid"]=103},{["v"]={2,2.75,4.004,1,0,0,0,1},["mid"]=103},{["v"]={1,1.75,4.004,0,1,0,0,1},["mid"]=103},{["v"]={2,2.75,4.004,1,0,0,0,1},["mid"]=103},{["v"]={1,2.75,4.004,0,0,0,0,1},["mid"]=103},{["v"]={2,1.75,4.004,0,1,0,0,1},["mid"]=85},{["v"]={3,1.75,4.004,1,1,0,0,1},["mid"]=85},{["v"]={3,2.75,4.004,1,0,0,0,1},["mid"]=85},{["v"]={2,1.75,4.004,0,1,0,0,1},["mid"]=85},{["v"]={3,2.75,4.004,1,0,0,0,1},["mid"]=85},{["v"]={2,2.75,4.004,0,0,0,0,1},["mid"]=85},{["v"]={3,1.75,4.004,0,1,0,0,1},["mid"]=86},{["v"]={4,1.75,4.004,1,1,0,0,1},["mid"]=86},{["v"]={4,2.75,4.004,1,0,0,0,1},["mid"]=86},{["v"]={3,1.75,4.004,0,1,0,0,1},["mid"]=86},{["v"]={4,2.75,4.004,1,0,0,0,1},["mid"]=86},{["v"]={3,2.75,4.004,0,0,0,0,1},["mid"]=86},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=68},{["v"]={1.0133333333333328,3.65,2.3000000000000007,1,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=68},{["v"]={0.9199999999999999,3.2,1.3500000000000014,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=68},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=68},{["v"]={0.9199999999999999,3.2,1.3500000000000014,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=68},{["v"]={-0.025000000000000355,3.2,1.3500000000000014,0.125,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=68},{["v"]={-0.025000000000000355,3.2,1.3500000000000014,0.125,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=76},{["v"]={0.9199999999999999,3.2,1.3500000000000014,1,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=76},{["v"]={0.8266666666666662,2.75,0.40000000000000036,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=76},{["v"]={-0.025000000000000355,3.2,1.3500000000000014,0.125,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=76},{["v"]={0.8266666666666662,2.75,0.40000000000000036,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=76},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0.125,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=76},{["v"]={1.0133333333333328,3.65,2.3000000000000007,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2,3.65,2.3000000000000007,1,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2,3.2,1.3500000000000014,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={1.0133333333333328,3.65,2.3000000000000007,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2,3.2,1.3500000000000014,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={0.9199999999999999,3.2,1.3500000000000014,0,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={0.9199999999999999,3.2,1.3500000000000014,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2,3.2,1.3500000000000014,1,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2,2.75,0.40000000000000036,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={0.9199999999999999,3.2,1.3500000000000014,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2,2.75,0.40000000000000036,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={0.8266666666666662,2.75,0.40000000000000036,0,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2,3.65,2.3000000000000007,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2.9866666666666664,3.65,2.3000000000000007,1,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={3.0799999999999983,3.2,1.3500000000000014,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2,3.65,2.3000000000000007,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={3.0799999999999983,3.2,1.3500000000000014,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2,3.2,1.3500000000000014,0,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=69},{["v"]={2,3.2,1.3500000000000014,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={3.0799999999999983,3.2,1.3500000000000014,1,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={3.173333333333332,2.75,0.40000000000000036,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2,3.2,1.3500000000000014,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={3.173333333333332,2.75,0.40000000000000036,1,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2,2.75,0.40000000000000036,0,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=77},{["v"]={2.9866666666666664,3.65,2.3000000000000007,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=70},{["v"]={3.8499999999999996,3.65,2.3000000000000007,0.875,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=70},{["v"]={4.024999999999999,3.2,1.3500000000000014,0.875,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=70},{["v"]={2.9866666666666664,3.65,2.3000000000000007,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=70},{["v"]={4.024999999999999,3.2,1.3500000000000014,0.875,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=70},{["v"]={3.0799999999999983,3.2,1.3500000000000014,0,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=70},{["v"]={3.0799999999999983,3.2,1.3500000000000014,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=78},{["v"]={4.024999999999999,3.2,1.3500000000000014,0.875,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=78},{["v"]={4.199999999999999,2.75,0.40000000000000036,0.875,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=78},{["v"]={3.0799999999999983,3.2,1.3500000000000014,0,0,0,0.9037378388935388,-0.4280863447390445},["mid"]=78},{["v"]={4.199999999999999,2.75,0.40000000000000036,0.875,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=78},{["v"]={3.173333333333332,2.75,0.40000000000000036,0,1,0,0.9037378388935388,-0.4280863447390445},["mid"]=78},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0,0,0.9037378388935386,0.42808634473904494},["mid"]=68},{["v"]={1.0133333333333328,3.65,2.3000000000000007,1,0,0,0.9037378388935386,0.42808634473904494},["mid"]=68},{["v"]={0.9199999999999999,3.2,3.25,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=68},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0,0,0.9037378388935386,0.42808634473904494},["mid"]=68},{["v"]={0.9199999999999999,3.2,3.25,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=68},{["v"]={-0.025000000000000355,3.2,3.25,0.125,1,0,0.9037378388935386,0.42808634473904494},["mid"]=68},{["v"]={-0.025000000000000355,3.2,3.25,0.125,0,0,0.9037378388935386,0.42808634473904494},["mid"]=76},{["v"]={0.9199999999999999,3.2,3.25,1,0,0,0.9037378388935386,0.42808634473904494},["mid"]=76},{["v"]={0.8266666666666662,2.75,4.199999999999999,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=76},{["v"]={-0.025000000000000355,3.2,3.25,0.125,0,0,0.9037378388935386,0.42808634473904494},["mid"]=76},{["v"]={0.8266666666666662,2.75,4.199999999999999,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=76},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0.125,1,0,0.9037378388935386,0.42808634473904494},["mid"]=76},{["v"]={1.0133333333333328,3.65,2.3000000000000007,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2,3.65,2.3000000000000007,1,0,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2,3.2,3.25,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={1.0133333333333328,3.65,2.3000000000000007,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2,3.2,3.25,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={0.9199999999999999,3.2,3.25,0,1,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={0.9199999999999999,3.2,3.25,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2,3.2,3.25,1,0,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2,2.75,4.199999999999999,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={0.9199999999999999,3.2,3.25,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2,2.75,4.199999999999999,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={0.8266666666666662,2.75,4.199999999999999,0,1,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2,3.65,2.3000000000000007,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2.9866666666666664,3.65,2.3000000000000007,1,0,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={3.0799999999999983,3.2,3.25,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2,3.65,2.3000000000000007,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={3.0799999999999983,3.2,3.25,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2,3.2,3.25,0,1,0,0.9037378388935386,0.42808634473904494},["mid"]=69},{["v"]={2,3.2,3.25,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={3.0799999999999983,3.2,3.25,1,0,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={3.173333333333332,2.75,4.199999999999999,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2,3.2,3.25,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={3.173333333333332,2.75,4.199999999999999,1,1,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2,2.75,4.199999999999999,0,1,0,0.9037378388935386,0.42808634473904494},["mid"]=77},{["v"]={2.9866666666666664,3.65,2.3000000000000007,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=70},{["v"]={3.8499999999999996,3.65,2.3000000000000007,0.875,0,0,0.9037378388935386,0.42808634473904494},["mid"]=70},{["v"]={4.024999999999999,3.2,3.25,0.875,1,0,0.9037378388935386,0.42808634473904494},["mid"]=70},{["v"]={2.9866666666666664,3.65,2.3000000000000007,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=70},{["v"]={4.024999999999999,3.2,3.25,0.875,1,0,0.9037378388935386,0.42808634473904494},["mid"]=70},{["v"]={3.0799999999999983,3.2,3.25,0,1,0,0.9037378388935386,0.42808634473904494},["mid"]=70},{["v"]={3.0799999999999983,3.2,3.25,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=78},{["v"]={4.024999999999999,3.2,3.25,0.875,0,0,0.9037378388935386,0.42808634473904494},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,0.875,1,0,0.9037378388935386,0.42808634473904494},["mid"]=78},{["v"]={3.0799999999999983,3.2,3.25,0,0,0,0.9037378388935386,0.42808634473904494},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,0.875,1,0,0.9037378388935386,0.42808634473904494},["mid"]=78},{["v"]={3.173333333333332,2.75,4.199999999999999,0,1,0,0.9037378388935386,0.42808634473904494},["mid"]=78},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0.0625,-0.9320046715412961,0.36244626115494816,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,2.2387096774193544,0,1,-0.9320046715412961,0.36244626115494816,0},["mid"]=68},{["v"]={0.13870967741935392,3.6209677419354835,2.2387096774193544,0.12096774193548353,1,-0.9320046715412961,0.36244626115494816,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0.0625,-0.9320046715412961,0.36244626115494816,0},["mid"]=68},{["v"]={0.13870967741935392,3.6209677419354835,2.2387096774193544,0.12096774193548353,1,-0.9320046715412961,0.36244626115494816,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0.0625,-0.9320046715412961,0.36244626115494816,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,2.2387096774193544,0,0,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0,1,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0,1,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,2.2387096774193544,0,0,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0,1,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0.03125,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,2.2387096774193544,0,0,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0.03125,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0.03125,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,2.2387096774193544,0,0,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={0.14999999999999947,3.65,2.3000000000000007,0.125,0.03125,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={0.13870967741935392,3.6209677419354835,2.2387096774193544,0.12096774193548353,0,-0.9320046715412961,0.36244626115494816,0},["mid"]=76},{["v"]={4.199999999999999,2.75,0.40000000000000036,1,0.0625,0.9320046715412961,0.36244626115494816,0},["mid"]=70},{["v"]={3.861290322580645,3.6209677419354835,2.2387096774193544,0.8790322580645165,1,0.9320046715412961,0.36244626115494816,0},["mid"]=70},{["v"]={4.199999999999999,2.75,2.2387096774193544,1,1,0.9320046715412961,0.36244626115494816,0},["mid"]=70},{["v"]={4.199999999999999,2.75,0.40000000000000036,1,0.0625,0.9320046715412961,0.36244626115494816,0},["mid"]=70},{["v"]={3.861290322580645,3.6209677419354835,2.2387096774193544,0.8790322580645165,1,0.9320046715412961,0.36244626115494816,0},["mid"]=70},{["v"]={4.199999999999999,2.75,0.40000000000000036,1,0.0625,0.9320046715412961,0.36244626115494816,0},["mid"]=70},{["v"]={4.199999999999999,2.75,2.2387096774193544,1,0,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,1,1,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,1,1,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={4.199999999999999,2.75,2.2387096774193544,1,0,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={3.8499999999999996,3.65,2.3000000000000007,0.875,0.03125,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,1,1,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={4.199999999999999,2.75,2.2387096774193544,1,0,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={3.8499999999999996,3.65,2.3000000000000007,0.875,0.03125,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={3.8499999999999996,3.65,2.3000000000000007,0.875,0.03125,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={4.199999999999999,2.75,2.2387096774193544,1,0,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={3.861290322580645,3.6209677419354835,2.2387096774193544,0.879032258064516,0,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={3.8499999999999996,3.65,2.3000000000000007,0.875,0.03125,0.9320046715412961,0.36244626115494816,0},["mid"]=78},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=76},{["v"]={0.8999999999999995,2.75,4.199999999999999,1,0.96875,0,0,1},["mid"]=76},{["v"]={0.8999999999999995,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=76},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=76},{["v"]={0.8999999999999995,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=76},{["v"]={-0.20000000000000018,2.63,4.199999999999999,0,0.96875,0,0,1},["mid"]=76},{["v"]={0.8999999999999995,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=77},{["v"]={2,2.75,4.199999999999999,1,0.96875,0,0,1},["mid"]=77},{["v"]={2,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=77},{["v"]={0.8999999999999995,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=77},{["v"]={2,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=77},{["v"]={0.8999999999999995,2.63,4.199999999999999,0,0.96875,0,0,1},["mid"]=77},{["v"]={2,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=77},{["v"]={3.0999999999999996,2.75,4.199999999999999,1,0.96875,0,0,1},["mid"]=77},{["v"]={3.0999999999999996,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=77},{["v"]={2,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=77},{["v"]={3.0999999999999996,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=77},{["v"]={2,2.63,4.199999999999999,0,0.96875,0,0,1},["mid"]=77},{["v"]={3.0999999999999996,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,1,0.96875,0,0,1},["mid"]=78},{["v"]={4.199999999999999,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=78},{["v"]={3.0999999999999996,2.75,4.199999999999999,0,0.96875,0,0,1},["mid"]=78},{["v"]={4.199999999999999,2.63,4.199999999999999,1,0.96875,0,0,1},["mid"]=78},{["v"]={3.0999999999999996,2.63,4.199999999999999,0,0.96875,0,0,1},["mid"]=78},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=76},{["v"]={0.8999999999999995,2.75,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=76},{["v"]={0.8999999999999995,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=76},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=76},{["v"]={0.8999999999999995,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=76},{["v"]={-0.20000000000000018,2.63,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=76},{["v"]={0.8999999999999995,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=77},{["v"]={2,2.75,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=77},{["v"]={2,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=77},{["v"]={0.8999999999999995,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=77},{["v"]={2,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=77},{["v"]={0.8999999999999995,2.63,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=77},{["v"]={2,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=77},{["v"]={3.0999999999999996,2.75,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=77},{["v"]={3.0999999999999996,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=77},{["v"]={2,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=77},{["v"]={3.0999999999999996,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=77},{["v"]={2,2.63,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=77},{["v"]={3.0999999999999996,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=78},{["v"]={4.199999999999999,2.75,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=78},{["v"]={4.199999999999999,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=78},{["v"]={3.0999999999999996,2.75,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=78},{["v"]={4.199999999999999,2.63,0.40000000000000036,1,0.96875,0,0,-1},["mid"]=78},{["v"]={3.0999999999999996,2.63,0.40000000000000036,0,0.96875,0,0,-1},["mid"]=78},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0.03125,0,-1,0,0},["mid"]=68},{["v"]={-0.20000000000000018,2.63,0.40000000000000036,0.03125,0,-1,0,0},["mid"]=68},{["v"]={-0.20000000000000018,2.63,2.3000000000000007,0.03125,1,-1,0,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0.03125,0,-1,0,0},["mid"]=68},{["v"]={-0.20000000000000018,2.63,2.3000000000000007,0.03125,1,-1,0,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,2.3000000000000007,0.03125,1,-1,0,0},["mid"]=68},{["v"]={-0.20000000000000018,2.75,2.3000000000000007,0.03125,0,-1,0,0},["mid"]=76},{["v"]={-0.20000000000000018,2.63,2.3000000000000007,0.03125,0,-1,0,0},["mid"]=76},{["v"]={-0.20000000000000018,2.63,4.199999999999999,0.03125,1,-1,0,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,2.3000000000000007,0.03125,0,-1,0,0},["mid"]=76},{["v"]={-0.20000000000000018,2.63,4.199999999999999,0.03125,1,-1,0,0},["mid"]=76},{["v"]={-0.20000000000000018,2.75,4.199999999999999,0.03125,1,-1,0,0},["mid"]=76},{["v"]={4.199999999999999,2.75,0.40000000000000036,0.96875,0,1,0,0},["mid"]=70},{["v"]={4.199999999999999,2.63,0.40000000000000036,0.96875,0,1,0,0},["mid"]=70},{["v"]={4.199999999999999,2.63,2.3000000000000007,0.96875,1,1,0,0},["mid"]=70},{["v"]={4.199999999999999,2.75,0.40000000000000036,0.96875,0,1,0,0},["mid"]=70},{["v"]={4.199999999999999,2.63,2.3000000000000007,0.96875,1,1,0,0},["mid"]=70},{["v"]={4.199999999999999,2.75,2.3000000000000007,0.96875,1,1,0,0},["mid"]=70},{["v"]={4.199999999999999,2.75,2.3000000000000007,0.96875,0,1,0,0},["mid"]=78},{["v"]={4.199999999999999,2.63,2.3000000000000007,0.96875,0,1,0,0},["mid"]=78},{["v"]={4.199999999999999,2.63,4.199999999999999,0.96875,1,1,0,0},["mid"]=78},{["v"]={4.199999999999999,2.75,2.3000000000000007,0.96875,0,1,0,0},["mid"]=78},{["v"]={4.199999999999999,2.63,4.199999999999999,0.96875,1,1,0,0},["mid"]=78},{["v"]={4.199999999999999,2.75,4.199999999999999,0.96875,1,1,0,0},["mid"]=78}},["cutoutKeyed"]={},["opaque"]={{["v"]={0,0.75,4,0,1,0,0,1},["mid"]=100},{["v"]={1,0.75,4,1,1,0,0,1},["mid"]=100},{["v"]={1,1.75,4,1,0,0,0,1},["mid"]=100},{["v"]={0,0.75,4,0,1,0,0,1},["mid"]=100},{["v"]={1,1.75,4,1,0,0,0,1},["mid"]=100},{["v"]={0,1.75,4,0,0,0,0,1},["mid"]=100},{["v"]={0,1.75,4,0.3,1,0,0,1},["mid"]=100},{["v"]={1,1.75,4,0.7,1,0,0,1},["mid"]=100},{["v"]={1,2.75,4,0.7,0,0,0,1},["mid"]=100},{["v"]={0,1.75,4,0.3,1,0,0,1},["mid"]=100},{["v"]={1,2.75,4,0.7,0,0,0,1},["mid"]=100},{["v"]={0,2.75,4,0.3,0,0,0,1},["mid"]=100},{["v"]={1,0.75,3.880000000000001,0,1,0,0,1},["mid"]=61},{["v"]={2,0.75,3.880000000000001,1,1,0,0,1},["mid"]=61},{["v"]={2,1.75,3.880000000000001,1,0,0,0,1},["mid"]=61},{["v"]={1,0.75,3.880000000000001,0,1,0,0,1},["mid"]=61},{["v"]={2,1.75,3.880000000000001,1,0,0,0,1},["mid"]=61},{["v"]={1,1.75,3.880000000000001,0,0,0,0,1},["mid"]=61},{["v"]={1,0.75,3.880000000000001,0.09375,1,1,0,0},["mid"]=101},{["v"]={1,0.75,4,0.09375,1,1,0,0},["mid"]=101},{["v"]={1,1.75,4,0.09375,0,1,0,0},["mid"]=101},{["v"]={1,0.75,3.880000000000001,0.09375,1,1,0,0},["mid"]=101},{["v"]={1,1.75,4,0.09375,0,1,0,0},["mid"]=101},{["v"]={1,1.75,3.880000000000001,0.09375,0,1,0,0},["mid"]=101},{["v"]={2,0.75,4,0.09375,1,-1,0,0},["mid"]=101},{["v"]={2,0.75,3.880000000000001,0.09375,1,-1,0,0},["mid"]=101},{["v"]={2,1.75,3.880000000000001,0.09375,0,-1,0,0},["mid"]=101},{["v"]={2,0.75,4,0.09375,1,-1,0,0},["mid"]=101},{["v"]={2,1.75,3.880000000000001,0.09375,0,-1,0,0},["mid"]=101},{["v"]={2,1.75,4,0.09375,0,-1,0,0},["mid"]=101},{["v"]={1,1.75,3.880000000000001,0.09375,0,0,-1,0},["mid"]=101},{["v"]={1,1.75,4,0.09375,0,0,-1,0},["mid"]=101},{["v"]={2,1.75,4,0.09375,1,0,-1,0},["mid"]=101},{["v"]={1,1.75,3.880000000000001,0.09375,0,0,-1,0},["mid"]=101},{["v"]={2,1.75,4,0.09375,1,0,-1,0},["mid"]=101},{["v"]={2,1.75,3.880000000000001,0.09375,1,0,-1,0},["mid"]=101},{["v"]={1,1.75,4,0.3,1,0,0,1},["mid"]=100},{["v"]={2,1.75,4,0.7,1,0,0,1},["mid"]=100},{["v"]={2,2.75,4,0.7,0,0,0,1},["mid"]=100},{["v"]={1,1.75,4,0.3,1,0,0,1},["mid"]=100},{["v"]={2,2.75,4,0.7,0,0,0,1},["mid"]=100},{["v"]={1,2.75,4,0.3,0,0,0,1},["mid"]=100},{["v"]={2,0.75,4,0,1,0,0,1},["mid"]=101},{["v"]={3,0.75,4,1,1,0,0,1},["mid"]=101},{["v"]={3,1.75,4,1,0,0,0,1},["mid"]=101},{["v"]={2,0.75,4,0,1,0,0,1},["mid"]=101},{["v"]={3,1.75,4,1,0,0,0,1},["mid"]=101},{["v"]={2,1.75,4,0,0,0,0,1},["mid"]=101},{["v"]={2,1.75,4,0,1,0,0,1},["mid"]=85},{["v"]={3,1.75,4,1,1,0,0,1},["mid"]=85},{["v"]={3,2.75,4,1,0,0,0,1},["mid"]=85},{["v"]={2,1.75,4,0,1,0,0,1},["mid"]=85},{["v"]={3,2.75,4,1,0,0,0,1},["mid"]=85},{["v"]={2,2.75,4,0,0,0,0,1},["mid"]=85},{["v"]={3,0.75,4,0,1,0,0,1},["mid"]=102},{["v"]={4,0.75,4,1,1,0,0,1},["mid"]=102},{["v"]={4,1.75,4,1,0,0,0,1},["mid"]=102},{["v"]={3,0.75,4,0,1,0,0,1},["mid"]=102},{["v"]={4,1.75,4,1,0,0,0,1},["mid"]=102},{["v"]={3,1.75,4,0,0,0,0,1},["mid"]=102},{["v"]={3,1.75,4,0.3,1,0,0,1},["mid"]=100},{["v"]={4,1.75,4,0.7,1,0,0,1},["mid"]=100},{["v"]={4,2.75,4,0.7,0,0,0,1},["mid"]=100},{["v"]={3,1.75,4,0.3,1,0,0,1},["mid"]=100},{["v"]={4,2.75,4,0.7,0,0,0,1},["mid"]=100},{["v"]={3,2.75,4,0.3,0,0,0,1},["mid"]=100},{["v"]={1,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={0,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={0,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={1,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={0,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={1,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={1,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={1,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={1,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={2,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={1,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={2,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={2,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={2,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={2,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={3,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={2,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={3,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={3,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={4,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={3,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={3,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={4,0.75,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={3,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={4,0.875,1,0.09375,0.84375,0,0,-1},["mid"]=101},{["v"]={4,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={4,0.875,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={4,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,0.75,1,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.75,2,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,2,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.75,1,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,2,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,1,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,1,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,0.875,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,0.875,1,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,1,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={4,0.75,2,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.75,1,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,1,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.75,2,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,1,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,2,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,0.875,1,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,1,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,0.875,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,1,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={0,0.75,2,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.75,3,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,3,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.75,2,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,3,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,2,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,0.875,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,0.875,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={4,0.75,3,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.75,2,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,2,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.75,3,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,2,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,3,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,0.875,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,0.875,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={0,0.75,3,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.75,4,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,4,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.75,3,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,4,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,3,0.09375,0.84375,-1,0,0},["mid"]=101},{["v"]={0,0.875,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,0.875,4,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,4,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,0.875,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,4,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={4,0.75,4,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.75,3,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,3,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.75,4,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,3,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,4,0.09375,0.84375,1,0,0},["mid"]=101},{["v"]={4,0.875,4,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,0.875,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,0.875,4,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,4,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={1,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={1,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={2,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={4,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={4,1.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={3,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={4,2.75,1,0.09375,0.65625,0,0,-1},["mid"]=101},{["v"]={0,1.75,1,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,1,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,1,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={4,1.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,1,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,1,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,1,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={0,1.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,2,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={4,1.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,2,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={0,1.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,4,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,4,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,1.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,4,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={0,2.75,3,0.09375,0.65625,-1,0,0},["mid"]=101},{["v"]={4,1.75,4,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,1.75,4,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,3,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={4,2.75,4,0.09375,0.65625,1,0,0},["mid"]=101},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,1,1,0,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,1,1,0.0625,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,0.40000000000000036,0,0,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,1,1,0.0625,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,0.40000000000000036,0,0.0625,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,4,0,0,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,4.199999999999999,1,0,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,4.199999999999999,1,0.0625,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,4,0,0,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,4.199999999999999,1,0.0625,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,4,0,0.0625,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,1,0,0,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,4,1,0,0,-1,0},["mid"]=100},{["v"]={0,2.75,4,1,0.0625,0,-1,0},["mid"]=100},{["v"]={-0.20000000000000018,2.75,1,0,0,0,-1,0},["mid"]=100},{["v"]={0,2.75,4,1,0.0625,0,-1,0},["mid"]=100},{["v"]={0,2.75,1,0,0.0625,0,-1,0},["mid"]=100},{["v"]={4,2.75,1,0,0,0,-1,0},["mid"]=100},{["v"]={4,2.75,4,1,0,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,4,1,0.0625,0,-1,0},["mid"]=100},{["v"]={4,2.75,1,0,0,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,4,1,0.0625,0,-1,0},["mid"]=100},{["v"]={4.199999999999999,2.75,1,0,0.0625,0,-1,0},["mid"]=100}}}
       for nm,list in pairs(lists)do local keep={};removed[nm]={};local layer=nm=='cutoutOver'and'over'or'under'
         for i=1,#list,3 do local mine=true;local high=false
-          local cu,cv=0,0;for j=i,i+2 do cu=cu+list[j][4]/3;cv=cv+list[j][5]/3 end
-          local owned=false
-          for mid in pairs(q.art)do local r=atlas.texels(mid,layer)and(layer=='over'and overRect(mid)or underRect(mid));if r and cu>=r[1]-1e-9 and cu<=r[3]+1e-9 and cv>=r[2]-1e-9 and cv<=r[4]+1e-9 then owned=true;break end end
+          if i%1536==1 then deps.yieldSafe() end
           for j=i,i+2 do local v=list[j];if v[1]<q.x-.3 or v[1]>q.x+4.3 or v[3]<q.z-.3 or v[3]>(v[1]>=q.x+2-1e-6 and v[1]<=q.x+4+1e-6 and q.z+5.000001 or q.z+4.3) or v[2]<.749 then mine=false end;if v[2]>.751 then high=true end end
+          local owned=false
+          if mine and high then
+            local cu,cv=0,0;for j=i,i+2 do cu=cu+list[j][4]/3;cv=cv+list[j][5]/3 end
+            for mid in pairs(q.art)do local r=atlas.texels(mid,layer)and(layer=='over'and overRect(mid)or underRect(mid));if r and cu>=r[1]-1e-9 and cu<=r[3]+1e-9 and cv>=r[2]-1e-9 and cv<=r[4]+1e-9 then owned=true;break end end
+          end
           local dest=mine and high and owned and removed[nm]or keep;for j=i,i+2 do dest[#dest+1]=list[j]end
         end
         for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
@@ -10084,7 +10272,9 @@ local native={cells={
     -- Preserve the existing native front and roof. Dress blank shell returns
     -- with the local lower brick/trim course instead of one stretched texel.
     local count=0
-    for i=1,#opaque,3 do local mine=true;local a=opaque[i];local upper=true;for j=i,i+2 do if opaque[j][2]<1.74999 then upper=false end end;local donor=underRect(upper and 85 or 101);local top=upper and 2.75 or 1.75;local axis=math.abs(a[6])>.99 and 3 or 1
+    for i=1,#opaque,3 do
+        if i%1536==1 then deps.yieldSafe() end
+        local mine=true;local a=opaque[i];local upper=true;for j=i,i+2 do if opaque[j][2]<1.74999 then upper=false end end;local donor=underRect(upper and 85 or 101);local top=upper and 2.75 or 1.75;local axis=math.abs(a[6])>.99 and 3 or 1
       local plane=math.abs(a[6])>.99 and (math.abs(a[1]-q.x)<1e-6 or math.abs(a[1]-q.x-4)<1e-6)or a[8]<-.99 and math.abs(a[3]-q.z-1)<1e-6
       local origin=math.floor((opaque[i][axis]+opaque[i+1][axis]+opaque[i+2][axis])/3+1e-6)
       for j=i,i+2 do local v=opaque[j];if v[2]<.749 or v[2]>top+.00001 or v[1]<q.x-1e-6 or v[1]>q.x+4.000001 or v[3]<q.z+.999999 or v[3]>q.z+4.000001 or math.abs(v[7])>.01 then mine=false end end
@@ -10167,27 +10357,49 @@ local native={cells={
       local starts={}
       -- Only native gate-owned material inside this footprint/projection.
       -- Ground-level horizontal art and surrounding trees/fences remain.
-      for li,list in ipairs(lists)do local keep={}
-        for i=1,#list,3 do local mine=true;local raised=false
-          for j=i,i+2 do local v=list[j];local owned=false
-            for _,mid in ipairs(gateMids)do local r=(mid~=120 and mid~=121 and mid~=231 or q.id=='E'or q.id=='W')and(li==3 and overRect(mid)or underRect(mid))
-              if r and v[4]>=r[1]-1e-8 and v[4]<=r[3]+1e-8 and v[5]>=r[2]-1e-8 and v[5]<=r[4]+1e-8 then owned=true;break end
-            end
-            if not owned or v[1]<(q.id=='W'and 1 or q.id=='E'and 53 or q.x0)-.03 or v[1]>(q.id=='W'and 13 or q.id=='E'and 66 or q.x1)+.03 or v[3]<q.z0-1.03 or v[3]>q.z1+(q.ns and .03 or 2.03) or v[2]<gy-.021 then mine=false end
-            if v[2]>gy+.021 then raised=true end
+      for li,list in ipairs(lists) do
+        -- All three corners must lie in the gate or its shell. Reject the
+        -- first outside vertex before consulting any native material.
+        local rects={}
+        for _,mid in ipairs(gateMids) do
+          if mid~=120 and mid~=121 and mid~=231 or q.id=='E' or q.id=='W' then
+            rects[#rects+1]=li==3 and overRect(mid) or underRect(mid)
           end
-          if not q.ns then
-            local plane=true;local visible=false
-            for j=i,i+2 do local v=list[j]
-              if(math.abs(v[1]-q.x0)>.03 and math.abs(v[1]-q.x1)>.03)or math.abs(v[6])<.99 or v[3]<q.z0-.021 or v[3]>q.z1+.021 or v[2]<gy-.021 or v[2]>4.8 then plane=false end
-              if v[2]>gy+.021 then visible=true end
-            end
-            if plane and visible then mine=true;raised=true end
-            if grid.saffronRails and grid.saffronRails[list[i]] then mine=false end
-          end
-          if not(mine and raised)then for j=i,i+2 do keep[#keep+1]=list[j]end end
         end
-        for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end;starts[li]=#list
+        local xlo,xhi=(q.id=='W' and 1 or q.id=='E' and 53 or q.x0)-.03,(q.id=='W' and 13 or q.id=='E' and 66 or q.x1)+.03
+        local zlo,zhi,minY=q.z0-1.03,q.z1+(q.ns and .03 or 2.03),gy-.021
+        local pos=1
+        for i=1,#list,3 do
+          if i%1536==1 then deps.yieldSafe() end
+          local first=list[i]
+          local drop=false
+          if first[1]>=xlo and first[1]<=xhi and first[3]>=zlo and first[3]<=zhi and first[2]>=minY then
+            local mine,raised=true,false
+            for j=i,i+2 do local v=list[j];local owned=false
+              for _,r in ipairs(rects) do
+                if r and v[4]>=r[1]-1e-8 and v[4]<=r[3]+1e-8 and v[5]>=r[2]-1e-8 and v[5]<=r[4]+1e-8 then owned=true;break end
+              end
+              if not owned or v[1]<(q.id=='W'and 1 or q.id=='E'and 53 or q.x0)-.03 or v[1]>(q.id=='W'and 13 or q.id=='E'and 66 or q.x1)+.03 or v[3]<q.z0-1.03 or v[3]>q.z1+(q.ns and .03 or 2.03) or v[2]<gy-.021 then mine=false end
+              if v[2]>gy+.021 then raised=true end
+            end
+            if not q.ns then
+              local plane=true;local visible=false
+              for j=i,i+2 do local v=list[j]
+                if(math.abs(v[1]-q.x0)>.03 and math.abs(v[1]-q.x1)>.03)or math.abs(v[6])<.99 or v[3]<q.z0-.021 or v[3]>q.z1+.021 or v[2]<gy-.021 or v[2]>4.8 then plane=false end
+                if v[2]>gy+.021 then visible=true end
+              end
+              if plane and visible then mine=true;raised=true end
+              if grid.saffronRails and grid.saffronRails[list[i]] then mine=false end
+            end
+            drop=mine and raised
+          end
+          if not drop then
+            if pos~=i then list[pos],list[pos+1],list[pos+2]=first,list[i+1],list[i+2] end
+            pos=pos+3
+          end
+        end
+        for i=#list,pos,-1 do list[i]=nil end
+        starts[li]=#list
       end
       local function native(mid,ly,u0,v0,u1,v1)return subRect(ly=='over'and overRect(mid)or underRect(mid),u0,v0,u1,v1)end
       local P={opaque,native(437,'under',0,12/16,1,1),tw=1,th=.25}
@@ -11627,9 +11839,9 @@ local native={cells={
   -- Connection copy) read from their art in 2.5D. Rows count from the facade
   -- row's top (C = maxY): roof top row T = C - 3 (the walkable row behind, or
   -- the box's first row), A, B, C, the porch row P = C + 1. The art draws a
-  -- FLAT top (the louvred panel; back outline T row 1) with SLOPED side strips
+  -- FLAT top (the louvred panel; back outline T row 1) with highlighted sides
   -- (columns 1-5: light stripes on the left, dark on the right; the outline
-  -- drops 3 rows over them), a 6-row eave band (B rows 10-15: 5a5a73 7b7b84
+  -- drops 3 rows over them), a 6-row cast shadow (B rows 10-15: 5a5a73 7b7b84
   -- 5a5a73 7b7b84 7b7b84 424a6b) and a 23-row wall (C rows 0-15, P rows 0-6;
   -- the ground outline P row 6). The entrance block (the door's columns -7 ..
   -- +22) holds the door (the porch-row tile framed 424a6b), the jambs and the
@@ -11847,7 +12059,7 @@ local native={cells={
         local comp = compOf(c)
         if comp and comp.kind == "prop" and not c.isTreeArt and not c.peeledBush and not c.nativeStructure and grid.recoveredRails[c]~="port" then
           -- Native rock art owns terrain even when a one-cell run was guessed as a fence.
-          if c.nativeRailBank or c.nativeElevationRidge or c.cliffCat or (atlasIsRock and atlasIsRock(c.mid))
+          if c.nativeArchBank or c.nativeRailBank or c.nativeElevationRidge or c.cliffCat or (atlasIsRock and atlasIsRock(c.mid))
               or (c.propShape == "tree" and comp.cliff) then
             c.propShape = "rock"
             if not c.nativeElevationRidge and atlasIsLeafy and atlasIsLeafy(c.mid) then
@@ -12949,7 +13161,514 @@ local fuchsia831Art={[1]={[1]=7589541,[2]=7589541,[3]=7589541,[4]=7589541,[5]=75
   local function isTreeCell(c)
     return c and c.isTreeArt and c.propShape == "tree" and compOf(c) ~= nil
   end
+  -- Route 10 Power Plant. The door warp is on the solid block's last
+  -- row. Eight pixels of its base project onto the walkable tile below.
+  -- The sides are set back from the warp so the approach stays clear.
+  if input.mapId=="FR_ROUTE_10" and not isBorder and not indoor and not cave and
+     input.pair=="general__rom_082d4b0c" and W==24 and H==80 and type(atlas.texels)=="function" then
+    (function()
+      local plant
+      for _,bc in ipairs(blocks) do
+        if bc.minX==2 and bc.maxX==12 and bc.minY==35 and bc.maxY==40 then plant=bc end
+      end
+      if not plant then return end
+      local layout={{645, 805, 646, 805, 646, 805, 646, 805, 647}, {812, 813, 804, 813, 804, 813, 804, 813, 814}, {661, 662, 659, 662, 659, 662, 659, 662, 663}, {724, 766, 792, 793, 793, 793, 795, 766, 725}, {732, 774, 800, 801, 801, 801, 803, 774, 733}, {740, 782, 808, 809, 794, 810, 811, 782, 741}, {17, 8, 816, 817, 802, 818, 819, 8, 208}}
+      local pins={[848]={1403170660,0},[849]={1064609497,0},[850]={364831073,0},[851]={2033042927,0},[852]={1488758523,0},[853]={1136805753,0},[855]={682758376,1929261554},[734]={2113974221,1331437795},[749]={1629920394,0},[1]={1434072668,0},[121]={398263304,0},[115]={2124609360,0},[766]={263091769,0},[774]={284073846,0},[782]={2002210401,0},[797]={398263304,90524569},[124]={243539148,0},[8]={1863783585,0},[17]={2113974221,0},[208]={288539751,0},[645]={31946511,0},[646]={886153116,0},[647]={1444012046,0},[659]={1968975114,0},[661]={376429466,1868857477},[662]={961054477,0},[663]={669625980,0},[724]={1863783585,492187591},[725]={847484875,0},[732]={2009712922,392889234},[733]={278634205,0},[740]={1711030215,0},[741]={1429856956,0},[766]={263091769,0},[774]={284073846,0},[782]={2002210401,0},[792]={1863783585,989053279},[793]={944455368,1950879578},[794]={905490876,1165139451},[795]={944455368,832744117},[800]={2009712922,288607861},[801]={2113974221,707275465},[802]={300362897,0},[803]={2113974221,1409742369},[804]={1139399298,0},[805]={2132123675,0},[808]={1306597804,0},[809]={969169358,0},[810]={1099343086,0},[811]={240178056,0},[812]={1013331056,246282647},[813]={1598264979,0},[814]={182404146,727843704},[816]={1240696632,0},[817]={1224865532,0},[818]={953131638,0},[819]={483441420,0}}
+      for j,row in ipairs(layout)do for i,m in ipairs(row)do
+        local c=at(i+2,j+34)
+        if not c or c.mid~=m or c.hgt~=.75 or c.coll~=(m==794 and 113 or j==7 and 0 or 7) then return end
+      end end
+      for m,p in pairs(pins)do
+        for k=1,2 do
+          local a=atlas.texels(m,k==1 and "under" or "over")
+          if a then
+            if #a~=256 then return end
+            local n=0
+            for i=1,256 do n=(n*257+a[i]+1)%2147483647 end
+            if n~=p[k] then return end
+          elseif p[k]~=0 then return end
+        end
+      end
+      -- The two projections on each side share a native red truss motif.
+      -- Claim the drawing only. The terrain, exit and ledge flags stay intact.
+      for x,row in pairs({[2]={848,849,850,734,749},[12]={851,852,853,855,852,853}})do
+        for i,m in ipairs(row)do if at(x,34+i).mid~=m then return end end
+      end
+      grid.trussArt={}
+      for _,x in ipairs{2,12}do for z=35,x==2 and 39 or 40 do
+        local c=at(x,z);c.suppressDecal=true;grid.trussArt[c]=true
+        -- Tile 749 is the west shoe, not the end of the hop ledge on row 40.
+        -- The isolated-prop heuristic borrowed the direction of tile 177.
+        if x==2 and z==39 and c.mid==749 and c.propShape=='curb' and c.curbDir=='down'
+            and not c.ledgeDir and not c.rampH and at(2,40).mid==177 then
+          c.curbDir=nil
+        end
+      end end
+      grid.plantShell=function(top)
+        local function point(m,x,y)
+          return subRect(underRect(m),(x+.35)/16,(y+.35)/16,(x+.65)/16,(y+.65)/16)
+        end
+        -- Align both bands to the projected gable returns. The service
+        -- bays repeat the original front vents with continuous sill lines.
+        local function bay(x,z,dx,dz,n,vent)
+          for j,m in ipairs{766,774,782}do
+            local y=top-(j-1)*(top-.75)/3
+            local r=underRect(m)
+            if not vent then r=subRect(r,.085,0,.137,1)end
+            wallQuad(opaque,x,z,x+dx,z+dz,y-(top-.75)/3,y,r,n)
+          end
+        end
+        for i=0,8 do bay(12-i,35,-1,0,N_N,i==1 or i==3 or i==5 or i==7)end
+        for _,west in ipairs{true,false}do
+          local x=west and 3 or 12
+          for i=0,4 do
+            local z=35+i*1.025
+            bay(x,west and z or z+1.025,0,west and 1.025 or -1.025,west and N_W or N_E,i%2==1)
+          end
+        end
+        -- Solid block runs used to hide these return faces. Follow the
+        -- existing cap vertices and clip the side UVs at their true heights.
+        for _,x in ipairs{2,12} do faceQuad(opaque,'down',x,x+1,34,35,.75,1.75,underRect(121)) end
+        local side=underRect(115)
+        for z=35,38 do faceQuad(opaque,'left',13,14,z,z+1,.75,1.75,side)end
+        for _,x in ipairs{2,13}do
+          local s=x==2 and 1 or -1
+          local function edge(i,upper)
+            local v=upper and math.sin((4-i)*math.pi/8) or 0
+            local u=s==1 and 1-i/4 or i/4
+            vN(opaque,x,.75+v,(x==2 and 35 or 39)+i/4,side[1]+(side[3]-side[1])*u,side[4]+(side[2]-side[4])*v,s,0,0)
+          end
+          for i=0,3 do
+            if s==1 then
+              edge(i);edge(i,true);edge(i+1)
+              if i<3 then edge(i,true);edge(i+1,true);edge(i+1) end
+            else
+              edge(i);edge(i+1);edge(i,true)
+              if i<3 then edge(i,true);edge(i+1);edge(i+1,true)end
+            end
+          end
+        end
+        local beam=point(849,2,1)
+        local light=point(849,4,0)
+        local dark=point(849,4,3)
+        local base=point(849,5,15)
+        local edge=point(850,5,2)
+        local lid=point(849,4,14)
+        local function box(a,b,c,d,y,t,r,up,side)
+          for _,k in ipairs{'left','right','up','down'}do
+            faceQuad(opaque,k,a,b,c,d,y,t,(k=='left' or k=='right') and side or r)
+          end
+          hQuad(opaque,a,c,b,d,t,up or r,UP)
+          quadN(opaque,a,y,c,r[1],r[2],b,y,c,r[1],r[2],b,y,d,r[1],r[2],a,y,d,r[1],r[2],0,-1,0)
+        end
+        local function brace(a,b,y,t,z,r)
+          local lo,hi=z-.048,z+.048
+          local function p(x,h,d)return{x,h,d}end
+          local h=.08
+          local function panel(p1,p2,p3,p4,tex,nx,ny,nz)
+            for _,v in ipairs{p1,p2,p3,p1,p3,p4}do vN(opaque,v[1],v[2],v[3],tex[1],tex[2],nx,ny,nz)end
+          end
+          local A,B,C,D=p(a,y,hi),p(b,t,hi),p(b,t+h,hi),p(a,y+h,hi)
+          local E,F,G,H=p(a,y,lo),p(b,t,lo),p(b,t+h,lo),p(a,y+h,lo)
+          local inv=1/math.sqrt((b-a)^2+(t-y)^2)
+          panel(A,B,C,D,r,0,0,1);panel(F,E,H,G,r,0,0,-1)
+          panel(D,C,G,H,beam,(y-t)*inv,(b-a)*inv,0)
+          panel(E,F,B,A,dark,(t-y)*inv,(a-b)*inv,0)
+          panel(E,A,D,H,dark,-1,0,0);panel(B,F,G,C,dark,1,0,0)
+        end
+        for _,east in ipairs{false,true}do
+          local cx=east and 12.62 or 2.38
+          local a,b=east and 11.997 or 2.12,east and 12.88 or 3.003
+          for _,z in ipairs{37.12,east and 40.015 or 39.60}do
+            box(cx-.304,cx+.304,z-.27,z+.27,.748,.81,edge)
+            box(cx-.294,cx+.294,z-.26,z+.26,.81,1.03,base,lid)
+            for _,s in ipairs{-.20,.20}do
+              box(cx+s-.048,cx+s+.048,z-.145,z+.145,1.03,1.54,beam,beam,dark)
+            end
+            box(cx-.253,cx+.253,z-.166,z+.166,1.03,1.11,beam)
+            local mid=(a+b)/2
+            for _,d in ipairs{-.10,.10}do
+              -- Lower diagonals face inward in the native pair. Seat the ends
+              -- within the flanges so the edges cannot flicker on the posts.
+              brace(cx-.16,cx+.16,east and 1.10 or 1.42,east and 1.42 or 1.10,z+d*.92,dark)
+              brace(a+.04,mid,1.92,1.58,z+d,dark)
+              brace(mid,b-.04,1.58,1.92,z+d,dark)
+            end
+            box(a,b,z-.162,z+.162,1.51,1.61,beam,light,dark)
+            box(mid-.045,mid+.045,z-.145,z+.145,1.61,1.97,beam)
+            for _,v in ipairs{a+.046,b-.046}do box(v-.045,v+.045,z-.145,z+.145,1.61,1.97,beam)end
+            box(a,b,z-.167,z+.167,1.95,2.055,beam,light,dark)
+            box(a,b,z-.166,z+.166,2.055,2.098,light)
+            -- Recessed red end plate at the siding, with the native dark
+            -- sill under the beam. Keep both triangular openings clear.
+            local wall=east and 12 or 3
+            box(wall-(east and 0 or .052),wall+(east and .052 or 0),z-.19,z+.19,1.465,2.08,dark,beam)
+            box(a+.008,b-.008,z-.158,z+.158,1.482,1.51,dark)
+          end
+        end
+      end
+      -- The crown crosses into a cliff cell. Restore only those four caps.
+      for x=4,10,2 do if at(x,34).mid~=797 then return end end
+      for x=4,10,2 do at(x,34).suppressDecal=true end
+      grid.plantBlock=plant
+      local function patch(m,x,y,b,d)
+        return subRect(underRect(m),(x+.32)/16,(y+.32)/16,(b-.32)/16,(d-.32)/16)
+      end
+      -- Back trim from the clear columns; clean corrugation between the feet.
+      local function roofMetal(x,u,v)
+        return patch(659,u*16,11,v*16,16)
+      end
+      grid.plantDeck=function(x,top)
+        local rim=x==3 and 645 or x==11 and 647 or 646
+        local a,b=x==3 and 6/16 or 0,x==11 and 10/16 or 1
+        hQuad(opaque,x,35,x+1,36,top,rim==646 and patch(646,4,0,12,16) or underRect(rim),UP)
+        for z=36,38 do
+          hQuad(opaque,x+a,z,x+b,z+1,top,roofMetal(x,a,b),UP)
+          if x==3 or x==11 then
+            local l,r=x==3 and 0 or b,x==3 and a or 1
+            hQuad(opaque,x+l,z,x+r,z+1,top,patch(rim,l*16,14,r*16,16),UP)
+          end
+        end
+        if x%2~=0 then return end
+        -- 28 px shaft + plinth above roof. 14px of the source motif is
+        -- the depth of the flue and surrounding base, not vertical rise.
+        local cx,cz=x+.5,37.875
+        local function loop(radius,bevel)
+          local r,a=radius/16,(radius-bevel)/16
+          return {{-a,r},{a,r},{r,a},{r,-a},{a,-r},{-a,-r},{-r,-a},{-r,a}}
+        end
+        local function band(lo,hi,y0,y1,r,edge)
+          for i=1,8 do
+            local j=i%8+1
+            local a,b,c,d=lo[i],lo[j],hi[j],hi[i]
+            local dx,dz=b[1]-a[1],b[2]-a[2]
+            local nx,ny,nz=-dz*(y1-y0)/16,dz*(d[1]-a[1])-dx*(d[2]-a[2]),dx*(y1-y0)/16
+            local scale=1/math.sqrt(nx*nx+ny*ny+nz*nz)
+            local uv=i%2==0 and edge or r
+            quadN(opaque,cx+a[1],top+y0/16,cz+a[2],uv[1],uv[4],
+              cx+b[1],top+y0/16,cz+b[2],uv[3],uv[4],
+              cx+c[1],top+y1/16,cz+c[2],uv[3],uv[2],
+              cx+d[1],top+y1/16,cz+d[2],uv[1],uv[2],nx*scale,ny*scale,nz*scale)
+          end
+        end
+        local foot,knee,shaft,rim,hole=loop(13,3),loop(11,2),loop(7,1),loop(7.5,1.5),loop(5,1)
+        local white=patch(805,5,9,11,10)
+        local steel=patch(662,4,1,12,6)
+        band(foot,foot,0,1,patch(662,4,6,12,7))
+        band(foot,foot,1,5,steel,patch(662,5,0,11,1))
+        band(foot,knee,5,7,patch(662,5,0,11,1),white)
+        band(knee,shaft,7,7,patch(662,4,0,10,1))
+        band(shaft,shaft,7,22,patch(813,2,0,14,15),patch(813,1,0,2,15))
+        band(shaft,shaft,22,27,patch(805,2,11,14,16),patch(805,1,11,2,16))
+        band(shaft,rim,27,28,white)
+        band(rim,hole,28,28,white)
+        band(hole,hole,28,23,patch(805,5,0,10,9))
+        hQuad(opaque,cx-5/16,cz-5/16,cx+5/16,cz+5/16,top+23/16,patch(805,6,6,10,9),UP)
+      end
+      -- Return a continuous outline in world space and the independent
+      -- integer offset of each source column. Do not project the offset twice.
+      local function depth(px)
+        local u=math.min(px,240-px)
+        if u<60 then return 40.5-(60-u)/32 end
+        return 40.5+math.max(0,math.min(8,u-80))/16
+      end
+      local function shift(px)
+        local u=math.min(px,239-px)
+        return u<61 and -math.floor((62-u)/2) or math.max(0,math.min(8,u-79))
+      end
+      local function strip(x,a,b,delta,top)
+        local ax,bx=a/16,b/16
+        local az,bz=depth(a),depth(b)
+        local slope=(bz-az)/(bx-ax)
+        local inv=1/math.sqrt(1+slope*slope)
+        local n={-slope*inv,0,inv}
+        local u,v=ax-x,bx-x
+        local lastRow=(a>=88 and b<=152) and 48 or 46
+        local j=10
+        while j<lastRow do
+          local y=38*16+delta+j
+          local e=math.min(lastRow-j,16-y%16)
+          local m=at(x,math.floor(y/16)).mid
+          local over=overRect(m)
+          local y0,y1=top-(top-.75)*(j+e)/48,top-(top-.75)*j/48
+          local function face(list,r,z)
+            wallQuad(list,ax,az+z,bx,bz+z,y0,y1,subRect(r,u,y%16/16,v,(y%16+e)/16),n)
+          end
+          -- The portal is an alpha frame over a dark backing. The other
+          -- occupied OVER spans are solid and need no grass underneath.
+          if m==794 then
+            face(opaque,underRect(m),0)
+            face(cutoutOver,over,.004)
+          elseif over then face(cutoutOver,over,0)
+          else face(opaque,underRect(m),0) end
+          j=j+e
+        end
+        -- Start at the untouched rear roof seam and close each sloping
+        -- trapezoid against its own facade endpoints. Retain the stack bases.
+        local function lid(list,r,back,frontA,frontB,lift)
+          local h=top+lift
+          quadN(list,ax,h,back,r[1],r[2],ax,h,frontA,r[1],r[4],
+            bx,h,frontB,r[3],r[4],bx,h,back,r[3],r[2],0,1,0)
+        end
+        local m=at(x,37).mid
+        local last=math.min(1,1+delta/16)
+        local za,zb=math.min(az,40.5)-3/16,math.min(bz,40.5)-3/16
+        if (x==3 and b<=54) or (x==11 and a>=186) then
+          lid(opaque,subRect(underRect(x==3 and 645 or 647),u,.89,v,.98),39,za,zb,0)
+        else lid(opaque,roofMetal(x,u,v),39,za,zb,0) end
+      end
+      -- Merge the level bands and the roof extension along each plane.
+      -- Only the original sloping pixel artwork needs column-sized cuts.
+      local function finish(a,b,top)
+        local ax,bx=a/16,b/16
+        local az,bz=depth(a),depth(b)
+        local slope=(bz-az)/(bx-ax)
+        local inv=1/math.sqrt(1+slope*slope)
+        local n={-slope*inv,0,inv}
+        local u,v=ax-math.floor(ax),bx-math.floor(ax)
+        local lastRow=(a>=88 and b<=152) and 48 or 46
+        local za,zb=math.min(az,40.5)-3/16,math.min(bz,40.5)-3/16
+        -- Match the uninterrupted level courses of 766. The outer
+        -- returns carry the lighter gold from the right edge of 724.
+        local function course(list,r,j,k)
+          wallQuad(list,ax,az,bx,bz,top-(top-.75)*k/48,top-(top-.75)*j/48,r,n)
+        end
+        if b<=61 or a>=179 or (a>=80 and b<=87) or (a>=153 and b<=160) then
+          course(opaque,subRect(underRect(766),u,0,v,4/16),0,4)
+          course(cutoutOver,subRect(overRect(724),11/16,3/16,12/16,9/16),4,10)
+        else
+          course(opaque,subRect(underRect(766),u,0,v,10/16),0,10)
+        end
+        if lastRow==46 then
+          wallQuad(opaque,ax,az,bx,bz,.75,top-(top-.75)*46/48,subRect(underRect(782),.25,14/16,.75,1),n)
+        end
+        -- Separate the red extension from the white eave. Use a single
+        -- planar strip across each bevel so the outline never stair-steps.
+        if az>40.5 or bz>40.5 then
+          local r=overRect(793)
+          local function cap(xp,zp,up)
+            return {xp,top,zp,r[1]+up*(r[3]-r[1]),r[2]+(zp-40.3125)*(r[4]-r[2])}
+          end
+          local function triangle(p,q,t)
+            for _,vtx in ipairs{p,q,t}do vN(cutoutOver,vtx[1],vtx[2],vtx[3],vtx[4],vtx[5],0,1,0)end
+          end
+          local p,q,t,r0=cap(ax,za,u),cap(ax,az-3/16,u),cap(bx,bz-3/16,v),cap(bx,zb,v)
+          if az>40.5 then triangle(p,q,t) end
+          if bz>40.5 then triangle(p,t,r0) end
+        end
+        local r=subRect(underRect(766),u,1/16,v,4/16)
+        quadN(opaque,ax,top,az-3/16,r[1],r[2],ax,top,az,r[1],r[4],
+          bx,top,bz,r[3],r[4],bx,top,bz-3/16,r[3],r[2],0,1,0)
+      end
+      grid.plantFront=function(run)
+        local x=run.x
+        local a=x*16
+        while a<(x+1)*16 do
+          local delta=shift(a)
+          local b=a+1
+          while b<(x+1)*16 and b~=54 and b~=186 and b~=60 and b~=80 and b~=88 and b~=152 and b~=160 and b~=180 and shift(b)==delta do b=b+1 end
+          strip(x,a,b,delta,run.top)
+          a=b
+        end
+        local start=x*16
+        for _,stop in ipairs{60,61,80,87,88,152,153,160,179,180}do
+          if stop>start and stop<(x+1)*16 then finish(start,stop,run.top);start=stop end
+        end
+        finish(start,(x+1)*16,run.top)
+        if x~=7 then hQuad(opaque,x,40,x+1,41,.75,underRect(x%2==0 and 8 or 17),UP) end
+      end
+    end)()
+  end
+
+
   local units = {}
+  -- Route 11. The shoreline and cave use mixed tiles. Keep identity, collision,
+  -- water, and the door event on their original cells. Only split visual owners.
+  ;(function()
+    if input.mapId~="FR_ROUTE_11" or input.pair~="general__rom_082d4b24"
+      or W~=72 or H~=20 or isBorder or indoor or cave or not deps.NativeFoliage
+      or type(atlas.texels)~="function" then return end
+    local rows={{662,661,661,660},{104,115,113,113,117,106},{112,115,113,113,117,114},
+      {112,123,124,124,125,114},{120,121,169,121,121,122}}
+    for j,row in ipairs(rows)do
+      for i,mid in ipairs(row)do
+        local c=at((j==1 and 4 or 3)+i,2+j)
+        if not c or c.mid~=mid or c.hgt~=.75 then return end
+      end
+    end
+    if at(4,3).mid~=36 or at(9,3).mid~=37 then return end
+    if at(6,7).beh~=96 or not at(6,7).walkable then return end
+    for x=0,11 do
+      if at(x,13).mid~=266+x%2 or at(x,14).mid~=250+x%2 or not at(x,13).isWater
+        or at(x,15).mid~=(x==11 and 23 or 20+x%2) or at(x,14).hgt~=.75 then return end
+    end
+    for x=4,9 do if at(x,2).mid~=28+x%2 then return end end
+    local pins={[104]={753567341},[106]={833607307},[112]={333086199},[113]={2126290631},[114]={851919394},[115]={2124609360},[117]={514669045},[120]={486993776},[121]={398263304},[122]={1164690789},[123]={1466437253},[124]={243539148},[125]={1674076768},[169]={805034314},[20]={549494217,1810361565},[21]={123714071,1995770159},[23]={14514604},[250]={953058755,1597751385},[251]={948492271,1366119636},[266]={1422762354,957181182},[267]={1422762354,1885647609},[28]={784107794},[29]={1562787742},[36]={1005198363},[37]={1638145989},[660]={1005198363,1093567986},[661]={1638145989,440461325},[662]={1638145989,284208344}}
+    for mid,expected in pairs(pins)do
+      for i,value in ipairs(expected)do
+        local a=atlas.texels(mid,i==1 and "under" or "over")
+        if not a or #a~=256 then return end
+        local n=0
+        for j=1,256 do n=(n*257+a[j]+1)%2147483647 end
+        if n~=value then return end
+      end
+    end
+    local staged={}
+    local function pair(x,z)
+      local cells={at(x,z),at(x+1,z),at(x,z+1),at(x+1,z+1)}
+      local u={x=x,y=z,w=2,cells=cells}
+      staged[#staged+1]=u
+    end
+    for x=0,10,2 do pair(x,14) end
+    for x=4,8,2 do pair(x,2) end
+    for _,u in ipairs(staged)do
+      for _,c in ipairs(u.cells)do
+        c.unit=u;c.isTreeArt=true;c.bush=nil;c.blobTree=nil;c.suppressDecal=true
+      end
+      units[#units+1]=u
+    end
+    for x=0,11 do
+      at(x,13).suppressDecal=true
+    end
+    for z=2,7 do for x=4,9 do
+      local c=at(x,z)
+      c.rock=nil;c.bush=nil;c.blobTree=nil;c.suppressDecal=true
+      c.caveApproach=true
+    end end
+    grid.route11Mouth=true
+  end)()
+  -- Shared outdoor ownership. A mid alone cannot identify the art on a
+  -- different tileset. Check both layers lazily, once per used metatile.
+  ;(function()
+    if indoor or cave or isBorder or not input.pair or not (input.pair:match("^general__") or input.pair:match("_outdoor$"))
+        or not deps.NativeFoliage or type(atlas.texels)~="function" then return end
+    local pins={[104]={753567341,0},[105]={1809268877,0},[106]={833607307,0},[107]={661841081,0},[108]={105710359,0},[109]={744246075,0},[112]={333086199,0},[113]={2126290631,0},[114]={851919394,0},[115]={2124609360,0},[117]={514669045,0},[120]={486993776,0},[121]={398263304,0},[122]={1164690789,0},[123]={1466437253,0},[124]={243539148,0},[125]={1674076768,0},[169]={805034314,0},[20]={549494217,1810361565},[21]={123714071,1995770159},[22]={1745099135,0},[23]={14514604,0},[250]={953058755,1597751385},[251]={948492271,1366119636},[266]={1422762354,957181182},[267]={1422762354,1885647609},[36]={1005198363,0},[37]={1638145989,0},[38]={1556113943,0},[39]={184800771,0}}
+    local known={}
+    local function owns(m)
+      if known[m]~=nil then return known[m] end
+      local p=pins[m]
+      if not p then return false end
+      known[m]=false
+      for i=1,2 do
+        local a=atlas.texels(m,i==1 and "under" or "over")
+        if not a and p[i]==0 then break end
+        if not a or #a~=256 then return false end
+        local n=0
+        for j=1,256 do n=(n*257+a[j]+1)%2147483647 end
+        if n~=p[i] then return false end
+      end
+      known[m]=true
+      return true
+    end
+    grid.wideStats={pairs=0,terraces=0,doors=0}
+    local function shore(x,z)
+      local a,b,c,d,e,f=at(x,z),at(x+1,z),at(x,z+1),at(x+1,z+1),at(x,z+2),at(x+1,z+2)
+      if not (a and b and c and d and e and f and a.isWater and b.isWater and b.mid==267
+        and c.mid==250 and d.mid==251 and (e.mid==20 or e.mid==22 or e.mid==36 or e.mid==38)
+        and (f.mid==21 or f.mid==23 or f.mid==37 or f.mid==39)) then return end
+      for _,v in ipairs{a,b,c,d,e,f} do if v.unit or not owns(v.mid) then return end end
+      local u={x=x,y=z+1,w=2,cells={c,d,e,f}}
+      for _,v in ipairs(u.cells) do
+        if v.walkable or v.hgt~=c.hgt or c.hgt<=a.hgt then return end
+      end
+      for _,v in ipairs(u.cells) do
+        v.unit=u;v.isTreeArt=true;v.bush=nil;v.blobTree=nil;v.suppressDecal=true;v.shoreCrown=true
+      end
+      units[#units+1]=u
+      a.suppressDecal=true;b.suppressDecal=true
+      grid.wideStats.pairs=grid.wideStats.pairs+1
+    end
+    -- Closed double rim. Derive both widths and the door from the actual
+    -- outline. A continuous range or interrupted stack stays with its owner.
+    local function closed(l,n)
+      local function mid(x,z)
+        local v=at(x,z)
+        if v and v.hgt==.75 and not v.hasOver and not v.unit and owns(v.mid) then return v.mid end
+      end
+      local r=l+1
+      while r<W and mid(r,n)==105 do r=r+1 end
+      if r-l<5 or mid(r,n)~=106 then return end
+      local s=n+2
+      while s<H and mid(l,s)==112 do s=s+1 end
+      if s-n<5 or mid(l,s)~=120 then return end
+      local door
+      for z=n,s do for x=l,r do
+        local m=mid(x,z)
+        if not m then return end
+        local v=at(x,z)
+        if z==s and x>l and x<r and m==169 and v.beh==96 and v.walkable and not door then
+          door=x
+        else
+          if v.walkable then return end
+          local a,b,c
+          if z==n then a,b,c=104,105,106
+          elseif z==s then a,b,c=120,121,122
+          else
+            if x==l or x==r then
+              if m~=(x==l and 112 or 114) then return end
+            else
+              if z==n+1 then a,b,c=107,108,109
+              elseif z==s-1 then a,b,c=123,124,125
+              else a,b,c=115,113,117 end
+            end
+          end
+          local inset=(z==n or z==s) and 0 or 1
+          if a and m~=(x==l+inset and a or x==r-inset and c or b) then return end
+        end
+      end end
+      if not door then return end
+      for z=n,s do for x=l,r do
+        local v=at(x,z)
+        v.rock=nil;v.bush=nil;v.blobTree=nil;v.suppressDecal=true;v.caveApproach=true
+      end end
+      grid.doubleRims=grid.doubleRims or {}
+      table.insert(grid.doubleRims,{l=l,r=r+1,n=n,s=s+1,door=door})
+      grid.wideStats.doors=grid.wideStats.doors+1
+    end
+    -- An embedded arch belongs to the same bank as its two flanking
+    -- panels. Admit it to the depth flood without touching the warp trigger.
+    local function arch(v,x,z)
+      if v.caveApproach or v.rock or not v.walkable or v.beh~=96 or v.hasOver or not owns(169)
+        or input.mapId=="FR_CERULEAN_CITY" or input.mapId=="FR_ROUTE_4" then return end
+      local l,r,n,s=at(x-1,z),at(x+1,z),at(x,z-1),at(x,z+1)
+      if not(l and r and n and s and l.rock and r.rock and n.rock and
+          (l.mid==121 or l.mid==178) and r.mid==121 and (n.mid==124 or n.mid==123)
+          and l.hgt==v.hgt and r.hgt==v.hgt and v.hgt==s.hgt and s.walkable) then return end
+      local spans={}
+      local art=atlas.texels(169,"under")
+      for row=0,15 do
+        local lo,hi
+        for col=0,15 do
+          local ink=art[row*16+col+1]
+          if (row<14 and ink==0x21313a) or (row>=14 and (ink==0x5a5a73 or ink==0x7b7b84)) then
+            if hi and hi~=col then break end
+            lo,hi=lo or col,col+1
+          end
+        end
+        if not lo or lo==0 or hi==16 then return end
+        spans[row+1]={lo/16,hi/16}
+      end
+      v.rock=true;rockCount=rockCount+1
+      v.outdoorArch=spans
+      grid.wideStats.arches=(grid.wideStats.arches or 0)+1
+    end
+    if not grid.route11Mouth then
+      for z=0,H-3 do
+        if z%8==0 then deps.yieldSafe() end
+        local row=grid[z]
+        for x=0,W-2 do
+          local v=row[x]
+          if v then
+            if v.mid==266 then shore(x,z)
+            elseif v.mid==169 and x>0 and z>0 then arch(v,x,z)
+            elseif v.mid==104 and z+5<H and x+5<W then closed(x,z) end
+          end
+        end
+      end
+    end
+  end)()
+
+
   -- r10: 3-wide forest trees (MB.FOREST3_PAIRS): an upper row (columns
   -- 1-2-3) over a lower row (1-2-3) is one unit, w=3 h=2, paired top-down
   if forest3 then
@@ -14902,7 +15621,101 @@ local fuchsia831Art={[1]={[1]=7589541,[2]=7589541,[3]=7589541,[4]=7589541,[5]=75
       end
     end
   end
+      grid.drawSharedTerrace=function(r,x,z,cap)
+        local rock=underRect(121)
+        local bin={}
+        grid.terraceSupport[z*W+x+1]=bin
+        local function emit(a,b,c,uv,side)
+          local dx,dy,dz=b[1]-a[1],b[2]-a[2],b[3]-a[3]
+          local ex,ey,ez=c[1]-a[1],c[2]-a[2],c[3]-a[3]
+          local nx,ny,nz=dy*ez-dz*ey,dz*ex-dx*ez,dx*ey-dy*ex
+          local length=math.sqrt(nx*nx+ny*ny+nz*nz)
+          if length<1e-10 then return end
+          if side and nx*side<0 then b,c=c,b;nx,ny,nz=-nx,-ny,-nz end
+          for _,v in ipairs{a,b,c}do
+            vN(opaque,v[1],v[2],v[3],uv[1]+v[4]*(uv[3]-uv[1]),uv[2]+v[5]*(uv[4]-uv[2]),nx/length,ny/length,nz/length)
+            opaque[#opaque].nativeNorthEdge=true
+            if ny>1e-10 then
+              local n=#bin
+              bin[n+1],bin[n+2],bin[n+3]=v[1],v[3],v[2]
+            end
+          end
+        end
+        local function column(t)
+          local s=r.strip[r.offset+t]
+          local v={}
+          for j=1,5 do
+            -- Opposite wall, native north swatch. Reverse across the face, never down it.
+            local y=s.h[j]
+            v[j]={s.x,y,z+s.width*(j-1)/4,1-t*.25,(s.h[5]-y)/(s.h[5]-s.h[1])}
+          end
+          v[6]={s.x,s.h[5],z+s.width,t*.25,s.width}
+          v[7]={s.x,s.h[5],z+1,t*.25,1}
+          return v
+        end
+        if r.turn then
+          -- Concave join. Tie the half-width toe to the full-width side rock
+          -- with a quarter ellipse, without a vertical filler or a folded cap.
+          local sign=r.turn
+          local anchor=sign==1 and x or x+1
+          local h=r.strip[sign==1 and #r.strip or 0].h
+          local function point(i,j)
+            local t=i*math.pi/8
+            local dx=j*.25*(i==4 and 1 or math.sin(t))
+            local dz=j*.125*(i==4 and 0 or math.cos(t))
+            return {anchor+sign*dx,h[j+1],z+dz,sign==1 and 1-i*.25 or i*.25,h[5]-h[j+1]}
+          end
+          local function lid(p)return {p[1],h[5],p[3],p[1]-x,p[3]-z}end
+          local function wedge(p,q,t,uv)
+            if sign<0 then q,t=t,q end
+            emit(p,q,t,uv)
+          end
+          local center=lid({anchor+sign,0,z+.5})
+          for i=0,3 do
+            for j=0,3 do
+              local p,q=point(i,j),point(i,j+1)
+              local t,u=point(i+1,j+1),point(i+1,j)
+              if j==0 then p[4]=(q[4]+t[4])*.5 end
+              wedge(p,q,t,rock)
+              if j>0 then wedge(p,t,u,rock)end
+            end
+            wedge(center,lid(point(i+1,4)),lid(point(i,4)),cap)
+          end
+          local sw,se={x,h[5],z+1,0,1},{x+1,h[5],z+1,1,1}
+          local nw,ne={x,h[5],z+.5,0,.5},{x+1,h[5],z+.5,1,.5}
+          emit(nw,sw,se,cap);emit(nw,se,ne,cap)
+          return
+        end
+        local a=column(0)
+        local i=0
+        while i<4 do
+          -- Collapse repeated planar columns without spanning a texture boundary.
+          local k=i+1
+          while k<4 do
+            local p,q,t=r.strip[r.offset+i],r.strip[r.offset+k],r.strip[r.offset+k+1]
+            local flat=p.width==q.width and p.width==t.width
+            for j=1,5 do if p.h[j]~=q.h[j] or p.h[j]~=t.h[j] then flat=false;break end end
+            if not flat then break end
+            k=k+1
+          end
+          local b=column(k)
+          for j=1,4 do
+            emit(a[j],a[j+1],b[j+1],rock);emit(a[j],b[j+1],b[j],rock)
+          end
+          emit(a[6],a[7],b[7],cap);emit(a[6],b[7],b[6],cap)
+          if a[1][2]>r.foot or b[1][2]>r.foot then
+            local p,q=a[1],b[1]
+            local function foot(v,y)return {v[1],y,z,v[4],1-math.max(0,y-r.foot)}end
+            emit(foot(p,r.foot),foot(p,p[2]),foot(q,q[2]),rock)
+            emit(foot(p,r.foot),foot(q,q[2]),foot(q,r.foot),rock)
+          end
+          a=b;i=k
+        end
+
+      end
+
       grid.drawNativeNorthEdge=function(cell,x0,z0,x1,z1,guv)
+        if cell.nativeElevationNorthEdge.strip then return grid.drawSharedTerrace(cell.nativeElevationNorthEdge,x0,z0,guv)end
         local mark=#opaque;local r=cell.nativeElevationNorthEdge;local h=r[4];local width=r[3];local uv=underRect(121)
         local arc={0};for i=1,4 do arc[i+1]=arc[i]+math.sqrt((width/4)^2+(h[i+1]-h[i])^2)end
         local function V(t)return uv[2]+t*(uv[4]-uv[2])end
@@ -15146,6 +15959,251 @@ local fuchsia831Art={[1]={[1]=7589541,[2]=7589541,[3]=7589541,[4]=7589541,[5]=75
   -- Pass 3: per-cell geometry.
   -- ---------------------------------------------------------------
   local EPS = 1e-4
+  -- Only the League route uses these roof columns. The 3-tile passage
+  -- is road or animated water all the way through. Keep its UNDER layer.
+  if input.mapId=='FR_ROUTE_23' and not isBorder and W==24 and H==160 and input.pair=='general__rom_082d4b84' then
+    (function()
+      local hash=0
+      for z=0,H-1 do for x=0,W-1 do hash=(hash*257+input.cellAt(x,z).mid+1)%2147483647 end end
+      if hash~=849448143 then return end
+      for m,pin in pairs({[644]=1423661681,[645]=1852063174,[646]=610570941,[652]=1369982430,[653]=1990622163,[654]=1207246491,[660]=1903454378,[661]=259447613,[663]=1996832962,[664]=2024720887,[665]=167128730,[666]=610570941,[674]=1423661681,[677]=1852063174,[678]=610570941,[680]=33353480,[681]=204304831,[682]=301928814,[683]=501236179,[684]=1963039242,[685]=2127157876,[686]=1423661681,[687]=1423661681,[688]=664176546,[689]=1112302163,[690]=1103003387,[691]=857730919,[692]=510866758,[693]=1909359991,[696]=1493666540,[697]=1478426804,[698]=535829170,[699]=631552708,[700]=2055088424,[701]=204304831,[702]=301928814,[703]=501236179,[704]=1423661681,[705]=1852063174,[706]=610570941,[707]=1423661681,[800]=1423661681,[801]=1423661681,[805]=1112302163,[806]=1103003387,[807]=857730919,[808]=33353480,[809]=204304831,[810]=301928814,[811]=501236179,[812]=1963039242,[813]=1478426804,[814]=535829170,[815]=631552708})do
+        local a=atlas.texels(m,'over')
+        if not a or #a~=256 then return end
+        local h=0;for i=1,256 do h=(h*257+a[i]+1)%2147483647 end
+        if h~=pin then return end
+      end
+      local posts,restore={},{}
+      local runs={{2, 5, 16}, {2, 45, 52}, {2, 55, 83}, {2, 90, 103}, {2, 108, 112}, {2, 118, 123}, {2, 135, 140}, {3, 5, 16}, {3, 45, 52}, {3, 55, 83}, {3, 90, 103}, {3, 108, 112}, {3, 118, 123}, {3, 135, 140}, {4, 5, 16}, {4, 45, 52}, {4, 55, 83}, {4, 90, 103}, {4, 108, 112}, {4, 118, 123}, {4, 136, 140}, {5, 5, 16}, {5, 45, 52}, {5, 55, 83}, {5, 90, 94}, {5, 108, 112}, {5, 118, 123}, {5, 127, 131}, {5, 136, 140}, {6, 47, 52}, {6, 55, 83}, {6, 90, 94}, {6, 108, 112}, {6, 118, 123}, {6, 127, 131}, {6, 145, 149}, {7, 47, 52}, {7, 55, 83}, {7, 108, 112}, {7, 118, 123}, {7, 127, 131}, {7, 145, 149}, {8, 47, 52}, {8, 55, 61}, {8, 108, 112}, {8, 118, 123}, {8, 127, 131}, {8, 145, 149}, {9, 55, 61}, {9, 108, 112}, {9, 118, 123}, {9, 136, 140}, {9, 145, 149}, {10, 55, 61}, {10, 90, 94}, {10, 108, 112}, {10, 118, 123}, {10, 136, 140}, {10, 145, 149}, {11, 55, 61}, {11, 90, 94}, {11, 108, 112}, {11, 118, 123}, {11, 136, 140}, {11, 145, 149}, {12, 90, 94}, {12, 108, 112}, {12, 127, 131}, {12, 136, 140}, {12, 145, 149}, {13, 90, 94}, {13, 127, 131}, {13, 136, 140}, {14, 90, 94}, {14, 127, 131}, {14, 136, 140}, {15, 52, 61}, {15, 90, 94}, {15, 118, 123}, {15, 127, 131}, {15, 136, 140}, {16, 52, 61}, {16, 79, 83}, {16, 90, 94}, {16, 108, 112}, {16, 118, 123}, {16, 127, 131}, {16, 136, 140}, {16, 145, 149}, {17, 52, 61}, {17, 79, 83}, {17, 90, 94}, {17, 108, 112}, {17, 118, 123}, {17, 127, 131}, {17, 136, 140}, {17, 145, 149}, {18, 5, 16}, {18, 52, 61}, {18, 79, 83}, {18, 90, 94}, {18, 108, 112}, {18, 118, 123}, {18, 127, 131}, {18, 136, 140}, {18, 145, 149}, {19, 5, 16}, {19, 52, 73}, {19, 79, 83}, {19, 90, 112}, {19, 118, 123}, {19, 127, 131}, {19, 136, 140}, {19, 145, 149}, {20, 5, 16}, {20, 52, 73}, {20, 79, 83}, {20, 90, 112}, {20, 118, 123}, {20, 127, 131}, {20, 136, 140}, {21, 5, 16}, {21, 52, 73}, {21, 79, 83}, {21, 90, 112}, {21, 118, 123}, {21, 127, 131}, {21, 136, 140}}
+      local sites={{11,55},{6,89},{12,107},{11,118},{5,135},{12,144}}
+      local function claim(c)
+        c.suppressDecal=true
+        if c.rock then restore[c]=true end
+      end
+      for _,r in ipairs(runs)do
+        local x,z,last=unpack(r)
+        if at(x,z).mid<704 then claim(at(x,z-1)) end
+        for j=z,last-1 do
+          local c=at(x,j);claim(c);posts[c]=r
+        end
+        local s=at(x,last)
+        if at(x,last-1).mid==663 and (s.mid==671 or s.mid==751 or s.mid==804)then
+          claim(s);r.statue=s.mid
+        end
+      end
+      for _,r in ipairs(sites)do
+        for i=1,3 do for j=0,2 do claim(at(r[1]+i,r[2]+j))end end
+      end
+      grid.leagueStones=restore
+      grid.leagueOwns=function(b)
+        local hit=0
+        for _,c in ipairs(b.cells or {})do if posts[c]then hit=hit+1 end end
+        return hit>=4 and hit>=#b.cells-2
+      end
+      grid.routeCanopies=function()
+        for c in pairs(restore)do c.rock=false end
+        local hi=3.75
+        local function side(d,x,z,za,base,stone)
+          faceQuad(opaque,d,x,x+1,z,za,base,1.75,stone and underRect(672) or subRect(underRect(668),.15,0,.85,1))
+          faceQuad(cutoutOver,d,x,x+1,z,za,1.75,2.75,stone and overRect(664) or subRect(overRect(660),.15,0,.85,1))
+          faceQuad(cutoutOver,d,x,x+1,z,za,2.75,hi,overRect(653))
+        end
+        for i,r in ipairs(runs)do
+          local x,n,t=unpack(r)
+          local base=at(x,n).hgt
+          local foot=at(x,t-1).mid
+          local pier=foot==668 or foot==663
+          local m=pier and 652 or foot==673 and 654 or 653
+          local f=at(x,t-2).mid
+          if at(x,n-1).isWater or at(x,t).isWater then base=.48 end
+          for j=n,t-1 do
+            hQuad(cutoutOver,x,j,x+1,j+1,hi,overRect(m),UP)
+            if not posts[at(x-1,j)] then side('left',x,j,j+1,base,false)end
+            if not posts[at(x+1,j)] then side('right',x,j,j+1,base,false)end
+          end
+          side('up',x,n,n+1,base,not pier)
+          faceQuad(cutoutOver,'down',x,x+1,t-1,t,2.75,hi,overRect(m))
+          faceQuad(cutoutOver,'down',x,x+1,t-1,t,1.75,2.75,overRect(f))
+          faceQuad(opaque,'down',x,x+1,t-1,t,base,1.75,underRect(foot==663 and 668 or foot))
+          if r.statue then
+            local l,b=x+.06,x+.94
+            hQuad(opaque,x,t,x+1,t+1,.75,underRect(650),UP)
+            for _,d in ipairs{'down','left','right','up'}do
+              faceQuad(opaque,d,l,b,t+.06,t+.94,.75,1.64,subRect(underRect(r.statue),.05,0,.95,1))
+              faceQuad(cutoutOver,d,l+.04,b-.04,t+.10,t+.90,1.64,2.5,d=='down' and subRect(overRect(663),.08,.02,.92,1) or subRect(overRect(663),.77,.53,.89,.89))
+            end
+            hQuad(opaque,l,t+.06,b,t+.94,1.64,subRect(underRect(671),.25,.1,.75,.2),UP)
+            hQuad(cutoutOver,l+.04,t+.1,b-.04,t+.9,2.5,subRect(overRect(663),.30,.51,.84,.61),UP)
+          end
+          if i%12==0 then Y()end
+        end
+        for _,r in ipairs(sites)do
+          local cx,z=r[1]+2.5,r[2]
+          local rear,front=z+1.5,z+3
+          grid.leagueLintel(cx,rear,hi,682)
+          grid.leagueLintel(cx,front,hi,682,698)
+          for _,dx in ipairs{-.53,.53}do
+            local l=cx+dx-.08
+            local u=subRect(overRect(652),.25,.21,.75,.56)
+            for _,d in ipairs{'left','right'}do
+              faceQuad(cutoutOver,d,l,l+.16,rear+.195,front-.195,hi-.36,hi-.15,u)
+            end
+            hQuad(cutoutOver,l,rear+.195,l+.16,front-.195,hi-.15,u,UP)
+            hQuad(cutoutOver,l,rear+.195,l+.16,front-.195,hi-.36,u,{0,-1,0})
+          end
+        end
+      end
+    end)()
+  end
+  -- The League plaza uses the lobby's dragon sculpture with the exterior
+  -- stone palette. All ownership is restricted to the two measured maps.
+  if not isBorder and input.pair=='general__rom_082d4b84' and W==24 and
+     ((input.mapId=='FR_INDIGO_PLATEAU_EXTERIOR' and H==20)or(input.mapId=='FR_ROUTE_23' and H==160))then
+    (function()
+      local plaza=H==20
+      if plaza and not nativeIndigoAdmission(input,atlas) then return end
+      local pins=plaza and {[671]={103728442,0},[751]={103728442,0},[711]={543741825,0},[694]={944455368,688500388},[755]={720622452,768813260},[763]={833040097,1988929485},[771]={184802322,0},[775]={514260344,688500388},[785]={833040097,0},[1]={1434072668,0},[124]={243539148,0},[113]={2126290631,0},[715]={800117165,0},[716]={2095859952,0},[725]={811226729,1522165915},[726]={331819407,1052130623},[727]={331819407,192176802},[723]={811226729,0},[724]={331819407,0},[717]={800117165,1538602612},[718]={2095859952,1402707006},[719]={2095859952,910953448}} or {[710]={2114563223,0},[650]={1558804242,0},[728]={944455368,1635059738},[731]={727521363,0},[732]={216570753,0},[723]={811226729,0},[724]={331819407,0},[736]={76830598,0},[796]={76830598,0},[121]={398263304,0},[744]={814944748,0},[745]={854005795,0},[746]={986011580,0},[747]={1812330123,0},[641]={1353729204,0},[643]={1708181288,0},[649]={1341287737,0},[651]={1452681149,0},[180]={243539148,957181182},[181]={243539148,1885647609},[113]={2126290631,0},[1]={1434072668,0},[694]={944455368,688500388}}
+      for m,p in pairs(pins) do
+        for i,layer in ipairs{'under','over'}do
+          local t=atlas.texels(m,layer)
+          local h=0
+          if t then for k=1,256 do h=(h*257+t[k]+1)%2147483647 end end
+          if h~=p[i] then return end
+        end
+      end
+      local sites=plaza and {{7,7,711},{8,7,671},{14,7,751},{15,7,711},{6,8,711},{16,8,711},{6,9,711},{16,9,711},{6,10,711},{8,10,671},{14,10,751},{16,10,711},{6,11,711},{16,11,711},{7,12,711},{15,12,711},{8,13,671},{14,13,751}} or {{6,2,744},{8,2,710},{17,2,745},{6,3,746},{8,3,710},{9,3,710},{12,3,710},{14,3,710},{17,3,747},{7,4,710},{9,4,710},{12,4,710},{14,4,710},{16,4,710},{17,4,747},{6,5,746},{10,5,710},{13,5,710},{16,5,710},{17,5,747},{6,6,710},{10,6,710},{13,6,710},{17,6,710},{8,7,710},{10,7,710},{12,7,710},{8,8,710},{10,8,710},{12,8,710},{16,8,710},{6,9,710},{9,9,710},{11,9,710},{13,9,710},{16,9,710},{6,10,710},{9,10,710},{11,10,710},{13,10,710},{16,10,710},{7,11,710},{10,11,710},{13,11,710},{6,12,710},{7,12,710},{8,12,710},{10,12,710},{13,12,710},{15,12,710},{6,13,710},{8,13,710},{10,13,710},{13,13,710},{15,13,710},{6,14,710},{8,14,710},{10,14,710},{13,14,710},{15,14,710},{17,14,710},{6,15,710},{8,15,710},{15,15,710},{17,15,710}}
+      for _,p in ipairs(sites) do
+        local c=at(p[1],p[2])
+        if not c or c.mid~=p[3] or c.hgt~=.75 then return end
+      end
+      local flights=plaza and {{725,726,727},{715,716,716},{723,724,724},{717,718,719},{725,726,727},{715,716,716}} or {{723,724,724},{731,732,732}}
+      for i,row in ipairs(flights)do for j,m in ipairs(row)do
+        if at(j+9,(plaza and 13 or -1)+i).mid~=m then return end
+      end end
+      if not plaza then
+        -- The two rows of green tips are the projected crowns belonging to
+        -- the six complete General trees immediately below the escarpment.
+        for _,x in ipairs{0,2,4,18,20,22}do
+          if at(x,1).mid~=180 or at(x+1,1).mid~=181 or at(x,2).mid~=28 and at(x,2).mid~=30 then return end
+        end
+        for _,x in ipairs{0,2,4,18,20,22}do
+          for i=x,x+1 do
+            local c=at(i,1)
+            c.suppressDecal=true;c.nativeMixedTipOwned=true
+          end
+        end
+      end
+      grid.leagueFlights=true
+      grid.plazaPieces={}
+      grid.leagueStones=grid.leagueStones or {}
+      for _,p in ipairs(sites)do
+        local c=at(p[1],p[2]);grid.plazaPieces[c]=true
+        if c.rock then grid.leagueStones[c]=true end
+        if c.mid==671 or c.mid==751 then at(c.x,c.y-1).suppressDecal=true end
+      end
+      local function tint(m,x,y,layer)
+        local r=layer and overRect(m) or underRect(m)
+        return subRect(r,(x+.4)/16,(y+.4)/16,(x+.6)/16,(y+.6)/16)
+      end
+      -- The bright top, highlight, gray bevel and dark footing are separate
+      -- courses. Ground pixels outside the round native silhouette stay down.
+      local function stone(x,z,m)
+        local ring={{0,.427},{.225,.38},{.375,.235},{.426,0},{.375,-.235},{.225,-.38},{0,-.427},{-.225,-.38},{-.375,-.235},{-.426,0},{-.375,.235},{-.225,.38}}
+        local levels={{0,.82,14},{.08,.97,13},{.215,1,11},{.36,.91,10},{.438,.767,9},{.468,.676,8},{.546,.53,6}}
+        local function tri(a,b,c,t,nx,ny,nz)
+          for _,v in ipairs{a,b,c}do vN(opaque,v[1],v[2],v[3],t[1],t[2],nx,ny,nz)end
+        end
+        for i,a in ipairs(ring)do
+          local b=ring[i%#ring+1]
+          local function pt(v,s)return{x+v[1]*s[2],.75+s[1],z+v[2]*s[2]}end
+          for j=1,#levels-1 do
+            local s,t=levels[j],levels[j+1]
+            local p,q,r,u=pt(a,s),pt(b,s),pt(b,t),pt(a,t)
+            local dx,dz=q[1]-p[1],q[3]-p[3]
+            local nx,ny,nz=-dz*(u[2]-p[2]),dz*(u[1]-p[1])-dx*(u[3]-p[3]),dx*(u[2]-p[2])
+            local f=1/math.sqrt(nx*nx+ny*ny+nz*nz)
+            local lit=i==1 or i>=8
+            local shade=({14,13,11,11,10,8})[j]
+            local col=tint(m,8,lit and s[3] or shade)
+            tri(p,q,r,col,nx*f,ny*f,nz*f);tri(p,r,u,col,nx*f,ny*f,nz*f)
+          end
+          tri(pt(a,levels[7]),pt(b,levels[7]),{x-.035,1.334,z-.05},tint(m,8,(i>=3 and i<7) and 6 or 4),0,1,0)
+        end
+      end
+      grid.plazaGround=function()
+        for _,p in ipairs(sites)do
+          local x,z,m=unpack(p)
+          local c=at(x,z)
+          if c.rock then c.rock=false end
+          if m==710 or m==711 or (m>=744 and m<=747) then
+            if not c.blocksForBlob or not compOf(c) or compOf(c).kind~='block' then
+              local floor=({[744]=641,[745]=643,[746]=649,[747]=651})[m]
+              hQuad(opaque,x,z,x+1,z+1,.75,underRect(floor or (plaza and 1 or 650)),UP)
+            end
+            stone(x+.5,z+.5,m)
+          elseif z==13 then hQuad(opaque,x,z,x+1,z+1,.75,underRect(1),UP)end
+        end
+      end
+      local function sculptures()
+        local faces=deps.require("mesh/interiors/IndigoStatues")(nil,nil,nil,nil,nil,nil,true)
+        local palette={}
+        local source=atlas.texels(694,"over")
+        for i,v in ipairs(source)do if v>=0 then palette[v]=tint(694,(i-1)%16,math.floor((i-1)/16),true) end end
+        palette[0x7b7b7b]=palette[0x7b7b84];palette[0xdee6e6]=palette[0xd6d6de]
+        -- Identical face order, scale and winding to the approved sculpture.
+        local function emit(f,x,y,z,r,list,scale,deep)
+          local axis,sign,k,a,b,w,h=unpack(f)
+          local nx,ny,nz=axis==1 and sign or 0,axis==2 and sign or 0,axis==3 and sign or 0
+          local function v(i,j)
+            local u=axis==1 and k or i
+            local t=axis==2 and k or (axis==1 and i or j)
+            local s=axis==3 and k or j
+            vN(list,x+u*scale,y+t*scale,z+s*deep,r[1],r[2],nx,ny,nz)
+          end
+          if sign==(axis==2 and -1 or 1)then
+            v(a,b);v(a+w,b);v(a+w,b+h);v(a,b);v(a+w,b+h);v(a,b+h)
+          else
+            v(a,b);v(a+w,b+h);v(a+w,b);v(a,b);v(a,b+h);v(a+w,b+h)
+          end
+        end
+        if not plaza then
+          -- The smaller engraved end posts occupy 728/736 and 728/796.
+          -- Use the same sculpt, scaled to the narrower green plinth.
+          for _,x in ipairs{9,13}do
+            for i,f in ipairs(faces)do
+              emit(f,x+.5,1.44,1.69,palette[f[8]],cutoutOver,.75/32,.75/32)
+              if i%512==0 then Y()end
+            end
+          end
+          return
+        end
+        for _,x in ipairs{8,14}do for _,z in ipairs{7,10,13}do
+          local m=at(x,z).mid
+          local l,r=x+1/64,x+63/64
+          local back,front=z+1/64,z+63/64
+          local rect=underRect(m)
+          faceQuad(opaque,'down',l,r,back,front,.75,1.5,subRect(rect,0,.25,1,1))
+          for _,d in ipairs{'left','right','up'}do
+            faceQuad(opaque,d,l,r,back,front,.75,1.5,subRect(rect,.185,.25,.21,1))
+          end
+          hQuad(opaque,l,back,r,front,1.5,tint(m,8,2),UP)
+          for i,f in ipairs(faces)do
+            emit(f,x+.5,1.5,z+.5,palette[f[8]],cutoutOver,1/32,1/32)
+            if i%512==0 then Y()end
+          end
+        end end
+        local boughs={{1,-1,0,6,-1,1,2,755,1,7,13},{1,-1,0,7,-2,1,4,763,1,1,6},{1,-1,0,8,-2,1,4,755,1,7,13},{1,-1,0,9,-2,2,4,763,1,1,6},{1,-1,0,12,-2,2,4,763,1,1,6},{1,-1,0,15,-2,2,4,763,1,1,6},{1,-1,0,17,-2,2,4,755,1,7,13},{1,-1,0,20,-2,1,4,755,1,7,13},{1,-1,1,6,-2,1,1,763,1,1,6},{1,-1,1,6,1,1,1,763,1,1,6},{1,-1,1,7,-3,1,1,755,1,7,13},{1,-1,1,7,2,1,1,755,1,7,13},{1,-1,1,8,-3,1,1,763,1,1,6},{1,-1,1,8,2,1,1,763,1,1,6},{1,-1,1,9,-3,2,1,755,1,7,13},{1,-1,1,9,2,2,1,755,1,7,13},{1,-1,1,11,-3,1,6,763,1,1,6},{1,-1,1,12,-3,1,1,755,1,7,14},{1,-1,1,12,2,1,1,755,1,7,14},{1,-1,1,13,-3,1,1,755,1,7,13},{1,-1,1,13,2,1,1,755,1,7,13},{1,-1,1,14,-3,1,6,763,1,1,6},{1,-1,1,15,-3,2,1,755,1,7,13},{1,-1,1,15,2,2,1,755,1,7,13},{1,-1,1,17,-3,1,1,755,1,7,14},{1,-1,1,17,2,1,1,755,1,7,14},{1,-1,1,18,-3,1,1,755,1,7,15},{1,-1,1,18,2,1,1,755,1,7,15},{1,-1,1,19,-3,1,6,755,1,7,13},{1,-1,1,20,-3,1,1,755,1,7,15},{1,-1,1,20,2,1,1,755,1,7,15},{1,-1,1,21,-2,1,4,755,1,7,13},{1,-1,1,22,-2,1,4,763,1,1,6},{1,-1,1,23,-3,1,6,755,1,7,13},{1,-1,2,5,-3,1,6,763,1,1,6},{1,-1,2,6,-3,1,1,755,1,7,13},{1,-1,2,6,2,1,1,755,1,7,13},{1,-1,2,7,-4,2,1,755,1,7,13},{1,-1,2,7,3,2,1,755,1,7,13},{1,-1,2,9,-4,2,1,763,1,1,6},{1,-1,2,9,3,2,1,763,1,1,6},{1,-1,2,11,-4,1,1,755,1,7,13},{1,-1,2,11,3,1,1,755,1,7,13},{1,-1,2,12,-4,2,1,755,1,7,14},{1,-1,2,12,3,2,1,755,1,7,14},{1,-1,2,14,-4,1,1,755,1,7,13},{1,-1,2,14,3,1,1,755,1,7,13},{1,-1,2,15,-4,1,1,755,1,7,14},{1,-1,2,15,3,1,1,755,1,7,14},{1,-1,2,16,-4,1,1,755,1,7,13},{1,-1,2,16,3,1,1,755,1,7,13},{1,-1,2,17,-4,2,1,755,1,7,14},{1,-1,2,17,3,2,1,755,1,7,14},{1,-1,2,19,-4,1,1,755,1,7,13},{1,-1,2,19,3,1,1,755,1,7,13},{1,-1,2,20,-4,1,1,755,1,7,14},{1,-1,2,20,3,1,1,755,1,7,14},{1,-1,2,21,-3,1,1,755,1,7,13},{1,-1,2,21,2,1,1,755,1,7,13},{1,-1,2,22,-3,1,1,755,1,7,14},{1,-1,2,22,2,1,1,755,1,7,14},{1,-1,2,23,-4,2,1,755,1,7,13},{1,-1,2,23,3,2,1,755,1,7,13},{1,-1,2,24,-3,4,6,755,1,7,13},{1,-1,3,9,-5,3,1,763,1,1,6},{1,-1,3,9,4,3,1,763,1,1,6},{1,-1,3,12,-5,1,1,755,1,7,13},{1,-1,3,12,4,1,1,755,1,7,13},{1,-1,3,13,-5,2,1,763,1,1,6},{1,-1,3,13,4,2,1,763,1,1,6},{1,-1,3,17,-5,1,1,755,1,7,13},{1,-1,3,17,4,1,1,755,1,7,13},{1,-1,3,18,-5,2,1,755,1,7,14},{1,-1,3,18,4,2,1,755,1,7,14},{1,-1,3,28,-2,2,4,755,1,7,13},{1,-1,4,5,-4,2,1,755,1,7,13},{1,-1,4,5,3,2,1,755,1,7,13},{1,-1,4,21,-4,1,1,755,1,7,13},{1,-1,4,21,3,1,1,755,1,7,13},{1,-1,4,22,-4,1,1,755,1,7,14},{1,-1,4,22,3,1,1,755,1,7,14},{1,-1,4,25,-4,1,1,755,1,7,13},{1,-1,4,25,3,1,1,755,1,7,13},{1,-1,4,26,-4,1,1,755,1,7,15},{1,-1,4,26,3,1,1,755,1,7,15},{1,-1,4,27,-4,1,1,755,1,7,13},{1,-1,4,27,3,1,1,755,1,7,13},{1,-1,4,28,-3,1,1,755,1,7,14},{1,-1,4,28,2,1,1,755,1,7,14},{1,-1,4,29,-3,1,1,755,1,7,13},{1,-1,4,29,2,1,1,755,1,7,13},{1,-1,5,1,-2,4,4,771,0,5,7},{1,-1,5,7,-5,1,1,755,1,7,13},{1,-1,5,7,4,1,1,755,1,7,13},{1,-1,5,8,-5,1,1,763,1,1,6},{1,-1,5,8,4,1,1,763,1,1,6},{1,-1,5,9,-6,2,1,755,1,7,13},{1,-1,5,9,5,2,1,755,1,7,13},{1,-1,5,11,-6,1,1,755,1,7,14},{1,-1,5,11,5,1,1,755,1,7,14},{1,-1,5,12,-6,2,1,755,1,7,13},{1,-1,5,12,5,2,1,755,1,7,13},{1,-1,5,14,-6,1,1,763,1,1,6},{1,-1,5,14,5,1,1,763,1,1,6},{1,-1,5,15,-5,1,1,755,1,7,13},{1,-1,5,15,4,1,1,755,1,7,13},{1,-1,5,16,-5,1,1,755,1,7,14},{1,-1,5,16,4,1,1,755,1,7,14},{1,-1,5,17,-6,1,1,755,1,7,14},{1,-1,5,17,5,1,1,755,1,7,14},{1,-1,5,18,-6,1,1,755,1,7,13},{1,-1,5,18,5,1,1,755,1,7,13},{1,-1,5,19,-6,1,1,755,1,7,14},{1,-1,5,19,5,1,1,755,1,7,14},{1,-1,5,20,-5,1,1,755,1,7,14},{1,-1,5,20,4,1,1,755,1,7,14},{1,-1,5,23,-5,2,1,755,1,7,14},{1,-1,5,23,4,2,1,755,1,7,14},{1,-1,6,0,-2,1,4,771,0,6,9},{1,-1,6,5,-4,1,2,763,1,1,6},{1,-1,6,5,2,1,2,763,1,1,6},{1,-1,6,30,-2,1,4,755,1,7,13},{1,-1,7,31,-2,1,4,755,1,7,13},{1,-1,11,5,-4,1,2,755,1,7,13},{1,-1,11,5,2,1,2,755,1,7,13},{1,1,5,5,-4,1,2,755,1,7,13},{1,1,5,5,2,1,2,755,1,7,13},{1,1,9,31,-2,1,4,755,1,7,13},{1,1,10,0,-2,1,4,771,0,6,9},{1,1,10,5,-4,1,2,763,1,1,6},{1,1,10,5,2,1,2,763,1,1,6},{1,1,10,30,-2,1,4,755,1,7,13},{1,1,11,1,-2,4,4,771,0,5,7},{1,1,11,7,-5,1,1,755,1,7,13},{1,1,11,7,4,1,1,755,1,7,13},{1,1,11,8,-5,1,1,763,1,1,6},{1,1,11,8,4,1,1,763,1,1,6},{1,1,11,9,-6,2,1,755,1,7,13},{1,1,11,9,5,2,1,755,1,7,13},{1,1,11,11,-6,1,1,755,1,7,14},{1,1,11,11,5,1,1,755,1,7,14},{1,1,11,12,-6,2,1,755,1,7,13},{1,1,11,12,5,2,1,755,1,7,13},{1,1,11,14,-6,1,1,763,1,1,6},{1,1,11,14,5,1,1,763,1,1,6},{1,1,11,15,-5,1,1,755,1,7,13},{1,1,11,15,4,1,1,755,1,7,13},{1,1,11,16,-5,1,1,755,1,7,14},{1,1,11,16,4,1,1,755,1,7,14},{1,1,11,17,-6,1,1,755,1,7,14},{1,1,11,17,5,1,1,755,1,7,14},{1,1,11,18,-6,1,1,755,1,7,13},{1,1,11,18,5,1,1,755,1,7,13},{1,1,11,19,-6,1,1,755,1,7,14},{1,1,11,19,5,1,1,755,1,7,14},{1,1,11,20,-5,1,1,755,1,7,14},{1,1,11,20,4,1,1,755,1,7,14},{1,1,11,23,-5,2,1,755,1,7,14},{1,1,11,23,4,2,1,755,1,7,14},{1,1,12,5,-4,2,1,755,1,7,13},{1,1,12,5,3,2,1,755,1,7,13},{1,1,12,21,-4,1,1,755,1,7,13},{1,1,12,21,3,1,1,755,1,7,13},{1,1,12,22,-4,1,1,755,1,7,14},{1,1,12,22,3,1,1,755,1,7,14},{1,1,12,25,-4,1,1,755,1,7,13},{1,1,12,25,3,1,1,755,1,7,13},{1,1,12,26,-4,1,1,755,1,7,15},{1,1,12,26,3,1,1,755,1,7,15},{1,1,12,27,-4,1,1,755,1,7,13},{1,1,12,27,3,1,1,755,1,7,13},{1,1,12,28,-3,1,1,755,1,7,14},{1,1,12,28,2,1,1,755,1,7,14},{1,1,12,29,-3,1,1,755,1,7,13},{1,1,12,29,2,1,1,755,1,7,13},{1,1,13,9,-5,3,1,763,1,1,6},{1,1,13,9,4,3,1,763,1,1,6},{1,1,13,12,-5,1,1,755,1,7,13},{1,1,13,12,4,1,1,755,1,7,13},{1,1,13,13,-5,2,1,763,1,1,6},{1,1,13,13,4,2,1,763,1,1,6},{1,1,13,17,-5,1,1,755,1,7,13},{1,1,13,17,4,1,1,755,1,7,13},{1,1,13,18,-5,2,1,755,1,7,14},{1,1,13,18,4,2,1,755,1,7,14},{1,1,13,28,-2,2,4,755,1,7,13},{1,1,14,5,-3,1,6,763,1,1,6},{1,1,14,6,-3,1,1,755,1,7,13},{1,1,14,6,2,1,1,755,1,7,13},{1,1,14,7,-4,2,1,755,1,7,13},{1,1,14,7,3,2,1,755,1,7,13},{1,1,14,9,-4,2,1,763,1,1,6},{1,1,14,9,3,2,1,763,1,1,6},{1,1,14,11,-4,1,1,755,1,7,13},{1,1,14,11,3,1,1,755,1,7,13},{1,1,14,12,-4,2,1,755,1,7,14},{1,1,14,12,3,2,1,755,1,7,14},{1,1,14,14,-4,1,1,755,1,7,13},{1,1,14,14,3,1,1,755,1,7,13},{1,1,14,15,-4,1,1,755,1,7,14},{1,1,14,15,3,1,1,755,1,7,14},{1,1,14,16,-4,1,1,755,1,7,13},{1,1,14,16,3,1,1,755,1,7,13},{1,1,14,17,-4,2,1,755,1,7,14},{1,1,14,17,3,2,1,755,1,7,14},{1,1,14,19,-4,1,1,755,1,7,13},{1,1,14,19,3,1,1,755,1,7,13},{1,1,14,20,-4,1,1,755,1,7,14},{1,1,14,20,3,1,1,755,1,7,14},{1,1,14,21,-3,1,1,755,1,7,13},{1,1,14,21,2,1,1,755,1,7,13},{1,1,14,22,-3,1,1,755,1,7,14},{1,1,14,22,2,1,1,755,1,7,14},{1,1,14,23,-4,2,1,755,1,7,13},{1,1,14,23,3,2,1,755,1,7,13},{1,1,14,24,-3,4,6,755,1,7,13},{1,1,15,6,-2,1,1,763,1,1,6},{1,1,15,6,1,1,1,763,1,1,6},{1,1,15,7,-3,1,1,755,1,7,13},{1,1,15,7,2,1,1,755,1,7,13},{1,1,15,8,-3,1,1,763,1,1,6},{1,1,15,8,2,1,1,763,1,1,6},{1,1,15,9,-3,2,1,755,1,7,13},{1,1,15,9,2,2,1,755,1,7,13},{1,1,15,11,-3,1,6,763,1,1,6},{1,1,15,12,-3,1,1,755,1,7,14},{1,1,15,12,2,1,1,755,1,7,14},{1,1,15,13,-3,1,1,755,1,7,13},{1,1,15,13,2,1,1,755,1,7,13},{1,1,15,14,-3,1,6,763,1,1,6},{1,1,15,15,-3,2,1,755,1,7,13},{1,1,15,15,2,2,1,755,1,7,13},{1,1,15,17,-3,1,1,755,1,7,14},{1,1,15,17,2,1,1,755,1,7,14},{1,1,15,18,-3,1,1,755,1,7,15},{1,1,15,18,2,1,1,755,1,7,15},{1,1,15,19,-3,1,6,755,1,7,13},{1,1,15,20,-3,1,1,755,1,7,15},{1,1,15,20,2,1,1,755,1,7,15},{1,1,15,21,-2,1,4,755,1,7,13},{1,1,15,22,-2,1,4,763,1,1,6},{1,1,15,23,-3,1,6,755,1,7,13},{1,1,16,6,-1,1,2,755,1,7,13},{1,1,16,7,-2,1,4,763,1,1,6},{1,1,16,8,-2,1,4,755,1,7,13},{1,1,16,9,-2,2,4,763,1,1,6},{1,1,16,12,-2,2,4,763,1,1,6},{1,1,16,15,-2,2,4,763,1,1,6},{1,1,16,17,-2,2,4,755,1,7,13},{1,1,16,20,-2,1,4,755,1,7,13},{2,-1,0,6,-2,4,4,771,0,6,9},{2,-1,1,5,-2,1,4,771,0,5,7},{2,-1,1,10,-2,1,4,771,0,5,7},{2,-1,5,2,-3,1,6,763,1,1,6},{2,-1,5,3,-3,2,6,755,1,7,13},{2,-1,5,4,-4,1,1,755,1,7,13},{2,-1,5,4,3,1,1,755,1,7,13},{2,-1,5,6,-4,1,2,763,1,1,6},{2,-1,5,6,2,1,2,763,1,1,6},{2,-1,5,7,-4,2,2,755,1,7,13},{2,-1,5,7,2,2,2,755,1,7,13},{2,-1,5,9,-4,1,2,763,1,1,6},{2,-1,5,9,2,1,2,763,1,1,6},{2,-1,5,11,-4,1,8,755,1,7,13},{2,-1,5,12,-3,1,6,755,1,7,13},{2,-1,5,13,-3,1,6,763,1,1,6},{2,-1,6,0,-1,1,2,755,1,7,13},{2,-1,6,1,-2,1,4,763,1,1,6},{2,-1,6,5,-4,1,2,755,1,7,13},{2,-1,6,5,2,1,2,755,1,7,13},{2,-1,6,10,-4,1,2,755,1,7,13},{2,-1,6,10,2,1,2,755,1,7,13},{2,-1,6,14,-2,1,4,763,1,1,6},{2,-1,6,15,-1,1,2,755,1,7,13},{2,-1,7,0,-2,1,1,763,1,1,6},{2,-1,7,0,1,1,1,763,1,1,6},{2,-1,7,1,-3,1,1,755,1,7,13},{2,-1,7,1,2,1,1,755,1,7,13},{2,-1,7,2,-4,2,1,755,1,7,13},{2,-1,7,2,3,2,1,755,1,7,13},{2,-1,7,5,-5,6,1,755,1,7,13},{2,-1,7,5,4,6,1,755,1,7,13},{2,-1,7,12,-4,2,1,755,1,7,13},{2,-1,7,12,3,2,1,755,1,7,13},{2,-1,7,14,-3,1,1,755,1,7,13},{2,-1,7,14,2,1,1,755,1,7,13},{2,-1,7,15,-2,1,1,763,1,1,6},{2,-1,7,15,1,1,1,763,1,1,6},{2,-1,9,3,-5,1,1,763,1,1,6},{2,-1,9,3,4,1,1,763,1,1,6},{2,-1,9,4,-5,1,1,755,1,7,13},{2,-1,9,4,4,1,1,755,1,7,13},{2,-1,9,5,-6,1,1,755,1,7,13},{2,-1,9,5,5,1,1,755,1,7,13},{2,-1,9,6,-6,4,1,763,1,1,6},{2,-1,9,6,5,4,1,763,1,1,6},{2,-1,9,10,-6,1,1,755,1,7,13},{2,-1,9,10,5,1,1,755,1,7,13},{2,-1,9,11,-5,1,1,755,1,7,13},{2,-1,9,11,4,1,1,755,1,7,13},{2,-1,9,12,-5,1,1,763,1,1,6},{2,-1,9,12,4,1,1,763,1,1,6},{2,-1,12,0,-2,1,4,763,1,1,6},{2,-1,12,15,-2,1,4,763,1,1,6},{2,-1,15,0,-2,1,4,763,1,1,6},{2,-1,15,15,-2,1,4,763,1,1,6},{2,-1,17,3,-5,1,1,755,1,7,13},{2,-1,17,3,4,1,1,755,1,7,13},{2,-1,17,4,-5,1,1,755,1,7,14},{2,-1,17,4,4,1,1,755,1,7,14},{2,-1,17,5,-6,6,1,755,1,7,14},{2,-1,17,5,5,6,1,755,1,7,14},{2,-1,17,11,-5,1,1,755,1,7,14},{2,-1,17,11,4,1,1,755,1,7,14},{2,-1,17,12,-5,1,1,755,1,7,13},{2,-1,17,12,4,1,1,755,1,7,13},{2,-1,20,0,-2,1,4,755,1,7,13},{2,-1,20,15,-2,1,4,755,1,7,13},{2,-1,23,1,-3,1,1,755,1,7,13},{2,-1,23,1,2,1,1,755,1,7,13},{2,-1,23,2,-4,1,1,755,1,7,13},{2,-1,23,2,3,1,1,755,1,7,13},{2,-1,23,3,-4,1,1,755,1,7,15},{2,-1,23,3,3,1,1,755,1,7,15},{2,-1,23,5,-5,1,1,755,1,7,14},{2,-1,23,5,4,1,1,755,1,7,14},{2,-1,23,6,-5,1,1,755,1,7,15},{2,-1,23,6,4,1,1,755,1,7,15},{2,-1,23,7,-5,2,1,755,1,7,14},{2,-1,23,7,4,2,1,755,1,7,14},{2,-1,23,9,-5,1,1,755,1,7,15},{2,-1,23,9,4,1,1,755,1,7,15},{2,-1,23,10,-5,1,1,755,1,7,14},{2,-1,23,10,4,1,1,755,1,7,14},{2,-1,23,12,-4,1,1,755,1,7,15},{2,-1,23,12,3,1,1,755,1,7,15},{2,-1,23,13,-4,1,1,755,1,7,13},{2,-1,23,13,3,1,1,755,1,7,13},{2,-1,23,14,-3,1,1,755,1,7,13},{2,-1,23,14,2,1,1,755,1,7,13},{2,1,11,0,-2,1,4,763,1,1,6},{2,1,11,15,-2,1,4,763,1,1,6},{2,1,14,0,-2,1,4,763,1,1,6},{2,1,14,15,-2,1,4,763,1,1,6},{2,1,15,3,-5,2,1,763,1,1,6},{2,1,15,3,4,2,1,763,1,1,6},{2,1,15,5,-6,2,1,763,1,1,6},{2,1,15,5,5,2,1,763,1,1,6},{2,1,15,7,-6,2,1,755,1,7,14},{2,1,15,7,5,2,1,755,1,7,14},{2,1,15,9,-6,2,1,763,1,1,6},{2,1,15,9,5,2,1,763,1,1,6},{2,1,15,11,-5,2,1,763,1,1,6},{2,1,15,11,4,2,1,763,1,1,6},{2,1,19,0,-2,1,4,755,1,7,13},{2,1,19,15,-2,1,4,755,1,7,13},{2,1,20,3,-5,1,1,755,1,7,14},{2,1,20,3,4,1,1,755,1,7,14},{2,1,20,4,-5,1,1,755,1,7,13},{2,1,20,4,4,1,1,755,1,7,13},{2,1,20,5,-6,1,1,755,1,7,14},{2,1,20,5,5,1,1,755,1,7,14},{2,1,20,6,-6,4,1,755,1,7,13},{2,1,20,6,5,4,1,755,1,7,13},{2,1,20,10,-6,1,1,755,1,7,14},{2,1,20,10,5,1,1,755,1,7,14},{2,1,20,11,-5,1,1,755,1,7,13},{2,1,20,11,4,1,1,755,1,7,13},{2,1,20,12,-5,1,1,755,1,7,14},{2,1,20,12,4,1,1,755,1,7,14},{2,1,21,0,-2,1,4,755,1,7,13},{2,1,21,1,-3,1,1,755,1,7,15},{2,1,21,1,2,1,1,755,1,7,15},{2,1,21,2,-4,1,1,755,1,7,14},{2,1,21,2,3,1,1,755,1,7,14},{2,1,21,3,-4,1,1,755,1,7,13},{2,1,21,3,3,1,1,755,1,7,13},{2,1,21,5,-5,2,1,755,1,7,14},{2,1,21,5,4,2,1,755,1,7,14},{2,1,21,7,-5,2,1,755,1,7,13},{2,1,21,7,4,2,1,755,1,7,13},{2,1,21,9,-5,2,1,755,1,7,14},{2,1,21,9,4,2,1,755,1,7,14},{2,1,21,12,-4,1,1,755,1,7,13},{2,1,21,12,3,1,1,755,1,7,13},{2,1,21,13,-4,1,1,755,1,7,14},{2,1,21,13,3,1,1,755,1,7,14},{2,1,21,14,-3,1,1,755,1,7,15},{2,1,21,14,2,1,1,755,1,7,15},{2,1,21,15,-2,1,4,755,1,7,13},{2,1,24,1,-3,1,6,755,1,7,13},{2,1,24,14,-3,1,6,755,1,7,13},{2,1,25,2,-4,2,1,755,1,7,13},{2,1,25,2,3,2,1,755,1,7,13},{2,1,25,5,-5,6,1,755,1,7,14},{2,1,25,5,4,6,1,755,1,7,14},{2,1,25,12,-4,2,1,755,1,7,13},{2,1,25,12,3,2,1,755,1,7,13},{2,1,28,2,-3,2,1,755,1,7,13},{2,1,28,2,-2,1,5,755,1,7,13},{2,1,28,3,2,1,1,755,1,7,13},{2,1,28,4,-4,1,1,755,1,7,13},{2,1,28,4,3,1,1,755,1,7,13},{2,1,28,5,-4,1,1,755,1,7,14},{2,1,28,5,3,1,1,755,1,7,14},{2,1,28,6,-4,1,1,755,1,7,13},{2,1,28,6,3,1,1,755,1,7,13},{2,1,28,7,-4,2,1,755,1,7,15},{2,1,28,7,3,2,1,755,1,7,15},{2,1,28,9,-4,1,1,755,1,7,13},{2,1,28,9,3,1,1,755,1,7,13},{2,1,28,10,-4,1,1,755,1,7,14},{2,1,28,10,3,1,1,755,1,7,14},{2,1,28,11,-4,1,1,755,1,7,13},{2,1,28,11,3,1,1,755,1,7,13},{2,1,28,12,-3,2,1,755,1,7,13},{2,1,28,12,2,2,1,755,1,7,13},{2,1,28,13,-2,1,4,755,1,7,13},{2,1,30,3,-2,3,4,755,1,7,13},{2,1,30,4,-3,3,1,755,1,7,13},{2,1,30,4,2,3,1,755,1,7,13},{2,1,30,7,-3,2,1,755,1,7,15},{2,1,30,7,2,2,1,755,1,7,15},{2,1,30,9,-3,3,1,755,1,7,13},{2,1,30,9,2,3,1,755,1,7,13},{2,1,30,10,-2,3,4,755,1,7,13},{2,1,31,6,-2,1,4,755,1,7,13},{2,1,31,9,-2,1,4,755,1,7,13},{2,1,32,7,-2,2,4,755,1,7,13},{3,-1,-6,5,9,1,2,755,1,7,13},{3,-1,-6,5,11,1,1,755,1,7,14},{3,-1,-6,5,12,2,1,755,1,7,13},{3,-1,-6,5,13,1,1,755,1,7,13},{3,-1,-6,5,14,2,1,763,1,1,6},{3,-1,-6,5,17,6,1,755,1,7,14},{3,-1,-6,5,18,2,1,755,1,7,13},{3,-1,-6,5,19,1,1,755,1,7,14},{3,-1,-6,6,9,4,1,763,1,1,6},{3,-1,-6,6,10,1,2,755,1,7,13},{3,-1,-6,6,13,1,1,763,1,1,6},{3,-1,-6,6,19,4,1,755,1,7,13},{3,-1,-6,7,10,2,1,763,1,1,6},{3,-1,-6,7,11,3,1,755,1,7,13},{3,-1,-6,7,12,2,1,763,1,1,6},{3,-1,-6,7,13,2,1,755,1,7,13},{3,-1,-6,7,14,2,1,755,1,7,14},{3,-1,-6,7,18,2,1,755,1,7,14},{3,-1,-6,9,10,2,1,755,1,7,13},{3,-1,-6,9,12,2,1,755,1,7,13},{3,-1,-6,9,13,1,2,763,1,1,6},{3,-1,-6,9,18,2,1,755,1,7,13},{3,-1,-6,10,9,1,1,755,1,7,13},{3,-1,-6,10,11,1,1,755,1,7,14},{3,-1,-6,10,13,1,1,755,1,7,13},{3,-1,-6,10,14,1,1,763,1,1,6},{3,-1,-6,10,19,1,1,755,1,7,14},{3,-1,-5,3,9,1,3,763,1,1,6},{3,-1,-5,3,12,2,1,755,1,7,13},{3,-1,-5,3,13,1,2,763,1,1,6},{3,-1,-5,3,17,1,1,755,1,7,13},{3,-1,-5,3,18,2,1,755,1,7,14},{3,-1,-5,3,19,1,1,755,1,7,14},{3,-1,-5,4,9,1,1,755,1,7,13},{3,-1,-5,4,10,1,2,755,1,7,14},{3,-1,-5,4,13,1,1,755,1,7,13},{3,-1,-5,4,14,1,1,763,1,1,6},{3,-1,-5,4,17,1,1,755,1,7,14},{3,-1,-5,4,19,1,1,755,1,7,13},{3,-1,-5,5,7,6,1,755,1,7,13},{3,-1,-5,5,8,2,1,763,1,1,6},{3,-1,-5,5,15,1,1,755,1,7,13},{3,-1,-5,5,16,1,1,755,1,7,14},{3,-1,-5,5,20,2,1,755,1,7,14},{3,-1,-5,5,23,1,2,755,1,7,14},{3,-1,-5,6,15,1,2,755,1,7,15},{3,-1,-5,6,23,1,1,755,1,7,15},{3,-1,-5,6,24,5,1,755,1,7,14},{3,-1,-5,7,8,2,1,755,1,7,13},{3,-1,-5,7,15,2,2,755,1,7,14},{3,-1,-5,7,20,2,1,755,1,7,13},{3,-1,-5,7,23,2,1,755,1,7,14},{3,-1,-5,9,8,2,1,763,1,1,6},{3,-1,-5,9,15,1,2,755,1,7,15},{3,-1,-5,9,20,2,1,755,1,7,14},{3,-1,-5,9,23,1,1,755,1,7,15},{3,-1,-5,10,15,1,1,755,1,7,13},{3,-1,-5,10,16,1,1,755,1,7,14},{3,-1,-5,10,23,1,1,755,1,7,14},{3,-1,-5,11,9,1,1,755,1,7,13},{3,-1,-5,11,10,1,2,755,1,7,14},{3,-1,-5,11,12,2,1,755,1,7,13},{3,-1,-5,11,13,1,1,755,1,7,13},{3,-1,-5,11,14,2,1,763,1,1,6},{3,-1,-5,11,17,1,2,755,1,7,14},{3,-1,-5,11,19,1,1,755,1,7,13},{3,-1,-5,12,9,1,3,763,1,1,6},{3,-1,-5,12,13,1,1,763,1,1,6},{3,-1,-5,12,17,1,1,755,1,7,13},{3,-1,-5,12,18,1,2,755,1,7,14},{3,-1,-4,2,7,2,2,755,1,7,13},{3,-1,-4,2,9,1,2,763,1,1,6},{3,-1,-4,2,11,1,1,755,1,7,13},{3,-1,-4,2,12,1,2,755,1,7,14},{3,-1,-4,2,14,1,1,755,1,7,13},{3,-1,-4,2,15,2,1,755,1,7,14},{3,-1,-4,2,16,1,1,755,1,7,13},{3,-1,-4,2,17,1,2,755,1,7,14},{3,-1,-4,2,19,1,1,755,1,7,13},{3,-1,-4,2,20,1,1,755,1,7,14},{3,-1,-4,2,23,1,2,755,1,7,13},{3,-1,-4,3,16,2,1,755,1,7,14},{3,-1,-4,3,20,1,1,755,1,7,13},{3,-1,-4,3,23,2,1,755,1,7,15},{3,-1,-4,3,24,1,1,755,1,7,13},{3,-1,-4,4,5,1,2,755,1,7,13},{3,-1,-4,4,7,1,2,763,1,1,6},{3,-1,-4,4,15,1,1,755,1,7,13},{3,-1,-4,4,20,1,1,763,1,1,6},{3,-1,-4,4,21,1,1,755,1,7,13},{3,-1,-4,4,22,1,1,755,1,7,14},{3,-1,-4,4,24,1,1,755,1,7,15},{3,-1,-4,4,25,1,1,755,1,7,13},{3,-1,-4,4,26,1,1,755,1,7,15},{3,-1,-4,4,27,1,1,755,1,7,13},{3,-1,-4,5,6,1,1,755,1,7,13},{3,-1,-4,5,21,1,2,755,1,7,15},{3,-1,-4,5,25,2,2,755,1,7,14},{3,-1,-4,5,27,1,1,755,1,7,14},{3,-1,-4,6,5,1,2,763,1,1,6},{3,-1,-4,6,21,4,1,755,1,7,14},{3,-1,-4,6,22,1,1,755,1,7,15},{3,-1,-4,6,27,1,1,755,1,7,13},{3,-1,-4,7,5,2,2,755,1,7,13},{3,-1,-4,7,22,2,1,755,1,7,14},{3,-1,-4,7,25,2,3,755,1,7,15},{3,-1,-4,9,5,1,2,763,1,1,6},{3,-1,-4,9,22,2,1,755,1,7,15},{3,-1,-4,9,25,2,2,755,1,7,14},{3,-1,-4,9,27,1,1,755,1,7,13},{3,-1,-4,10,6,2,1,755,1,7,13},{3,-1,-4,10,21,1,1,755,1,7,15},{3,-1,-4,10,27,1,1,755,1,7,14},{3,-1,-4,11,5,1,1,755,1,7,13},{3,-1,-4,11,7,1,2,763,1,1,6},{3,-1,-4,11,15,1,1,755,1,7,13},{3,-1,-4,11,16,2,1,755,1,7,14},{3,-1,-4,11,20,1,1,763,1,1,6},{3,-1,-4,11,21,1,1,755,1,7,13},{3,-1,-4,11,22,1,1,755,1,7,14},{3,-1,-4,11,23,2,1,755,1,7,15},{3,-1,-4,11,24,1,1,755,1,7,15},{3,-1,-4,11,25,1,1,755,1,7,13},{3,-1,-4,11,26,1,1,755,1,7,15},{3,-1,-4,11,27,1,1,755,1,7,13},{3,-1,-4,12,7,2,2,755,1,7,13},{3,-1,-4,12,15,2,1,755,1,7,14},{3,-1,-4,12,20,1,1,755,1,7,13},{3,-1,-4,12,24,2,1,755,1,7,13},{3,-1,-4,13,9,1,2,763,1,1,6},{3,-1,-4,13,11,1,1,755,1,7,13},{3,-1,-4,13,12,1,2,755,1,7,14},{3,-1,-4,13,14,1,1,755,1,7,13},{3,-1,-4,13,16,1,1,755,1,7,13},{3,-1,-4,13,17,1,2,755,1,7,14},{3,-1,-4,13,19,1,1,755,1,7,13},{3,-1,-4,13,20,1,1,755,1,7,14},{3,-1,-4,13,23,1,1,755,1,7,13},{3,-1,-3,1,7,1,1,755,1,7,13},{3,-1,-3,1,8,1,1,763,1,1,6},{3,-1,-3,1,9,1,2,755,1,7,13},{3,-1,-3,1,11,1,1,763,1,1,6},{3,-1,-3,1,12,1,1,755,1,7,14},{3,-1,-3,1,13,1,1,755,1,7,13},{3,-1,-3,1,14,1,1,763,1,1,6},{3,-1,-3,1,15,1,2,755,1,7,13},{3,-1,-3,1,17,1,1,755,1,7,14},{3,-1,-3,1,18,1,1,755,1,7,15},{3,-1,-3,1,19,1,1,755,1,7,13},{3,-1,-3,1,20,1,1,755,1,7,15},{3,-1,-3,1,23,1,1,755,1,7,13},{3,-1,-3,2,5,1,1,763,1,1,6},{3,-1,-3,2,6,1,1,755,1,7,13},{3,-1,-3,2,21,1,1,755,1,7,13},{3,-1,-3,2,22,2,1,755,1,7,14},{3,-1,-3,2,25,1,3,755,1,7,13},{3,-1,-3,3,5,1,1,755,1,7,13},{3,-1,-3,3,6,1,1,763,1,1,6},{3,-1,-3,3,21,1,1,755,1,7,14},{3,-1,-3,3,25,1,1,755,1,7,14},{3,-1,-3,3,26,1,1,755,1,7,15},{3,-1,-3,3,27,1,1,755,1,7,13},{3,-1,-3,4,28,1,1,755,1,7,14},{3,-1,-3,4,29,3,1,755,1,7,13},{3,-1,-3,5,28,2,1,755,1,7,13},{3,-1,-3,7,28,2,2,755,1,7,15},{3,-1,-3,9,28,2,2,755,1,7,13},{3,-1,-3,11,28,1,1,755,1,7,14},{3,-1,-3,11,29,1,1,755,1,7,13},{3,-1,-3,12,5,1,1,755,1,7,13},{3,-1,-3,12,6,1,1,763,1,1,6},{3,-1,-3,12,21,1,2,755,1,7,14},{3,-1,-3,12,25,1,1,755,1,7,14},{3,-1,-3,12,26,1,1,755,1,7,15},{3,-1,-3,12,27,2,1,755,1,7,13},{3,-1,-3,13,5,1,1,763,1,1,6},{3,-1,-3,13,6,1,1,755,1,7,13},{3,-1,-3,13,21,1,1,755,1,7,13},{3,-1,-3,13,22,1,1,755,1,7,14},{3,-1,-3,13,25,1,2,755,1,7,13},{3,-1,-3,14,7,1,1,755,1,7,13},{3,-1,-3,14,8,1,1,763,1,1,6},{3,-1,-3,14,9,1,2,755,1,7,13},{3,-1,-3,14,11,1,1,763,1,1,6},{3,-1,-3,14,12,1,1,755,1,7,14},{3,-1,-3,14,13,1,1,755,1,7,13},{3,-1,-3,14,14,1,1,763,1,1,6},{3,-1,-3,14,15,1,2,755,1,7,13},{3,-1,-3,14,17,1,1,755,1,7,14},{3,-1,-3,14,18,1,1,755,1,7,15},{3,-1,-3,14,19,1,1,755,1,7,13},{3,-1,-3,14,20,1,1,755,1,7,15},{3,-1,-3,14,23,1,1,755,1,7,13},{3,-1,-2,0,7,1,1,763,1,1,6},{3,-1,-2,0,8,1,1,755,1,7,13},{3,-1,-2,0,9,1,2,763,1,1,6},{3,-1,-2,0,12,1,2,763,1,1,6},{3,-1,-2,0,15,1,2,763,1,1,6},{3,-1,-2,0,17,1,2,755,1,7,13},{3,-1,-2,0,20,1,1,755,1,7,13},{3,-1,-2,1,6,1,1,763,1,1,6},{3,-1,-2,1,21,1,1,755,1,7,13},{3,-1,-2,1,22,1,1,763,1,1,6},{3,-1,-2,3,28,1,2,755,1,7,13},{3,-1,-2,5,1,1,5,771,0,5,7},{3,-1,-2,6,0,4,5,771,0,6,9},{3,-1,-2,6,30,1,1,755,1,7,13},{3,-1,-2,7,30,2,1,755,1,7,14},{3,-1,-2,7,31,2,1,755,1,7,13},{3,-1,-2,9,30,1,1,755,1,7,13},{3,-1,-2,10,1,1,5,771,0,5,7},{3,-1,-2,12,28,1,2,755,1,7,13},{3,-1,-2,14,6,1,1,763,1,1,6},{3,-1,-2,14,21,1,1,755,1,7,13},{3,-1,-2,14,22,1,1,763,1,1,6},{3,-1,-2,15,7,1,1,763,1,1,6},{3,-1,-2,15,8,1,1,755,1,7,13},{3,-1,-2,15,9,1,2,763,1,1,6},{3,-1,-2,15,12,1,2,763,1,1,6},{3,-1,-2,15,15,1,2,763,1,1,6},{3,-1,-2,15,17,1,2,755,1,7,13},{3,-1,-2,15,20,1,1,755,1,7,13},{3,-1,-1,0,6,1,1,755,1,7,13},{3,-1,-1,15,6,1,1,755,1,7,13},{3,1,1,0,6,1,1,755,1,7,13},{3,1,1,15,6,1,1,755,1,7,13},{3,1,2,0,7,1,1,763,1,1,6},{3,1,2,0,8,1,1,755,1,7,13},{3,1,2,0,9,1,2,763,1,1,6},{3,1,2,0,12,1,2,763,1,1,6},{3,1,2,0,15,1,2,763,1,1,6},{3,1,2,0,17,1,2,755,1,7,13},{3,1,2,0,20,1,1,755,1,7,13},{3,1,2,1,6,1,1,763,1,1,6},{3,1,2,1,21,1,1,755,1,7,13},{3,1,2,1,22,1,1,763,1,1,6},{3,1,2,3,28,1,2,755,1,7,13},{3,1,2,5,1,1,5,771,0,5,7},{3,1,2,6,0,4,5,771,0,6,9},{3,1,2,6,30,1,1,755,1,7,13},{3,1,2,7,30,2,1,755,1,7,14},{3,1,2,7,31,2,1,755,1,7,13},{3,1,2,9,30,1,1,755,1,7,13},{3,1,2,10,1,1,5,771,0,5,7},{3,1,2,12,28,1,2,755,1,7,13},{3,1,2,14,6,1,1,763,1,1,6},{3,1,2,14,21,1,1,755,1,7,13},{3,1,2,14,22,1,1,763,1,1,6},{3,1,2,15,7,1,1,763,1,1,6},{3,1,2,15,8,1,1,755,1,7,13},{3,1,2,15,9,1,2,763,1,1,6},{3,1,2,15,12,1,2,763,1,1,6},{3,1,2,15,15,1,2,763,1,1,6},{3,1,2,15,17,1,2,755,1,7,13},{3,1,2,15,20,1,1,755,1,7,13},{3,1,3,1,7,1,1,755,1,7,13},{3,1,3,1,8,1,1,763,1,1,6},{3,1,3,1,9,1,2,755,1,7,13},{3,1,3,1,11,1,1,763,1,1,6},{3,1,3,1,12,1,1,755,1,7,14},{3,1,3,1,13,1,1,755,1,7,13},{3,1,3,1,14,1,1,763,1,1,6},{3,1,3,1,15,1,2,755,1,7,13},{3,1,3,1,17,1,1,755,1,7,14},{3,1,3,1,18,1,1,755,1,7,15},{3,1,3,1,19,1,1,755,1,7,13},{3,1,3,1,20,1,1,755,1,7,15},{3,1,3,1,23,1,1,755,1,7,13},{3,1,3,2,5,1,1,763,1,1,6},{3,1,3,2,6,1,1,755,1,7,13},{3,1,3,2,21,1,1,755,1,7,13},{3,1,3,2,22,2,1,755,1,7,14},{3,1,3,2,25,1,3,755,1,7,13},{3,1,3,3,5,1,1,755,1,7,13},{3,1,3,3,6,1,1,763,1,1,6},{3,1,3,3,21,1,1,755,1,7,14},{3,1,3,3,25,1,1,755,1,7,14},{3,1,3,3,26,1,1,755,1,7,15},{3,1,3,3,27,1,1,755,1,7,13},{3,1,3,4,28,1,1,755,1,7,14},{3,1,3,4,29,3,1,755,1,7,13},{3,1,3,5,28,2,1,755,1,7,13},{3,1,3,7,28,2,2,755,1,7,15},{3,1,3,9,28,2,2,755,1,7,13},{3,1,3,11,28,1,1,755,1,7,14},{3,1,3,11,29,1,1,755,1,7,13},{3,1,3,12,5,1,1,755,1,7,13},{3,1,3,12,6,1,1,763,1,1,6},{3,1,3,12,21,1,2,755,1,7,14},{3,1,3,12,25,1,1,755,1,7,14},{3,1,3,12,26,1,1,755,1,7,15},{3,1,3,12,27,2,1,755,1,7,13},{3,1,3,13,5,1,1,763,1,1,6},{3,1,3,13,6,1,1,755,1,7,13},{3,1,3,13,21,1,1,755,1,7,13},{3,1,3,13,22,1,1,755,1,7,14},{3,1,3,13,25,1,2,755,1,7,13},{3,1,3,14,7,1,1,755,1,7,13},{3,1,3,14,8,1,1,763,1,1,6},{3,1,3,14,9,1,2,755,1,7,13},{3,1,3,14,11,1,1,763,1,1,6},{3,1,3,14,12,1,1,755,1,7,14},{3,1,3,14,13,1,1,755,1,7,13},{3,1,3,14,14,1,1,763,1,1,6},{3,1,3,14,15,1,2,755,1,7,13},{3,1,3,14,17,1,1,755,1,7,14},{3,1,3,14,18,1,1,755,1,7,15},{3,1,3,14,19,1,1,755,1,7,13},{3,1,3,14,20,1,1,755,1,7,15},{3,1,3,14,23,1,1,755,1,7,13},{3,1,4,2,7,2,2,755,1,7,13},{3,1,4,2,9,1,2,763,1,1,6},{3,1,4,2,11,1,1,755,1,7,13},{3,1,4,2,12,1,2,755,1,7,14},{3,1,4,2,14,1,1,755,1,7,13},{3,1,4,2,15,2,1,755,1,7,14},{3,1,4,2,16,1,1,755,1,7,13},{3,1,4,2,17,1,2,755,1,7,14},{3,1,4,2,19,1,1,755,1,7,13},{3,1,4,2,20,1,1,755,1,7,14},{3,1,4,2,23,1,2,755,1,7,13},{3,1,4,3,16,2,1,755,1,7,14},{3,1,4,3,20,1,1,755,1,7,13},{3,1,4,3,23,2,1,755,1,7,15},{3,1,4,3,24,1,1,755,1,7,13},{3,1,4,4,5,1,2,755,1,7,13},{3,1,4,4,7,1,2,763,1,1,6},{3,1,4,4,15,1,1,755,1,7,13},{3,1,4,4,20,1,1,763,1,1,6},{3,1,4,4,21,1,1,755,1,7,13},{3,1,4,4,22,1,1,755,1,7,14},{3,1,4,4,24,1,1,755,1,7,15},{3,1,4,4,25,1,1,755,1,7,13},{3,1,4,4,26,1,1,755,1,7,15},{3,1,4,4,27,1,1,755,1,7,13},{3,1,4,5,6,1,1,755,1,7,13},{3,1,4,5,21,1,2,755,1,7,15},{3,1,4,5,25,2,2,755,1,7,14},{3,1,4,5,27,1,1,755,1,7,14},{3,1,4,6,5,1,2,763,1,1,6},{3,1,4,6,21,4,1,755,1,7,14},{3,1,4,6,22,1,1,755,1,7,15},{3,1,4,6,27,1,1,755,1,7,13},{3,1,4,7,5,2,2,755,1,7,13},{3,1,4,7,22,2,1,755,1,7,14},{3,1,4,7,25,2,3,755,1,7,15},{3,1,4,9,5,1,2,763,1,1,6},{3,1,4,9,22,2,1,755,1,7,15},{3,1,4,9,25,2,2,755,1,7,14},{3,1,4,9,27,1,1,755,1,7,13},{3,1,4,10,6,2,1,755,1,7,13},{3,1,4,10,21,1,1,755,1,7,15},{3,1,4,10,27,1,1,755,1,7,14},{3,1,4,11,5,1,1,755,1,7,13},{3,1,4,11,7,1,2,763,1,1,6},{3,1,4,11,15,1,1,755,1,7,13},{3,1,4,11,16,2,1,755,1,7,14},{3,1,4,11,20,1,1,763,1,1,6},{3,1,4,11,21,1,1,755,1,7,13},{3,1,4,11,22,1,1,755,1,7,14},{3,1,4,11,23,2,1,755,1,7,15},{3,1,4,11,24,1,1,755,1,7,15},{3,1,4,11,25,1,1,755,1,7,13},{3,1,4,11,26,1,1,755,1,7,15},{3,1,4,11,27,1,1,755,1,7,13},{3,1,4,12,7,2,2,755,1,7,13},{3,1,4,12,15,2,1,755,1,7,14},{3,1,4,12,20,1,1,755,1,7,13},{3,1,4,12,24,2,1,755,1,7,13},{3,1,4,13,9,1,2,763,1,1,6},{3,1,4,13,11,1,1,755,1,7,13},{3,1,4,13,12,1,2,755,1,7,14},{3,1,4,13,14,1,1,755,1,7,13},{3,1,4,13,16,1,1,755,1,7,13},{3,1,4,13,17,1,2,755,1,7,14},{3,1,4,13,19,1,1,755,1,7,13},{3,1,4,13,20,1,1,755,1,7,14},{3,1,4,13,23,1,1,755,1,7,13},{3,1,5,3,9,1,3,763,1,1,6},{3,1,5,3,12,2,1,755,1,7,13},{3,1,5,3,13,1,2,763,1,1,6},{3,1,5,3,17,1,1,755,1,7,13},{3,1,5,3,18,2,1,755,1,7,14},{3,1,5,3,19,1,1,755,1,7,14},{3,1,5,4,9,1,1,755,1,7,13},{3,1,5,4,10,1,2,755,1,7,14},{3,1,5,4,13,1,1,755,1,7,13},{3,1,5,4,14,1,1,763,1,1,6},{3,1,5,4,17,1,1,755,1,7,14},{3,1,5,4,19,1,1,755,1,7,13},{3,1,5,5,7,6,1,755,1,7,13},{3,1,5,5,8,2,1,763,1,1,6},{3,1,5,5,15,1,1,755,1,7,13},{3,1,5,5,16,1,1,755,1,7,14},{3,1,5,5,20,2,1,755,1,7,14},{3,1,5,5,23,1,2,755,1,7,14},{3,1,5,6,15,1,2,755,1,7,15},{3,1,5,6,23,1,1,755,1,7,15},{3,1,5,6,24,5,1,755,1,7,14},{3,1,5,7,8,2,1,755,1,7,13},{3,1,5,7,15,2,2,755,1,7,14},{3,1,5,7,20,2,1,755,1,7,13},{3,1,5,7,23,2,1,755,1,7,14},{3,1,5,9,8,2,1,763,1,1,6},{3,1,5,9,15,1,2,755,1,7,15},{3,1,5,9,20,2,1,755,1,7,14},{3,1,5,9,23,1,1,755,1,7,15},{3,1,5,10,15,1,1,755,1,7,13},{3,1,5,10,16,1,1,755,1,7,14},{3,1,5,10,23,1,1,755,1,7,14},{3,1,5,11,9,1,1,755,1,7,13},{3,1,5,11,10,1,2,755,1,7,14},{3,1,5,11,12,2,1,755,1,7,13},{3,1,5,11,13,1,1,755,1,7,13},{3,1,5,11,14,2,1,763,1,1,6},{3,1,5,11,17,1,2,755,1,7,14},{3,1,5,11,19,1,1,755,1,7,13},{3,1,5,12,9,1,3,763,1,1,6},{3,1,5,12,13,1,1,763,1,1,6},{3,1,5,12,17,1,1,755,1,7,13},{3,1,5,12,18,1,2,755,1,7,14},{3,1,6,5,9,1,2,755,1,7,13},{3,1,6,5,11,1,1,755,1,7,14},{3,1,6,5,12,2,1,755,1,7,13},{3,1,6,5,13,1,1,755,1,7,13},{3,1,6,5,14,2,1,763,1,1,6},{3,1,6,5,17,6,1,755,1,7,14},{3,1,6,5,18,2,1,755,1,7,13},{3,1,6,5,19,1,1,755,1,7,14},{3,1,6,6,9,4,1,763,1,1,6},{3,1,6,6,10,1,2,755,1,7,13},{3,1,6,6,13,1,1,763,1,1,6},{3,1,6,6,19,4,1,755,1,7,13},{3,1,6,7,10,2,1,763,1,1,6},{3,1,6,7,11,3,1,755,1,7,13},{3,1,6,7,12,2,1,763,1,1,6},{3,1,6,7,13,2,1,755,1,7,13},{3,1,6,7,14,2,1,755,1,7,14},{3,1,6,7,18,2,1,755,1,7,14},{3,1,6,9,10,2,1,755,1,7,13},{3,1,6,9,12,2,1,755,1,7,13},{3,1,6,9,13,1,2,763,1,1,6},{3,1,6,9,18,2,1,755,1,7,13},{3,1,6,10,9,1,1,755,1,7,13},{3,1,6,10,11,1,1,755,1,7,14},{3,1,6,10,13,1,1,755,1,7,13},{3,1,6,10,14,1,1,763,1,1,6},{3,1,6,10,19,1,1,755,1,7,14}}
+        for _,x in ipairs{7,9,13,15}do
+          for _,f in ipairs(boughs)do
+            local over=f[9]==1
+            local r=tint(f[8],f[10],f[11],over)
+            emit(f,x+.04,.75,6.905,r,over and cutoutOver or opaque,.0575,.054)
+          end
+          Y()
+        end
+      end
+      if plaza then grid.plazaSculptures=sculptures else grid.footSculptures=sculptures end
+    end)()
+  end
   grid.indigoRailCells={}
   if nativeIndigoRails(input,atlas)and C.FENCE_H==.6 then
     local valid=true
@@ -15163,69 +16221,64 @@ local fuchsia831Art={[1]={[1]=7589541,[2]=7589541,[3]=7589541,[4]=7589541,[5]=75
       if c and c.hasOver then grid.indigoArchCells[c]=true end
     end end
   end
+  -- Shared lintel for the League approach. Sloped shoulders flank the
+  -- keystone. Vertical offsets in the two crossbars represent plan depth.
+  grid.leagueLintel=function(cx,z,high,crest,medal)
+    local function swatch(m,x,y)
+      return subRect(overRect(m),(x+.4)/16,(y+.4)/16,(x+.6)/16,(y+.6)/16)
+    end
+    local shade=swatch(crest,8,11)
+    local pale=swatch(crest,8,5)
+    local face=swatch(crest,8,10)
+    local shadow=swatch(crest,8,12)
+    local function slab(x0,x1,ya,yb,thick,back,front,r)
+      local function p(x,y,zp)return{x,y,zp}end
+      local function rect(a,b,c,d,mat,nx,ny,nz)
+        local u,v=mat[1],mat[2]
+        for _,s in ipairs{a,b,c,a,c,d}do vN(cutoutOver,s[1],s[2],s[3],u,v,nx,ny,nz)end
+      end
+      local a,b,c,d=p(x0,ya,front),p(x1,yb,front),p(x1,yb-thick,front),p(x0,ya-thick,front)
+      local e,f,g,h=p(x0,ya,back),p(x1,yb,back),p(x1,yb-thick,back),p(x0,ya-thick,back)
+      local s=(ya-yb)/(x1-x0);local inv=1/math.sqrt(1+s*s)
+      rect(d,c,b,a,r,0,0,1);rect(g,h,e,f,r,0,0,-1)
+      rect(e,a,b,f,pale,s*inv,inv,0);rect(h,g,c,d,shadow,-s*inv,-inv,0)
+      rect(h,d,a,e,face,-1,0,0);rect(c,g,f,b,face,1,0,0)
+    end
+    for _,s in ipairs{{-1.74,-1.45,.39,.39},{-1.45,-1,.39,0},{-1,1,0,0},{1,1.45,0,.39},{1.45,1.74,.39,.39}}do
+      local a,b=cx+s[1],cx+s[2]
+      local u,v=high-s[3],high-s[4]
+      slab(a,b,u,v,.1,z-.22,z+.22,pale)
+      slab(a,b,u-.1,v-.1,.32,z-.20,z+.20,face)
+      slab(a,b,u-.42,v-.42,.085,z-.19,z+.19,shadow)
+    end
+    if medal then
+      slab(cx-.35,cx+.35,high-.45,high-.45,.22,z-.15,z+.15,shadow)
+      slab(cx-.25,cx+.25,high-.67,high-.67,.075,z-.15,z+.15,shade)
+      local r=medal==734 and subRect(overRect(medal),.15,.79,.85,1) or subRect(overRect(medal),.18,.30,.82,.73)
+      wallQuad(cutoutOver,cx-.32,z+.203,cx+.32,z+.203,high-.70,high-.405,r,N_S)
+      wallQuad(cutoutOver,cx+.32,z-.203,cx-.32,z-.203,high-.70,high-.405,r,N_N)
+    end
+  end
   grid.emitIndigoRail=function(cell,x,z,gy)
     if grid.indigoArchesEmitted then return end
     grid.indigoArchesEmitted=true
-    local function tile(xx,yy)local c=at(xx,yy);return c and c.hasOver and atlas.texels(c.mid,'over'),c end
-    local function solid(px,py,start)
-      if px<0 or px>=80 or py<0 or py>=48 then return false end
-      local t=tile(9+math.floor(px/16),start+math.floor(py/16))
-      return t and t[(py%16)*16+px%16+1]>=0
+    local function post(a,b,y,z,zt,r,cap)
+      for _,d in ipairs{'down','right','up','left'}do faceQuad(cutoutOver,d,a,b,z,zt,y[1],y[2],r)end
+      if cap then hQuad(cutoutOver,a,z,b,zt,y[2],cap,UP)end
     end
-    local function color(px,py,start)
-      if not solid(px,py,start)then return nil end
-      local t=tile(9+math.floor(px/16),start+math.floor(py/16))
-      return t[(py%16)*16+px%16+1]
+    for _,xx in ipairs{9,13}do
+      local cap=subRect(overRect(712),0,.01,1,.17)
+      post(grid.leagueFlights and xx or xx+.17,grid.leagueFlights and xx+1 or xx+.83,{gy,gy+.52},13,grid.leagueFlights and 14 or 20,subRect(overRect(721),.25,.54,.7,.68),cap)
+      for _,zz in ipairs{15.5,19.5}do
+        post(xx+.17,xx+.83,{gy+.52,gy+1.85},zz-.33,zz+.33,subRect(overRect(729),.18,.01,.89,.80))
+        post(xx+.12,xx+.88,{gy+1.85,gy+2.21},zz-.38,zz+.38,subRect(overRect(721),.25,.54,.7,.65),cap)
+        post(xx+.08,xx+.92,{gy+2.21,gy+2.87},zz-.42,zz+.42,subRect(overRect(721),.14,.01,.7,.56),cap)
+        post(xx+.05,xx+.95,{gy+2.87,gy+3},zz-.45,zz+.45,subRect(overRect(712),0,.01,1,.16),cap)
+      end
     end
-    local function uv(c,px,py)
-      local r=overRect(c.mid);local ax,ay=math.floor(r[1]*atlas.w),math.floor(r[2]*atlas.h)
-      return (ax+px+.5)/atlas.w,(ay+py+.5)/atlas.h
-    end
-    local function q(a,b,c,d,nx,ny,nz,part)
-      local first=#cutoutOver+1
-      quadN(cutoutOver,a[1],a[2],a[3],a[4],a[5],b[1],b[2],b[3],b[4],b[5],c[1],c[2],c[3],c[4],c[5],d[1],d[2],d[3],d[4],d[5],nx,ny,nz)
-      for j=first,#cutoutOver do cutoutOver[j].indigoArchPart=part or 'return' end
-    end
-    for _,start in ipairs{13,17}do
-      local front=start+3;local back=front-(start==17 and 1 or .375)
-      local covered={}
-      for py=0,47 do for px=0,79 do if solid(px,py,start)then
-        local _,c=tile(9+math.floor(px/16),start+math.floor(py/16))
-        local u,v=uv(c,px%16,py%16)
-        local x0,x1=9+px/16,9+(px+1)/16
-        local y0,y1=gy+3-(py+1)/16,gy+3-py/16
-        local function p(xx,yy,zz)return{xx,yy,zz,u,v}end
-        -- Coalesce equal-color native runs. Point sampling preserves every
-        -- original pixel while avoiding thousands of coplanar pixel faces.
-        if not covered[py*80+px]then
-          local finish=px+1;while finish<80 and not covered[py*80+finish]and color(finish,py,start)==color(px,py,start)do finish=finish+1 end
-          local bottom=py+1
-          while bottom<48 do local same=true;for xx=px,finish-1 do if covered[bottom*80+xx]or color(xx,bottom,start)~=color(px,py,start)then same=false;break end end;if not same then break end;bottom=bottom+1 end
-          for yy=py,bottom-1 do for xx=px,finish-1 do covered[yy*80+xx]=true end end
-          local xe=9+finish/16
-          local bottomY=gy+3-bottom/16
-          q(p(x0,bottomY,front),p(xe,bottomY,front),p(xe,y1,front),p(x0,y1,front),0,0,1,'facade')
-          q(p(xe,bottomY,back),p(x0,bottomY,back),p(x0,y1,back),p(xe,y1,back),0,0,-1,'rear')
-        end
-        if not solid(px-1,py,start)then q(p(x0,y0,back),p(x0,y0,front),p(x0,y1,front),p(x0,y1,back),-1,0,0)end
-        if not solid(px+1,py,start)then q(p(x1,y0,front),p(x1,y0,back),p(x1,y1,back),p(x1,y1,front),1,0,0)end
-        if not solid(px,py-1,start)and not(start==17 and py==0 and(px<16 or px>=64))then q(p(x0,y1,front),p(x1,y1,front),p(x1,y1,back),p(x0,y1,back),0,1,0)end
-        if not solid(px,py+1,start)then q(p(x0,y0,back),p(x1,y0,back),p(x1,y0,front),p(x0,y0,front),0,-1,0)end
-      end end;if py%4==0 then Y()end end
-    end
-    -- The intervening side-strip is the visible cap of the second pair
-    -- of supports. At Y=3, Z=sourceV+3 it continues into the arch front.
-    for _,xx in ipairs{9,13}do local t,c=tile(xx,16)
-      for py=0,15 do local px=0;while px<16 do if t[py*16+px+1]>=0 then
-        local begin=px;local color=t[py*16+px+1];repeat px=px+1 until px==16 or t[py*16+px+1]~=color
-        local u,v=uv(c,begin,py);local yy=gy+3
-        local function p(a,b)return{a,yy,b,u,v}end
-        q(p(xx+begin/16,19+py/16),p(xx+begin/16,19+(py+1)/16),p(xx+px/16,19+(py+1)/16),p(xx+px/16,19+py/16),0,1,0,'cap')
-      else px=px+1 end end end
-    end
-    grid.nativeIndigoArches={count=2,authoredHeight=3,minX=9,maxX=14,minZ=15.625,maxZ=20,groundY=gy,topY=gy+3,centerClearance=1.5,sourceProjection='U=X,V=Z-(Y-groundY)'}
+    for _,zz in ipairs{15.5,19.5}do grid.leagueLintel(11.5,zz,gy+3,734,734)end
+    grid.nativeIndigoArches={count=2,authoredHeight=3,minX=9,maxX=14,minZ=13,maxZ=20,groundY=gy,topY=gy+3,centerClearance=2.255}
   end
-
   local keyedGrass, fenceCells, signCount, blobTrunks, fencePosts, flowerCells = 0, 0, 0, 0, 0, 0
   do
   -- r9 Part B helpers for the understory closure (see the M2 block below)
@@ -17982,6 +19035,11 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
             grid.throwTops[y*W+x+1]=top
           end
         end
+      elseif cell and grid.liveBasin and x>=12 and x<=14 and y>=18 and y<=21 then
+        -- The rim, column and their painted shadows are part of the same art.
+        -- Recover the surrounding lawn, keeping all native movement flags.
+        local grass=({17,8,9})[1+(x+2*y)%3]
+        hQuad(opaque,x,y,x+1,y+1,cell.hgt,underRect(grass))
       elseif cell and grid.shrubBlock[cell] then
         local uv=underRect(cell.mid)
         grid.compiledShrubs.ground(cell,uv,opaque,hQuad)
@@ -18007,9 +19065,12 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
         local isTreeUnit = cell.unit ~= nil
         -- Bare 306/307 blocked bank tiles contain turf and the two-pixel
         -- lip only. Do not turn them into shrubs beside Five Island's Center.
-        local isBlob = not (grid.earthDry and grid.earthDry[cell] and (cell.mid==306 or cell.mid==307) and not cell.hasOver) and not cell.safariSoil and not cell.viridianJoint and comp and comp.kind == "prop" and cell.propShape == "tree" and not cell.isTreeArt and not grid.woodRenderOwned[cell]
+        local isBlob = not (grid.trussArt and grid.trussArt[cell]) and not cell.caveApproach and not (grid.earthDry and grid.earthDry[cell] and (cell.mid==306 or cell.mid==307) and not cell.hasOver) and not cell.safariSoil and not cell.viridianJoint and comp and comp.kind == "prop" and cell.propShape == "tree" and not cell.isTreeArt and not grid.woodRenderOwned[cell]
           and not grid.solidRailCell(cell) and not cell.nativeLogPath -- skip the fallback bush on a verified post or corner; never add a rounded blob
 
+        if input.mapId=="FR_CELADON_CITY" and not isBorder and x>=9 and x<=17 and (y==14 or y==15) then
+          cell.storeFloor=#opaque+1
+        end
         if cell.route4SandBorder then cell.route4GroundFirst=#opaque+1 end
         grid.boundaryMark(true,x,y)
         if not isBorder and not cave and (not cell.walkable or cell.ledgeDir) and not cell.isWater and not cell.unit
@@ -18087,6 +19148,15 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
         if cell.safariPlateau and cell.mid==826 and cell.hasOver then gmid=217 end
         if cell.hopSurface then gmid=cell.hopSurface end
         if cell.hopAbove or cell.hopApproach then cell.hopFirst=#opaque+1 end
+        -- A passable cliff cap is not a grass donor for the forest behind this mouth.
+        if cell.caveApproach or ((grid.route11Mouth or cell.shoreCrown) and cell.isTreeArt and gmid==113) then
+          gmid=8+x%2+8*(y%2)
+        end
+        if grid.trussArt and grid.trussArt[cell] then gmid=1 end
+        if grid.plantBlock and y==34 and cell.mid==797 then gmid=124 end
+        if grid.plantBlock and y==41 and x>=5 and x<=9 then
+          gmid=x%2==0 and 8 or 17
+        end
         local guv = underRect(gmid) or uv
         if grid.boundaryWoodGround[cell]then guv=grid.boundaryWoodGround[cell]end
         if cell.isGrass and IN.flora and IN.flora.nativeGroundUv then
@@ -18094,7 +19164,9 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
         end
         local gb = cell.isGrass and uv and not hidden and not (IN.flora and IN.flora.retroGrassCells) and grassBaseUv(cell.mid, uv)
         if grid.earthWater and grid.earthWater[cell] and grid.earthWater[cell].cut<0 then grid.emitEarthBank(cell) end
-        if grid.earthWater and grid.earthWater[cell] and grid.earthWater[cell].cut>=0 then grid.emitEarthBank(cell)
+        if cell.caveApproach then
+          hQuad(opaque,x0,z0,x1,z1,groundY,guv)
+        elseif grid.earthWater and grid.earthWater[cell] and grid.earthWater[cell].cut>=0 then grid.emitEarthBank(cell)
         elseif cell.safariSoil then grid.drawSafariSoil(cell,x0,z0,guv,groundY)
         elseif grid.safariWater and grid.safariWater[cell] then
           hQuad(opaque,x0,z0,x1,z1,groundY,grid.safariWaterUv)
@@ -18339,6 +19411,7 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
           if cell.mid==177 then cell.route4GroundLast=#opaque end
         end
         grid.boundaryMark(false)
+        if cell.storeFloor then cell.storeFloorEnd=#opaque end
         if not cell.nativeRoute12Exterior then
         if nativeLadder and (cell.mid==662 or cell.mid==663) then
           local lr=subRect(underRect(cell.mid),11/16,1/16,12/16,12/16)
@@ -19620,7 +20693,7 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
         -- r11 (review M8): a statue / bollard: a box one row tall with the
         -- cell's own art on its faces, the top art (the north cell's over
         -- art) standing on it as a card
-        if cell.statueTop and uv then
+        if cell.statueTop and uv and not (grid.plazaPieces and grid.plazaPieces[cell]) then
           local ins = C.STATUE_INSET
           local sx0, sx1, sz0, sz1 = x0 + ins, x1 - ins, z0 + ins, z1 - ins
           local top = groundY + C.WALL_ROW_UNIT
@@ -20083,7 +21156,7 @@ local spec={pair="general__rom_082d4b84",w=24,h=160,cells={{12,153,231,7,0},{13,
         -- INSET*) and lower (FOREST_UNDER_H*); a blob tree open on 3 or 4
         -- sides (a lone tree, a tree-line end) gets none.
         local nOpenOut = 0
-        if cell.blobTree and not cell.bush and not farBlob then
+        if cell.blobTree and not cell.bush and not farBlob and not (grid.trussArt and grid.trussArt[cell]) then
           for _, m in pairs(underSidesOf(cell)) do if m == "out" then nOpenOut = nOpenOut + 1 end end
         end
         if not cell.safariSoil and not cell.nativeLogPath and not grid.solidRailCell(cell) and not cell.viridianJoint and not grid.isCompiledShrub(cell) and not grid.indigoRailCells[cell] and not cell.nativeSafariWestOverlay and not cell.nativeSafariWestForest and not cell.nativeSafariNorthForest and not grid.frNativeUnit(cell) and (isTreeUnit or (cell.blobTree and not cell.bush and not farBlob and nOpenOut < 3)) and uv then
@@ -23218,6 +24291,8 @@ end
         at(site[1],site[2]).southwestCourse=true
       end
     end
+    if grid.routeCanopies then grid.routeCanopies()end
+    if grid.plazaGround then grid.plazaGround()end
     -- Complete cliff corners only for final rendering, after native depth analysis.
     for c in pairs(grid.route23CliffCells)do c.rock=true;c.rockTop=c.hgt+C.ROCK_KERB_H end
     grid.route8HutCliff=false
@@ -23882,6 +24957,85 @@ end
       hfHC[key] = h or false
       return h
     end
+    -- Solve on the shared lattice before any normals or triangles are made.
+    -- Adjacent cells refer to the very same sample. Preserve the boundary of
+    -- every authored feature, course endpoint, contact, walk surface and join.
+    if grid.wideStats and input.mapId~="FR_ROUTE_4" and not input.mapId:match("^FR_SAFARI_ZONE_")
+        and HF_LAT==4 then (function()
+      local candidates={}
+      local function accept(c)
+        if not isRock(c) or c.walkable or c.hasOver or c.nativeElevationCorner or c.nativeElevationStair
+          or c.nativeEmberRim or c.nativeCapeRim or grid.route23CliffCells[c] or grid.nativeFiveRidgeCells[c]
+          or c.caveApproach or c.boulderC or c.nativeLooseRock then return end
+        local m=c.mid
+        if not (m>=104 and m<=125 or m==178 or m==179) or not underRect(m) then return end
+        local s=hfOf(c)
+        if not s.any or s.lowFn or s.fine or s.southwestMate or s.top<c.hgt+.99 then return end
+        local floorHeight=s.top
+        for k=1,4 do
+          if s.soft[k] or s.dsoft[k] then return end
+          floorHeight=math.min(floorHeight,s.low[k] or s.top,s.dlow[k] or s.top)
+        end
+        if s.top-floorHeight<.49 then return end
+        return s
+      end
+      for z=1,H-2 do
+        if z%4==0 then deps.yieldSafe() end
+        for x=1,W-2 do
+          local c=at(x,z)
+          local s=accept(c)
+          if s then candidates[c]=s end
+        end
+      end
+      local stride=HF_ST*1e6
+      local keys,goal,ring={},{},{}
+      for c,s in pairs(candidates) do
+        local x,z=c.x,c.y
+        local function same(a,b)
+          local n=candidates[at(a,b)]
+          return n and n.top==s.top
+        end
+        -- Admit shared edges only when both banks agree. Never move corners.
+        local left,right=same(x-1,z),same(x+1,z)
+        local back,front=same(x,z-1),same(x,z+1)
+        local touched=false
+        for j=back and 0 or 1,front and 4 or 3 do
+          for i=left and 0 or 1,right and 4 or 3 do
+            if i%4~=0 or j%4~=0 then
+              local ix,iz=x*HF_K+i*HF_ST,z*HF_K+j*HF_ST
+              local key=iz*1e6+ix
+              local h=hfLat(ix,iz)
+              if h and h<s.top-.0001 then
+                local a,b,d,e=hfLat(ix-HF_ST,iz),hfLat(ix+HF_ST,iz),hfLat(ix,iz-HF_ST),hfLat(ix,iz+HF_ST)
+                if a and b and d and e and math.min(a,b,d,e)<h-.0001 and math.max(a,b,d,e)>h+.0001 then
+                  if not goal[key] then
+                    keys[#keys+1]=key
+                    goal[key]=h
+                  end
+                  touched=true
+                end
+              end
+            end
+          end
+        end
+        if touched then grid.wideStats.terraces=grid.wideStats.terraces+1 end
+      end
+      -- Relax across the run more strongly than down it, so a rolled lip
+      -- remains convex. Jacobi updates avoid scan-direction bias at elbows.
+      for pass=1,3 do
+        for i,key in ipairs(keys) do
+          local a,b=hfHC[key-HF_ST],hfHC[key+HF_ST]
+          local d,e=hfHC[key-stride],hfHC[key+stride]
+          local w=math.abs(a-b)>math.abs(d-e) and .22 or .78
+          local nextH=.5*(w*(a+b)+(1-w)*(d+e))
+          ring[i]=.35*goal[key]+.65*nextH
+        end
+        for i,key in ipairs(keys) do hfHC[key]=ring[i] end
+        if #keys>0 then deps.yieldSafe() end
+      end
+    end)() end
+
+
     -- the over art's opaque texels per mid (a 17 x 17 summed-area table):
     -- an over quad over transparent texels only is not emitted
     local ovSAT = {}
@@ -24975,6 +26129,9 @@ end
       end
       local cornerStart=#opaque
       if c.nativeElevationCorner then fr=r;flist=opaque end
+      -- Raised ledge over the east service aisle. 112 includes a ground
+      -- strip at its foot. Use the bare rock variant above the side face.
+      if grid.trussArt and x==13 and y>=36 and y<=39 and c.mid==112 then r=underRect(115) end
       local S = hfOf(c)
       local x0, z0 = x + 0.0, y + 0.0
       if not S.any then
@@ -25153,7 +26310,19 @@ end
       local o1, o2, ow, oh
       if ov then o1, o2, ow, oh = ov[1], ov[2], ov[3] - ov[1], ov[4] - ov[2] end
       local f1, f2, fw, fh = fr[1], fr[2], fr[3] - fr[1], fr[4] - fr[2]
-      if c.route4Mouth then
+      -- Reuse the recessed arch only on a level cross section. A slanted
+      -- return retains its own full two-dimensional lattice and doorway UVs.
+      local opening=c.route4Mouth
+      if c.outdoorArch and S.has[4] and math.abs(S.low[4]-c.hgt)<EPS then
+        opening=c.outdoorArch
+        for j=1,nz do
+          for i=2,nx do
+            if math.abs(hv[(j-1)*nx+i]-hv[(j-1)*nx+1])>EPS then opening=nil;break end
+          end
+        end
+        if opening then grid.wideStats.recess=(grid.wideStats.recess or 0)+1 end
+      end
+      if opening then
         -- Each cut follows the existing sloped surface and its arc-length UVs.
         -- Only the dark opening and sill pixels are taken off the outer face.
         local function section(t)
@@ -25186,7 +26355,7 @@ end
                 innerPoint(hi,q,true),innerPoint(lo,q,true),uStone,vStone,0,ny,0)
         end
         for row=0,15 do
-          local lo,hi=unpack(c.route4Mouth[row+1])
+          local lo,hi=unpack(opening[row+1])
           local cuts={row/16}
           for _,t in ipairs(vs) do if t>row/16 and t<(row+1)/16 then cuts[#cuts+1]=t end end
           cuts[#cuts+1]=(row+1)/16
@@ -25204,12 +26373,12 @@ end
           local q=section(row/16)
           if row==0 then returnAcross(lo,hi,q,-1)
           else
-            local oldLo,oldHi=unpack(c.route4Mouth[row])
+            local oldLo,oldHi=unpack(opening[row])
             returnAcross(math.min(lo,oldLo),math.max(lo,oldLo),q,lo<oldLo and -1 or 1)
             returnAcross(math.min(hi,oldHi),math.max(hi,oldHi),q,hi>oldHi and -1 or 1)
           end
         end
-        local lo,hi=unpack(c.route4Mouth[16])
+        local lo,hi=unpack(opening[16])
         local floorY=c.hgt
         patch({x+lo,floorY,back},{x+hi,floorY,back},{x+hi,floorY,y+14/16},
               {x+lo,floorY,y+14/16},uDark,vDark,0,1,0)
@@ -26134,6 +27303,15 @@ end
             local x0, z0, x1, z1 = x + 0.0, y + 0.0, x + 1.0, y + 1.0
             local top = rockTop(c)
             local ov = c.hasOver and not c.nativeMixedTipOwned and not c.nativeSafariWestOverlay and overRect(c.mid) or nil
+            if grid.plantBlock and y==34 and c.mid==797 then r=underRect(124);ov=nil end
+            if c.route12BankEnd then r=underRect(121) or r;ov=nil end
+            -- On these routes the overlay is the tip of a tree one row
+            -- below. Its voxel crown owns the leaves, never the cliff.
+            if (input.mapId=="FR_ROUTE_8" or input.mapId=="FR_ROUTE_12") and input.pair=="general__rom_082d4b0c"
+                and (c.mid==180 or c.mid==181) and ov then
+              local tree=at(x,y+1)
+              if tree and grid.frNativeUnit(tree) and (tree.mid==c.mid-152 or tree.mid==c.mid-150) then ov=nil end
+            end
             local solidOver = ov and (overCoverage(c.mid) or 0) >= C.ROOF_SOLID_MIN
             local fr = r
             if solidOver then fr = ov end
@@ -27672,6 +28850,7 @@ end
   grid.boundaryStart=nil
   grid.boundaryMark=nil
   -- ---------------------------------------------------------------
+  if grid.leagueStones then for c,r in pairs(grid.leagueStones)do c.rock=r end end
   for c,saved in pairs(grid.route23CliffCells)do c.rock=saved.rock;c.rockTop=saved.rockTop end
   -- Pass 3c (r8 caves; r12 review M5 / M14): every solid cell is rock,
   -- extruded CAVE_WALL_H above its ground. Per column run of rock (the rock
@@ -27708,53 +28887,107 @@ end
     end
     local ST = C.WALL_STRIP_TEXELS / 16
     local function isRock(c) return c and compOf(c) ~= nil and not c.boulderC and not c.nativeLooseRock end
-    -- RockTunnel-only rounded upper shoulders stay inside blocked footprints.
-    -- The support query and every plateau height remain unchanged.
+    -- A shared shoulder inside solid cave cells. A plateau, cut corner or
+    -- ladder keeps its entire edge. Do not opt a map into unrelated art rules.
+    local natural={
+      general__rom_082d4bfc=true,general__rom_082d4e54=true,general__rom_082d4e0c=true,
+      general__rom_082d4e24=true,general__rom_082d4fec=true,general__rom_082d501c=true,
+      general__rom_082d4df4=true
+    }
+    local rockTunnel=input.mapId=="FR_ROCK_TUNNEL_1F" or input.mapId=="FR_ROCK_TUNNEL_B1F"
+    local allow=natural[input.pair] and input.mapId~="FR_NAVEL_ROCK_SUMMIT" and not grid.nativeEmberSpaTerraces
+    local radius=rockTunnel and .15 or .28
+    local ring=radius*.32
+    local cuts={0,ring,radius,1-radius,1-ring,1}
     local function shoulderEligible(c)
-      if not (grid.caveNativeArt and (input.mapId=="FR_ROCK_TUNNEL_1F" or input.mapId=="FR_ROCK_TUNNEL_B1F") and isRock(c)) then return false end
-      local sh=shapes and shapes[c.mid]
-      return not(c.hasOver or c.chm or c.qm or c.caveCleanMid or c.mid==712 or c.mid==713 or c.mid==714
-        )
-    end
-    local function shoulderHeight(wx,wz,top)
-      local open,protect=1,1
-      local ix,iz=math.floor(wx),math.floor(wz)
-      for yy=iz-1,iz+1 do for xx=ix-1,ix+1 do local n=at(xx,yy)
-        if n then
-          local dx=math.max(xx-wx,0,wx-(xx+1));local dz=math.max(yy-wz,0,wz-(yy+1));local dist=math.sqrt(dx*dx+dz*dz)
-          if not isRock(n) then open=math.min(open,dist)
-          elseif not shoulderEligible(n) or math.abs(n.hgt+RH-top)>EPS then protect=math.min(protect,dist) end
+      if not allow or not isRock(c) then return false end
+      if c.shoulderSafe~=nil then return c.shoulderSafe end
+      local safe=not (c.walkable or c.hasOver or c.chm or c.qm or c.caveCleanMid
+        or c.nativeLadderCell or c.cavePlateauRock or c.isWater or c.nativeElevationStair
+        or c.mid==712 or c.mid==713 or c.mid==714)
+      if safe then
+        for _,d in ipairs(DIRS) do
+          local n=at(c.x+d.dx,c.y+d.dy)
+          if n and not isRock(n) and n.hgt+(n.ledgeLip or C.LEDGE_LIP)>=c.hgt+RH-radius then safe=false;break end
         end
-      end end
-      local radius=.15
-      local t=math.min(1,open/radius)
-      return top-radius*(1-math.sin(t*math.pi*.5))*math.min(1,protect/radius)
+      end
+      c.shoulderSafe=safe
+      return safe
     end
     local function shoulderTop(c,x0,z0,x1,z1,top,r,fr)
-      if not shoulderEligible(c) then return false end
-      local shaped=false
-      for _,q in ipairs({{0,0},{.5,0},{1,0},{0,.5},{1,.5},{0,1},{.5,1},{1,1}})do
-        if shoulderHeight(x0+q[1],z0+q[2],top)<top-EPS then shaped=true;break end
+      if not fr or not shoulderEligible(c) then return false end
+      -- The outside columns of projected side tiles already contain a
+      -- painted vertical drop. Keep those pixels off the curved top.
+      if not rockTunnel and c.ownTop then
+        if (c.mid==656 or c.mid==648) and not isRock(at(c.x-1,c.y)) then r=subRect(r,.48,0,1,1)
+        elseif (c.mid==658 or c.mid==650) and not isRock(at(c.x+1,c.y)) then r=subRect(r,0,0,.52,1) end
       end
-      if not shaped then return false end
-      local cuts={0,.075,.15,.85,.925,1}
-      local varyX,varyZ=false,false
-      for _,t in ipairs(cuts)do
-        local hx=shoulderHeight(x0+.5,z0+t,top);local hz=shoulderHeight(x0+t,z0+.5,top)
-        if math.abs(shoulderHeight(x0,z0+t,top)-hx)>EPS or math.abs(shoulderHeight(x1,z0+t,top)-hx)>EPS then varyX=true end
-        if math.abs(shoulderHeight(x0+t,z0,top)-hz)>EPS or math.abs(shoulderHeight(x0+t,z1,top)-hz)>EPS then varyZ=true end
-      end
-      local xs=varyX and cuts or {0,1};local zs=varyZ and cuts or {0,1}
-      local function point(u,v)
-        local px,pz=x0+u,z0+v;local h=shoulderHeight(px,pz,top);local e=.001
-        local gx=(shoulderHeight(px+e,pz,top)-shoulderHeight(px-e,pz,top))/(2*e)
-        local gz=(shoulderHeight(px,pz+e,top)-shoulderHeight(px,pz-e,top))/(2*e)
-        return {{px,h,pz},{r[1]+(r[3]-r[1])*u,r[2]+(r[4]-r[2])*v}},norm3({-gx,1,-gz})
-      end
-      for iz=1,#zs-1 do for ix=1,#xs-1 do
-        local a,na=point(xs[ix],zs[iz]);local b,nb=point(xs[ix+1],zs[iz]);local cc,nc=point(xs[ix+1],zs[iz+1]);local dd,nd=point(xs[ix],zs[iz+1])
-        grid.quadV4(opaque,{a,b,cc,dd},{na,nb,nc,nd})
+      -- Only sample the eight neighbours once. Open rock faces pull down,
+      -- protected neighbours pin the shared rim back to its original level.
+      local open,pins={},{}
+      for dz=-1,1 do for dx=-1,1 do
+        local n=at(c.x+dx,c.y+dz)
+        if n and n~=c then
+          if not isRock(n) then
+            open[#open+1]={dx,dz}
+          elseif not shoulderEligible(n) or math.abs(n.hgt+RH-top)>EPS then
+            pins[#pins+1]={dx,dz}
+          end
+        end
       end end
+      if #open==0 then return false end
+      local function distance(list,u,v)
+        local d=radius*radius
+        for i=1,#list do
+          local a,b=list[i][1],list[i][2]
+          local du=a==0 and 0 or a<0 and u or 1-u
+          local dv=b==0 and 0 or b<0 and v or 1-v
+          d=math.min(d,du*du+dv*dv)
+        end
+        return math.sqrt(d)/radius
+      end
+      local function height(u,v)
+        local t=distance(open,u,v)
+        if t>=1 then return top end
+        return top-radius*(1-math.sin(t*math.pi*.5))*distance(pins,u,v)
+      end
+      local function shoulderHeight(px,pz) return height(px-x0,pz-z0) end
+      -- Keep straight runs sparse. Subdivide a side only where a sample
+      -- differs from the centre line, including the end of an adjacent run.
+      local function axis(swap)
+        local left,right=false,false
+        for _,t in ipairs(cuts) do
+          local m=swap and height(t,.5) or height(.5,t)
+          if math.abs((swap and height(t,0) or height(0,t))-m)>EPS then left=true end
+          if math.abs((swap and height(t,1) or height(1,t))-m)>EPS then right=true end
+          -- A pinned corner can meet a diagonal opening. Both endpoints
+          -- are level here even though the first inner ring dips between.
+          if #pins>0 then
+            if not left and math.abs((swap and height(t,ring) or height(ring,t))-m)>EPS then left=true end
+            if not right and math.abs((swap and height(t,1-ring) or height(1-ring,t))-m)>EPS then right=true end
+          end
+        end
+        if left and right then return cuts end
+        if left then return {0,ring,radius,1} end
+        if right then return {0,1-radius,1-ring,1} end
+        return {0,1}
+      end
+      local xs,zs=axis(false),axis(true)
+      local prev,pnorm
+      for iz,v in ipairs(zs) do
+        local row,norm={},{}
+        for ix,u in ipairs(xs) do
+          local e=.001
+          local gx=(height(u+e,v)-height(u-e,v))/(2*e)
+          local gz=(height(u,v+e)-height(u,v-e))/(2*e)
+          row[ix]={{x0+u,height(u,v),z0+v},{r[1]+(r[3]-r[1])*u,r[2]+(r[4]-r[2])*v}}
+          norm[ix]=norm3({-gx,1,-gz})
+          if ix>1 and iz>1 then
+            grid.quadV4(opaque,{prev[ix-1],prev[ix],row[ix],row[ix-1]},{pnorm[ix-1],pnorm[ix],norm[ix],norm[ix-1]})
+          end
+        end
+        prev,pnorm=row,norm
+      end
       -- Close the upper band to the retained wall below, including its
       -- transition beside a protected native corner/portal/ladder backing.
       for _,d in ipairs(DIRS)do local nb=at(c.x+d.dx,c.y+d.dy)
@@ -27767,9 +29000,9 @@ end
           for i=1,#cuts-1 do local u,v=cuts[i],cuts[i+1]
             local ax,az=A[1]+(B[1]-A[1])*u,A[2]+(B[2]-A[2])*u
             local bx,bz=A[1]+(B[1]-A[1])*v,A[2]+(B[2]-A[2])*v
-            local ah,bh=shoulderHeight(ax,az,top),shoulderHeight(bx,bz,top);local low=top-.15
+            local ah,bh=shoulderHeight(ax,az,top),shoulderHeight(bx,bz,top);local low=top-radius
             if ah>low+EPS or bh>low+EPS then
-              local rr=subRect(subRect(fr,.25,.25,.75,.75),u,0,v,.15);local n={d.dx,0,d.dy}
+              local rr=subRect(subRect(fr,.25,.25,.75,.75),u,0,v,radius);local n={d.dx,0,d.dy}
               quadN(opaque,ax,low,az,rr[1],rr[4],bx,low,bz,rr[3],rr[4],bx,bh,bz,rr[3],rr[2],ax,ah,az,rr[1],rr[2],n[1],n[2],n[3])
             end
           end
@@ -27796,6 +29029,8 @@ end
         end
       end end
     end
+    grid.stone=deps.require('cave/PocketStone')
+    function grid.addStone(p)opaque[#opaque+1]=newV(unpack(p))end
     function grid.drawNativeLooseRock(c)
       local base=c.nativeRockBase;local floor=underRect(641)
       hQuad(opaque,c.x,c.y,c.x+1,c.y+1,base,floor)
@@ -27813,27 +29048,7 @@ end
       for _,p in ipairs(c.nativeLooseRock)do
         local rr=subRect(r,p[1]/16,p[2]/16,p[3]/16,p[4]/16)
         local cx,cz=c.x+p[5],c.y+p[6];local rad,h=p[7],p[8]
-        local profile={{0,.72},{.22,1},{.68,.86},{.92,.49}}
-        for j=1,#profile-1 do local low,high=profile[j],profile[j+1]
-          for i=0,7 do local a,b=i*math.pi/4,(i+1)*math.pi/4
-            local ax,az=cx+math.cos(a)*rad*low[2],cz+math.sin(a)*rad*low[2]
-            local bx,bz=cx+math.cos(b)*rad*low[2],cz+math.sin(b)*rad*low[2]
-            local tx,tz=cx+math.cos(a)*rad*high[2],cz+math.sin(a)*rad*high[2]
-            local ux,uz=cx+math.cos(b)*rad*high[2],cz+math.sin(b)*rad*high[2]
-            local nn=faceNormal3({bx,base+low[1]*h,bz},{ax,base+low[1]*h,az},{tx,base+high[1]*h,tz})
-            local v0=rr[4]-(rr[4]-rr[2])*low[1];local v1=rr[4]-(rr[4]-rr[2])*high[1]
-            local useX=math.abs(nn[3])>=math.abs(nn[1])
-            local function texu(x,z)return rr[1]+(rr[3]-rr[1])*(.5+((useX and x-cx or z-cz)/(2*rad)))end
-            quadN(opaque,bx,base+low[1]*h,bz,texu(bx,bz),v0,ax,base+low[1]*h,az,texu(ax,az),v0,tx,base+high[1]*h,tz,texu(tx,tz),v1,ux,base+high[1]*h,uz,texu(ux,uz),v1,nn[1],nn[2],nn[3])
-          end
-        end
-        for i=0,7 do local a,b=i*math.pi/4,(i+1)*math.pi/4
-          local ax,az=cx+math.cos(a)*rad*.49,cz+math.sin(a)*rad*.49
-          local bx,bz=cx+math.cos(b)*rad*.49,cz+math.sin(b)*rad*.49
-          local function uv(x,z)return {rr[1]+(rr[3]-rr[1])*(.5+(x-cx)/(2*rad)),rr[2]+(rr[4]-rr[2])*(.24+(z-cz)/(4*rad))}end
-          local nn=faceNormal3({bx,base+h*.92,bz},{ax,base+h*.92,az},{cx,base+h,cz})
-          tri3(opaque,{bx,base+h*.92,bz},uv(bx,bz),nn,{ax,base+h*.92,az},uv(ax,az),nn,{cx,base+h,cz},uv(cx,cz),nn)
-        end
+        grid.stone.emit(grid.addStone,rr,cx,cz,base,rad,rad*.94,h,c.x*139+c.y*373+p[1],rad<.25)
       end
     end
     -- boulders first: they are not rock for their neighbours
@@ -28084,17 +29299,8 @@ end
           if r then
             local rr = subRect(r, swr[1] / 16, swr[2] / 16, swr[3] / 16, swr[4] / 16)
             local h = lerp(C.BOULDER_H_MIN, C.BOULDER_H_MAX, hash01(x, y, 71))
-            local bi, ti = C.BOULDER_INSET, C.BOULDER_TOP_INSET
-            local b = { { x0 + bi, z0 + bi }, { x1 - bi, z0 + bi }, { x1 - bi, z1 - bi }, { x0 + bi, z1 - bi } }
-            local t = { { x0 + ti, z0 + ti }, { x1 - ti, z0 + ti }, { x1 - ti, z1 - ti }, { x0 + ti, z1 - ti } }
-            local yt = g + h
-            for _, e in ipairs({ { 4, 3 }, { 3, 2 }, { 2, 1 }, { 1, 4 } }) do
-              local A, B, TA, TB = b[e[1]], b[e[2]], t[e[1]], t[e[2]]
-              local nn = faceNormal3({ A[1], g, A[2] }, { B[1], g, B[2] }, { TB[1], yt, TB[2] })
-              quadN(opaque, A[1], g, A[2], rr[1], rr[4], B[1], g, B[2], rr[3], rr[4],
-                TB[1], yt, TB[2], rr[3], rr[2], TA[1], yt, TA[2], rr[1], rr[2], nn[1], nn[2], nn[3])
-            end
-            hQuad(opaque, t[1][1], t[1][2], t[3][1], t[3][2], yt, rr)
+            local radius=.5-C.BOULDER_INSET
+            grid.stone.emit(grid.addStone,rr,x0+.5,z0+.5,g,radius,.92*radius,h,x*139+y*373+c.mid,false)
           end
           rockCells = rockCells + 1
         elseif c and c.caveShore then
@@ -28257,7 +29463,7 @@ end
                     end
                   end
                   if u0 then
-                    local faceTop = c.caveShoulder and not isRock(nc) and top-.15 or top
+                    local faceTop = c.caveShoulder and not isRock(nc) and top-radius or top
                     if d.name == "down" and hasFace and y == c.runB then
                       southFace(c, fx0, fx1, fz0, fz1, low, faceTop, u0, u1)
                     elseif fr then
@@ -28375,6 +29581,129 @@ end
     grid.nativeBondPortal=true
     return true
   end
+
+  if grid.route11Mouth or grid.doubleRims then (function()
+    local door=6
+    -- Both tiers use one closed outline per course, with four samples on each
+    -- rolled corner. Front and rear map to upright rows. Only cap texels face up.
+    local function tier(l,r,n,s,base,upper)
+      local cap=underRect(113)
+      local function key(x,z,dx,dz)
+        return {x,z,dx,dz}
+      end
+      local seg={}
+      local function span(a,b,mid,lo,hi,flip)
+        seg[#seg+1]={a,b,underRect(mid),lo or 0,hi or 1,flip}
+      end
+      local function turn(x,z,start,mid)
+        local prev
+        for i=0,4 do
+          local rad=(start+i/4)*math.pi/2
+          local dx,dz=math.cos(rad),math.sin(rad)
+          local p=key(x+dx,z+dz,dx,dz)
+          if prev then span(prev,p,mid,(i-1)/4,i/4)end
+          prev=p
+        end
+      end
+      for x=l+1,r-2 do
+        span(key(x,s,0,1),key(x+1,s,0,1),upper and 124 or (x==door and 169 or 121))
+        span(key(x+1,n,0,-1),key(x,n,0,-1),upper and 124 or 121,0,1,true)
+      end
+      local steps=math.ceil(s-n-2)
+      for i=1,steps do
+        local a=n+1+(s-n-2)*(i-1)/steps
+        local b=n+1+(s-n-2)*i/steps
+        span(key(l,a,-1,0),key(l,b,-1,0),upper and 115 or 112)
+        span(key(r,b,1,0),key(r,a,1,0),upper and 117 or 114)
+      end
+      turn(r-1,s-1,0,upper and 124 or 121)
+      turn(l+1,s-1,1,upper and 124 or 121)
+      turn(l+1,n+1,2,upper and 124 or 121)
+      turn(r-1,n+1,3,upper and 124 or 121)
+      local function point(p,j)
+        local a=j*math.pi/8
+        local inset=.48*(1-math.cos(a))
+        return {p[1]-inset*p[3],base+math.sin(a),p[2]-inset*p[4]}
+      end
+      local function vert(p,uv,u,v,nx,ny,nz)
+        vN(opaque,p[1],p[2],p[3],uv[1]+u*(uv[3]-uv[1]),uv[2]+v*(uv[4]-uv[2]),nx,ny,nz)
+      end
+      local function tri(a,b,c,uv,ua,va,ub,vb,uc,vc,nx,ny,nz)
+        local dx,dy,dz=b[1]-a[1],b[2]-a[2],b[3]-a[3]
+        local ex,ey,ez=c[1]-a[1],c[2]-a[2],c[3]-a[3]
+        local x,y,z=dy*ez-dz*ey,dz*ex-dx*ez,dx*ey-dy*ex
+        local len=math.sqrt(x*x+y*y+z*z)
+        if len<1e-9 then return end
+        if x*nx+y*ny+z*nz<0 then
+          b,c,ub,uc,vb,vc=c,b,uc,ub,vc,vb;x,y,z=-x,-y,-z
+        end
+        vert(a,uv,ua,va,x/len,y/len,z/len);vert(b,uv,ub,vb,x/len,y/len,z/len);vert(c,uv,uc,vc,x/len,y/len,z/len)
+      end
+      for _,e in ipairs(seg)do
+        local p,q,uv,u,v=e[1],e[2],e[3],e[4],e[5]
+        if e[6] then u,v=v,u end
+        local mouth=not upper and p[1]==door and q[1]==door+1 and p[2]==s and q[2]==s
+        if mouth then
+          -- Recess the dark source tile behind the lip. Side reveals and
+          -- soffit share the contour with the adjacent wall courses.
+          local back=s-.55
+          local shade=subRect(underRect(169),.44,.36,.49,.41)
+          local a,b,c,d={door,base,back},{door+1,base,back},{door+1,base+1,back},{door,base+1,back}
+          tri(a,b,c,uv,0,1,1,1,1,0,0,0,1)
+          tri(a,c,d,uv,0,1,1,0,0,0,0,0,1)
+          local left,right=point(p,4),point(q,4)
+          tri(d,c,right,shade,0,0,1,0,1,1,0,-1,0)
+          tri(d,right,left,shade,0,0,1,1,0,1,0,-1,0)
+          for j=1,4 do
+            for _,side in ipairs{p,q}do
+              local start,finish=point(side,j-1),point(side,j)
+              local far={side[1],finish[2],back}
+              local near={side[1],start[2],back}
+              local nx=side==p and 1 or -1
+              tri(start,finish,far,shade,0,0,0,1,1,1,nx,0,0)
+              tri(start,far,near,shade,0,0,1,1,1,0,nx,0,0)
+            end
+          end
+        else for j=1,4 do
+          local a,b,c,d=point(p,j-1),point(q,j-1),point(q,j),point(p,j)
+          local top,bot=base+1-c[2],base+1-a[2]
+          tri(a,b,c,uv,u,bot,v,bot,v,top,p[3],1,p[4])
+          tri(a,c,d,uv,u,bot,v,top,u,top,p[3],1,p[4])
+        end end
+      end
+      -- Planar lid tiled at native density, with separate corner fans.
+      local y=base+1
+      local function rect(x,z,w,h)
+        hQuad(opaque,x,z,x+w,z+h,y,subRect(cap,0,0,w,h))
+      end
+      for x=l+1,r-2 do
+        rect(x,n+.48,1,.52);rect(x,s-1,1,.52)
+        for z=n+1,s-1-.00001 do rect(x,z,1,math.min(1,s-1-z))end
+      end
+      for z=n+1,s-1-.00001 do
+        local h=math.min(1,s-1-z)
+        rect(l+.48,z,.52,h);rect(r-1,z,.52,h)
+      end
+      for _,e in ipairs(seg)do
+        local a,b=e[1],e[2]
+        if a[3]~=b[3] or a[4]~=b[4] then
+          local cx,cz=a[1]-a[3],a[2]-a[4]
+          local p,q=point(a,4),point(b,4)
+          local u,v=cx==l+1 and 1 or 0,math.abs(cz-(n+1))<.01 and 1 or 0
+          tri({cx,y,cz},p,q,cap,u,v,u+p[1]-cx,v+p[3]-cz,u+q[1]-cx,v+q[3]-cz,0,1,0)
+        end
+      end
+    end
+    if grid.route11Mouth then
+      tier(4,10,4,8,.75,false)
+      tier(5,9,4.52,7.48,1.75,true)
+    end
+    for _,hill in ipairs(grid.doubleRims or {})do
+      door=hill.door
+      tier(hill.l,hill.r,hill.n,hill.s,.75,false)
+      tier(hill.l+1,hill.r-1,hill.n+.52,hill.s-.52,1.75,true)
+    end
+  end)()end
 
   grid.bondPortalInstall()
   local treeOccluders = {}
@@ -28544,7 +29873,7 @@ end
   -- the middle column) as a crossed pair of cards FOUNTAIN_SPRAY_H tall
   ;(function()
     for _, comp in ipairs(compList) do
-      if comp.kind == "fountain" then
+      if comp.kind == "fountain" and not comp.liveBasin then
         local gy = math.huge
         for _, c in ipairs(comp.cells) do if c.hgt < gy then gy = c.hgt end end
         local x0, x1, z0, z1 = comp.minX + 0.0, comp.maxX + 1.0, comp.minY + 0.0, comp.maxY + 1.0
@@ -29079,13 +30408,20 @@ grid.celadonRoofFascia=function(comp,ex0,ex1,ez0,ez1,wall,top,touch,starts)
  for li,list in ipairs{opaque,cutoutOver}do for i=#list,starts[li]+1,-1 do list[i]=nil end end
  local begin=#cutoutOver
  if not touch.down then quad(cutoutOver,{ex0,top,ez1},{ex1,top,ez1},{ex1,wall,ez1},{ex0,wall,ez1},r,N_S)end
- if not touch.up then quad(cutoutOver,{ex1,top,ez0},{ex0,top,ez0},{ex0,wall,ez0},{ex1,wall,ez0},r,N_N)end
- if not touch.left then quad(cutoutOver,{ex0,top,ez0},{ex0,top,ez1},{ex0,wall,ez1},{ex0,wall,ez0},r,N_W)end
+ -- Touch flags describe footprints, not roof heights. Keep the exposed
+ -- courses above lower neighbours and stop at equal or taller walls.
+ local tallSouth=comp.minX==20 and comp.minY==29
+ local westPair=comp.minX==16 and comp.minY==26
+ if not touch.up or tallSouth then quad(cutoutOver,{ex1,top,ez0},{ex0,top,ez0},{ex0,wall,ez0},{ex1,wall,ez0},r,N_N)end
+ if not touch.left or westPair or tallSouth then quad(cutoutOver,{ex0,top,ez0},{ex0,top,ez1},{ex0,wall,ez1},{ex0,wall,ez0},r,N_W)end
  -- North Low3 meets a lower Pokemon Center: the shared wall does not
  -- cover this exposed slab edge. Retain the native trim above that join.
  local low3East=comp.minX==42 and comp.minY==8 and comp.maxX==45 and comp.maxY==11
    and wall==3 and top==3.25 and ex1==46
- if not touch.right or low3East then quad(cutoutOver,{ex1,top,ez1},{ex1,top,ez0},{ex1,wall,ez0},{ex1,wall,ez1},r,N_E)end
+ local eastEnd=westPair and math.min(29,ez1) or ez1
+ if not touch.right or low3East or westPair or (comp.minX==4 and comp.minY==25) or (comp.minX==27 and comp.minY==5) then
+  quad(cutoutOver,{ex1,top,eastEnd},{ex1,top,ez0},{ex1,wall,ez0},{ex1,wall,eastEnd},r,N_E)
+ end
  for i=begin+1,#cutoutOver,3 do local a,b,c=cutoutOver[i],cutoutOver[i+1],cutoutOver[i+2]
   if dot3(cross3(sub3(b,a),sub3(c,a)),{a[6],a[7],a[8]})<0 then cutoutOver[i+1],cutoutOver[i+2]=c,b end
   for j=i,i+2 do cutoutOver[j].nativeCeladonFascia=true end
@@ -29206,6 +30542,147 @@ end
 
   -- Exact guarded Cinnabar source profile only. Hidden roof backing and dormer
   -- returns are reconstructed from this roof's native brown/gray texels.
+  -- Cinnabar: the two native profiles above have already verified the layers
+  -- and cell signatures. Native facade pixels are 1/16 of a wall unit.
+  grid.mansionEntry=function(comp,x,bi,y0,y1,z)
+    if not (comp.nativeBuildingProfile and comp.nativeBuildingProfile.nativeMansionRoof)
+      or x<7 or x>9 then return false end
+    local function pick(mid,u,v,w,h,over)
+      local r=over and overRect(mid) or underRect(mid)
+      local px=math.floor(r[1]*atlas.w)+u
+      local py=math.floor(r[2]*atlas.h)+v
+      return {(px+.04)/atlas.w,(py+.04)/atlas.h,(px+w-.04)/atlas.w,(py+h-.04)/atlas.h}
+    end
+    local front={0,0,1}
+    local mid=at(x,4-bi).mid
+    local top=bi==2
+    local dst=top and cutoutOver or opaque
+    local u=x==7 and 8 or 0
+    local width=x==8 and 16 or 8
+    local l=x+u/16
+    local r=l+width/16
+    if x~=8 then
+      local a=x==7 and 0 or 8
+      wallQuad(dst,x+a/16,z,x+(a+8)/16,z,y0,y1,pick(mid,a,0,8,16,top),front)
+    end
+    -- The existing inset door, threshold and jambs stay on the warp.
+    if not top and x==8 then
+      local e=z+7/16
+      wallQuad(cutoutOver,l,e,r,e,y1-6/16,y1,pick(mid,0,0,16,6,true),front)
+      hQuad(opaque,l,z,r,e,y1-6/16,pick(677,14,6,1,1),DOWN)
+      return false
+    end
+    local g=comp.groundY
+    local e=z+7/16
+    local shadow=pick(677,14,6,1,1)
+    if top then
+      wallQuad(dst,l,z,r,z,y1-2/16,y1,pick(mid,u,0,width,2,true),front)
+      wallQuad(opaque,l,z,r,z,y0,y1-2/16,shadow,front)
+      -- Recessed checkered canopy, with a shallow pitch and a surrounded edge.
+      local back,lip=y1-2/16,y0+4/16
+      local a=pick(mid,u,2,width,10,true)
+      fanN(cutoutOver,{{{l,back,z},{a[1],a[2]}},{{r,back,z},{a[3],a[2]}},
+        {{r,lip,e},{a[3],a[4]}},{{l,lip,e},{a[1],a[4]}}},norm3({0,e-z,back-lip}))
+      wallQuad(dst,l,e,r,e,y0,lip,pick(mid,u,12,width,4,true),front)
+      hQuad(opaque,l,z,r,e,y0,shadow,DOWN)
+      if x~=8 then
+        local side=x==7 and l or r
+        local n={x==7 and -1 or 1,0,0}
+        local uv=pick(677,11,2,1,1)
+        local t={uv[1],uv[2]}
+        fanN(opaque,{{{side,y0,z},t},{{side,back,z},t},{{side,lip,e},t},{{side,y0,e},t}},n)
+      end
+    else
+      wallQuad(opaque,l,z,r,z,y0,y1,shadow,front)
+      -- Native lintel returns and paired short piers. Keep the doorway clear.
+      wallQuad(opaque,l,e,r,e,y1-6/16,y1,pick(mid,u,0,width,6),front)
+      for _,v in ipairs{x==7 and l or r} do
+        wallQuad(opaque,v,z,v,e,y1-6/16,y1,pick(mid,u,0,1,6),{v==l and -1 or 1,0,0})
+      end
+      local function post(a,b,lo,hi,depth,src,row,rows)
+        wallQuad(opaque,a,e,b,e,lo,hi,pick(mid,src,row,(b-a)*16,rows),front)
+        wallQuad(opaque,a,e-depth,a,e,lo,hi,pick(mid,src+1,row,1,rows),{-1,0,0})
+        wallQuad(opaque,b,e,b,e-depth,lo,hi,pick(mid,src+2,row,1,rows),{1,0,0})
+        if depth<7/16 then wallQuad(opaque,b,e-depth,a,e-depth,lo,hi,pick(mid,src,row,(b-a)*16,rows),{0,0,-1}) end
+      end
+      post(l+1/16,r-1/16,g+3/16,g+10/16,5/16,u+1,6,7)
+      post(l,r,g,g+3/16,7/16,u,13,3)
+      hQuad(opaque,l,z,r,e,g+3/16,pick(mid,u,14,8,1))
+      hQuad(opaque,l,z,r,e,g+10/16,shadow,DOWN)
+    end
+    return true
+  end
+  grid.labWalls=function(comp)
+    -- Keep the flat central facade, its glass, and the native recessed door.
+    -- The end tiles contain projected ground. Close them around the arc instead.
+    for j,list in ipairs({opaque,cutoutOver}) do
+      local first=comp.labWalls[j]+1
+      local k=first
+      for i=first,#list,3 do
+        local a,b,c=list[i],list[i+1],list[i+2]
+        if math.min(a[1],b[1],c[1])>=6 and math.max(a[1],b[1],c[1])<=11
+            and math.min(a[3],b[3],c[3])>9.5 then
+          list[k],list[k+1],list[k+2]=a,b,c;k=k+3
+        end
+      end
+      for i=#list,k,-1 do list[i]=nil end
+    end
+    local g=comp.groundY
+    local function paint(mid,u,v,over)
+      local r=over and overRect(mid) or underRect(mid)
+      local x=(math.floor(r[1]*atlas.w)+u+.5)/atlas.w
+      local y=(math.floor(r[2]*atlas.h)+v+.5)/atlas.h
+      return {x,y,x,y}
+    end
+    local trim={paint(697,15,15),paint(697,15,13),paint(697,15,12),paint(697,15,10)}
+    local function course(ax,az,bx,bz,n,t)
+      local function strip(a,b,uv)
+        wallQuad(opaque,ax,az,bx,bz,g+a/16,g+b/16,uv,n)
+      end
+      strip(0,2,trim[1]);strip(2,3,trim[2]);strip(3,4,trim[3]);strip(4,8,trim[4])
+      strip(8,24,t)
+    end
+    local panel=paint(697,15,4)
+    for x=6,10 do
+      if x==8 then course(9,7,8,7,{0,0,-1},panel)
+      else
+        local donor=16-x
+        local r=underRect(at(donor,9).mid)
+        wallQuad(opaque,x+1,7,x,7,g,g+1,r,{0,0,-1})
+        local a=overRect(at(donor,8).mid)
+        wallQuad(cutoutOver,x+1,7,x,7,g+1,g+1.5,subRect(a,0,8/16,1,1),{0,0,-1})
+      end
+    end
+    -- The native 16-pixel end pieces wrap around the same arch as the ribs.
+    -- Sample only opaque shell colors, never sand, grass or a route outline.
+    for _,sign in ipairs{-1,1} do
+      local center=sign<0 and 6 or 11
+      local endMid=sign<0 and 680 or 692
+      local function ring(i,j)
+        local a,b=math.pi*i/20,math.pi*j/16
+        return {center+sign*math.sin(a)*math.sin(b),g+1.5+1.25*math.sin(a)*math.cos(b),8.5-1.5*math.cos(a)}
+      end
+      for i=0,19 do
+        local p,q=ring(i,8),ring(i+1,8)
+        local n=norm3({sign*(q[3]-p[3]),0,sign*(p[1]-q[1])})
+        course(p[1],p[3],q[1],q[3],n,panel)
+        for j=0,7 do
+          local a,b,c,d=ring(i,j),ring(i+1,j),ring(i+1,j+1),ring(i,j+1)
+          local s=math.floor(12.99*math.sin((j+.5)*math.pi/16))
+          local col=sign<0 and 15-s or s
+          local row=math.min(15,math.floor(2+math.abs(i-9.5)*1.4))
+          local uv=paint(endMid,col,row,true)
+          local t={uv[1],uv[2]}
+          local normal=norm3({sign*math.sin((i+.5)*math.pi/20)*math.sin((j+.5)*math.pi/16),
+            math.sin((i+.5)*math.pi/20)*math.cos((j+.5)*math.pi/16)/1.25,-math.cos((i+.5)*math.pi/20)/1.5})
+          local pts={{a,t},{b,t}}
+          if i<19 then pts[#pts+1]={c,t} end
+          if i>0 then pts[#pts+1]={d,t} end
+          fanN(cutoutOver,pts,normal)
+        end
+      end
+    end
+  end
   grid.mansionRoof=function(comp,ex0,ex1,ez0,ez1)
     local wall=comp.wallTopY
     local eave=wall+8/16
@@ -30484,7 +31961,7 @@ end
     local pier=(owner>=32 and owner<48)or(owner>=96 and owner<112)
     local inner=(owner>=33 and owner<47)or(owner>=97 and owner<111)
     if pier and (py>=52 or py==51 and inner)then return 15-5/16 end
-    return 15.2-math.max(0,7-px,px-136)/16
+    return 15.2-math.max(0,6-px,px-138)/16
   end
   grid.deptUnitGuard=function(comp)
     if not comp.deptBays or C.FOLD_25D==false or input.mapId~="FR_CELADON_CITY"
@@ -30530,7 +32007,7 @@ end
     -- height once before the original source-to-depth mapping.
     local z0,z1=5.4,15.2
     local function Z(py)return z0+py*(z1-z0)/64 end
-    local bodyBack,bodyFront=Z(12),Z(54)
+    local bodyBack,bodyFront=Z(54)-8/3.5,Z(54)
     local raised=roofY+12/16
     -- Remove the old flat unit art, including its old projected rear strip.
     -- Clip only roof-UP polygons in this component's emitted tail.
@@ -30637,46 +32114,24 @@ end
     end
     local a,b=(xlo-9)*16,(xhi-9)*16
     -- Exposed deck behind the unprojected unit; no duplicate top below it.
-    face(a,b,0,12,function(x,y)return {9+x/16,roofY,Z(y)}end,UP,true)
+    -- Unproject the usable terrace once. Continue the adjacent ribbed roof
+    -- behind the landing instead of duplicating the playable floor.
+    face(a,b,0,38,function(x,y)return {9+x/16,roofY,z0+(bodyBack-z0)*y/38}end,UP,true)
     -- A level native cream lid; the drawn rail belongs to upright geometry.
     do
       local list,r,tx,ty=source(40,20)
       local uv={(math.floor(r[1]*atlas.w)+tx+.5)/atlas.w,(math.floor(r[2]*atlas.h)+ty+.5)/atlas.h}
-      fanN(list,{{{xlo,raised,bodyBack},uv},{{xhi,raised,bodyBack},uv},{{xhi,raised,bodyFront},uv},{{xlo,raised,bodyFront},uv}},UP)
+      -- The descending steps occupy the volume below the eastern landing.
+      local function lid(l,r,z,Z)
+        l,r=math.max(l,xlo),math.min(r,xhi)
+        if r>l then fanN(list,{{{l,raised,z},uv},{{r,raised,z},uv},{{r,raised,Z},uv},{{l,raised,Z},uv}},UP) end
+      end
+      local x,X=11+(16-.55)/3.5,11+(17.85-.55)/3.5
+      local z,Z=bodyFront-(9.25-5.5)/3.5,bodyFront-(9.25-7.5)/3.5
+      lid(11,x,bodyBack,bodyFront);lid(X,16,bodyBack,bodyFront)
+      lid(x,X,bodyBack,z);lid(x,X,Z,bodyFront)
     end
-    -- Solid rails and posts, including their caps and inner faces. All four
-    -- sides share one height, section and native colour palette. Clip each
-    -- piece to its source component so the x13 assembly seam stays closed.
-    local function colour(px,py)
-      local list,r,tx,ty=source(px,py)
-      return {list,{(math.floor(r[1]*atlas.w)+tx+.5)/atlas.w,(math.floor(r[2]*atlas.h)+ty+.5)/atlas.h}}
-    end
-    local dark,pale,shade=colour(36,38),colour(39,40),colour(39,39)
-    local function box(x0,x1,y0,y1,z0,z1)
-      x0,x1=math.max(xlo,x0),math.min(xhi,x1)
-      if x1-x0<1e-9 then return end
-      local function q(c,n,p1,p2,p3,p4)fanN(c[1],{{p1,c[2]},{p2,c[2]},{p3,c[2]},{p4,c[2]}},n)end
-      q(pale,UP,{x0,y1,z0},{x1,y1,z0},{x1,y1,z1},{x0,y1,z1})
-      q(dark,{0,-1,0},{x0,y0,z1},{x1,y0,z1},{x1,y0,z0},{x0,y0,z0})
-      q(dark,N_N,{x1,y1,z0},{x0,y1,z0},{x0,y0,z0},{x1,y0,z0})
-      q(shade,N_S,{x0,y1,z1},{x1,y1,z1},{x1,y0,z1},{x0,y0,z1})
-      q(dark,N_W,{x0,y1,z0},{x0,y1,z1},{x0,y0,z1},{x0,y0,z0})
-      q(shade,N_E,{x1,y1,z1},{x1,y1,z0},{x1,y0,z0},{x1,y0,z1})
-    end
-    local w,h=1/16,8/16
-    local xa,xb,za,zb=11,16,bodyBack,bodyFront
-    for _,y in ipairs{raised,raised+h-w}do
-      box(xa,xb,y,y+w,za,za+w);box(xa,xb,y,y+w,zb-w,zb)
-      box(xa,xa+w,y,y+w,za+w,zb-w);box(xb-w,xb,y,y+w,za+w,zb-w)
-    end
-    local nx=math.ceil((xb-xa-w)/(6/16));local nz=math.ceil((zb-za-w)/(6/16))
-    for k=0,nx do local x=xa+k*(xb-xa-w)/nx
-      box(x,x+w,raised+w,raised+h-w,za,za+w);box(x,x+w,raised+w,raised+h-w,zb-w,zb)
-    end
-    for k=1,nz-1 do local z=za+k*(zb-za-w)/nz
-      box(xa,xa+w,raised+w,raised+h-w,z,z+w);box(xb-w,xb,raised+w,raised+h-w,z,z+w)
-    end
-    comp.nativeDeptRail={bottom=raised-.5,top=raised+h-.5,section=w,postIntervals={nx,nz},bounds={xa,xb,za,zb}}
+    -- StoreDeck supplies the actual open rails on both views.
     face(a,b,42,54,function(x,y)return {9+x/16,roofY+(54-y)/16,bodyFront}end,N_S,false,true)
     -- Opaque rear and sides use the native plain front-frame column, not
     -- repeated front glazing. Both halves share exact x13 seams.
@@ -30722,14 +32177,30 @@ end
       for i=starts[li]+1,#list,3 do if i%6144<3 then deps.yieldSafe() end 
         local a,b,c=list[i],list[i+1],list[i+2];local p={a,b,c}
         local lo,hi=math.min(originalY[a],originalY[b],originalY[c]),math.max(originalY[a],originalY[b],originalY[c])
-        if lo>=6.75-1e-8 then
+        if hi<=6.75+1e-8 and math.abs(a[6])>.999 and
+           ((a[1]==9 and b[1]==9 and c[1]==9) or (a[1]==18 and b[1]==18 and c[1]==18))
+           and math.min(a[3],b[3],c[3])>=14.3125-1e-7 and math.max(a[3],b[3],c[3])>14.3125 then
+          p={}
+        elseif lo>=6.75-1e-8 then
           -- Original south parapet would overlap the new cornice.
           if not(a[8]>.99 and hi<=7.020001 and a[3]>15.19)then
             for _,v in ipairs(p)do if not moved[v]then v[2]=v[2]-.5;moved[v]=true end end
           else p={}end
         elseif hi>6.25 and a[8]<=0 then p=clip(p,2,6.25) end
-        if #p>=3 and math.min(p[1][2],p[2][2],p[3][2])>=6-1e-8 then
-          p=clip(p,nil,5.7625,{-1,1});if #p>=3 then p=clip(p,nil,32.7,{1,1})end
+        if #p>=3 then
+          -- The parapet owns a continuous edge strip. Retain the native
+          -- ribbed deck in the middle and all of the raised stair unit.
+          if lo>=6.75-1e-8 and hi<=7.020001 then
+            if a[7]>.99 and lo<7.01 then
+              p=clip(p,nil,-9.5,{-1,0});p=clip(p,1,17.5)
+              p=clip(p,nil,-6.625,{0,-1});p=clip(p,3,14.7)
+            else p={} end
+          elseif math.abs(a[7])<.01 and math.min(a[3],b[3],c[3])<6.375 and hi<=6.75001 then
+            -- Replace the whole back plane, including the split in the middle.
+            p=clip(p,nil,-6.375,{0,-1})
+          elseif math.min(p[1][2],p[2][2],p[3][2])>=6-1e-8 then
+            p=clip(p,nil,5.825,{-1,1});p=clip(p,nil,32.825,{1,1})
+          end
         end
         append(keep,p,lo>=6.75-1e-8 or hi>6.25 and a[8]<=0)
       end
@@ -30740,7 +32211,7 @@ end
     -- the recessed pier crown silhouette and the lip underside, without a
     -- duplicate hidden front sheet.
     local function uv(px,py)
-      px=math.max(2,math.min(141,px));py=math.floor(py)-math.max(0,7-px,px-136)
+      px=math.max(2,math.min(141,px));py=math.floor(py)-math.max(0,6-px,px-138)
       local c=at(9+math.floor(px/16),6+math.floor(py/16));local tx,ty=px%16,py%16
       local o=c.hasOver and atlas.texels(c.mid,'over');local over=o and o[ty*16+tx+1]and o[ty*16+tx+1]>=0
       local r=over and overRect(c.mid)or underRect(c.mid)
@@ -30754,7 +32225,7 @@ end
       for py=48,55 do
         local ya,yb=6+(55-py)/16,6+(56-py)/16
         local za,zb=grid.deptCorniceDepth(px,py,px+.5),grid.deptCorniceDepth(px+1,py,px+.5)
-        if py==55 then quad(px,py,{xa,ya,15-5/16},{xb,ya,15-5/16},{xb,ya,zb},{xa,ya,za},{0,-1,0})end
+        if py==55 then quad(px,py,{xa,ya,15-(5+math.max(0,6-px,px-138))/16},{xb,ya,15-(5+math.max(0,5-px,px-137))/16},{xb,ya,zb},{xa,ya,za},{0,-1,0})end
         if py<55 then
           local na,nb=grid.deptCorniceDepth(px,py+1,px+.5),grid.deptCorniceDepth(px+1,py+1,px+.5)
           if math.abs(za-na)+math.abs(zb-nb)>1e-8 then
@@ -30764,6 +32235,123 @@ end
         if px<143 then local n=grid.deptCorniceDepth(px+1,py,px+1.5)
           if math.abs(n-zb)>1e-8 then quad(px,py,{xb,ya,zb},{xb,yb,zb},{xb,yb,n},{xb,ya,n},zb>n and N_E or N_W)end
         end
+      end
+    end
+    -- Reclaim only ground emitted by these native entrance and plinth
+    -- cells. Keep the shadow and the path edges below the painted facade.
+    local feet={677,678,366,679,686,678,366,679,680}
+    for x=comp.minX,comp.maxX do
+      local door=x==11 or x==15
+      local z=door and 14 or 15
+      local cell=at(x,z)
+      if cell and cell.mid==(door and 660 or feet[x-8]) and cell.storeFloor and cell.storeFloorEnd and at(x,15).mid==feet[x-8] then
+        local r=underRect(feet[x-8])
+        local start=door and 0 or 3
+        for i=cell.storeFloor,cell.storeFloorEnd,3 do
+          local a,b,c=opaque[i],opaque[i+1],opaque[i+2]
+          if a[2]==.75 and b[2]==.75 and c[2]==.75 and a[7]>.99 then
+            for _,v in ipairs({a,b,c})do
+              v[4]=r[1]+(r[3]-r[1])*(v[1]-x)
+              v[5]=r[2]+(r[4]-r[2])*(start/16+(1-start/16)*(v[3]-z))
+            end
+          end
+        end
+      end
+    end
+    -- One continuous ring, emitted once across the two storefront sections.
+    -- Each bevel has equal X/Z runs. Sample native materials at texel centres
+    -- so the lawn beyond the parapet cannot bleed into a side or soffit.
+    if comp.minX==9 then
+      local function paint(mid,tx,ty,over)
+        local r=over and overRect(mid) or underRect(mid)
+        return {over and cutoutOver or opaque,{(math.floor(r[1]*atlas.w)+tx+.5)/atlas.w,(math.floor(r[2]*atlas.h)+ty+.5)/atlas.h}}
+      end
+      local ink,lavender,shine=paint(681,1,8),paint(681,3,8),paint(681,6,8)
+      local white,grey,deck=paint(642,8,2,true),paint(642,8,4,true),paint(642,8,7,true)
+      local function patch(mat,a,b,c,d,n)
+        local t=mat[2]
+        if not n then
+          local dx,dz=b[1]-a[1],b[3]-a[3]
+          local len=math.sqrt(dx*dx+dz*dz)
+          n={dz/len,0,-dx/len}
+        end
+        local pts={}
+        for _,p in ipairs({a,b,c,d}) do
+          local dupe=false
+          for _,q in ipairs(pts) do
+            local v=q[1]
+            if v[1]==p[1] and v[2]==p[2] and v[3]==p[3] then dupe=true;break end
+          end
+          if not dupe then pts[#pts+1]={p,t} end
+        end
+        fanN(mat[1],pts,n)
+      end
+      local function loop(y,l,r,z,Z,k)
+        return {{l+k,y,z},{r-k,y,z},{r,y,z+k},{r,y,Z-k},
+          {r-k,y,Z},{l+k,y,Z},{l,y,Z-k},{l,y,z+k}}
+      end
+      local function rim(y,d)
+        return loop(y,9+d,18-d,5.4+d,15.2-d,.375*(1-2*d))
+      end
+      local function join(mat,a,b,n,filter)
+        for i=1,8 do if not filter or filter[i] then
+          local j=i%8+1
+          patch(mat,a[i],a[j],b[j],b[i],n)
+        end end
+      end
+      local function wall(y)return loop(y,9,18,6,14.6875,.375)end
+      local back={[1]=true,[2]=true,[8]=true}
+      local wrap={[1]=true,[2]=true,[3]=true,[7]=true,[8]=true}
+      local cap=rim(6.5,0)
+      join(ink,cap,rim(6.5,.0625),UP)
+      join(white,rim(6.5,.0625),rim(6.5,.25),UP)
+      join(grey,rim(6.5,.25),rim(6.5,.3125),UP)
+      join(deck,rim(6.5,.3125),rim(6.5,.5),UP)
+      patch(deck,{9.5,6.5,5.9},{17.5,6.5,5.9},{17.5,6.5,6.625},{9.5,6.5,6.625},UP)
+      join(shine,cap,rim(6.4375,0),nil,wrap)
+      join(lavender,rim(6.4375,0),rim(6.3125,0),nil,wrap)
+      join(ink,rim(6.3125,0),rim(6.25,0),nil,wrap)
+      join(lavender,rim(6.25,0),wall(6.25),{0,-1,0},back)
+      join(ink,wall(.75),wall(.875),nil,back)
+      join(lavender,wall(.875),wall(6.0625),nil,{true})
+      -- Upright, one-texel arrises frame each angled rear return.
+      for _,sign in ipairs({1,-1}) do
+        local base=sign==1 and 9 or 18
+        -- Uncovering the back bevel also exposes a triangular piece of
+        -- lawn and the adjoining shop's previously culled common wall.
+        local turf=paint(642,8,1,false)
+        patch(turf,{base,.75,6},{base,.75,6.375},{base+sign*.375,.75,6},{base+sign*.375,.75,6},UP)
+        patch(ink,{base,.75,6},{base,.75,6.375},{base,5,6.375},{base,5,6},sign==1 and N_E or N_W)
+        local function point(k,h)return {base+sign*k/16,h,6.375-k/16}end
+        for k=0,5 do
+          local color=(k==0 or k==5) and ink or k==4 and shine or lavender
+          patch(color,point(k,.875),point(k+1,.875),point(k+1,6.0625),point(k,6.0625),{-sign*.70710678,0,-.70710678})
+        end
+      end
+      join(shine,wall(6.0625),wall(6.125),nil,back)
+      join(ink,wall(6.125),wall(6.25),nil,back)
+      -- Solid building cells did not get a walkable floor. Close only
+      -- the footprints exposed behind the recessed front, up to row 15.
+      local shade=paint(686,8,3,false)
+      local turf=paint(642,8,1,false)
+      -- Two texels of contact shadow follow the returns rather than
+      -- projecting a rectangular shadow out to the edge of each bay.
+      for _,r in ipairs({{0,6,11,5},{6,11,5,5},{11,16,5,0},{16,24,0,0},{24,29,0,5},{29,32,5,5},
+          {48,51,5,5},{51,56,5,0},{56,88,0,0},{88,93,0,5},{93,96,5,5},
+          {112,115,5,5},{115,120,5,0},{120,128,0,0},{128,133,0,5},{133,138,5,5},{138,144,5,11}}) do
+        local function p(u,d)return {9+u/16,.75,15-d/16} end
+        local x,X,a,b=r[1],r[2],r[3],r[4]
+        local f,g=math.max(0,a-2),math.max(0,b-2)
+        patch(shade,p(x,a),p(X,b),p(X,g),p(x,f),UP)
+        if f>0 or g>0 then
+          local u,v=x,X
+          if g==0 then patch(turf,p(u,f),p(v,0),p(u,0),p(u,0),UP)
+          elseif f==0 then patch(turf,p(v,g),p(u,0),p(v,0),p(v,0),UP)
+          else patch(turf,p(u,f),p(v,g),p(v,0),p(u,0),UP) end
+        end
+      end
+      for _,x in ipairs({9,18})do
+        patch(lavender,{x,6,14.3125},{x,6,14.825},{x,6.25,14.825},{x,6.25,14.3125},x==9 and N_W or N_E)
       end
     end
     -- Recount the emitted roof assembly after replacement. Horizontal bay
@@ -31322,13 +32910,18 @@ end
   grid.deptFront = function(comp, x, bi, band, gy)
     if not comp.deptBays then return false end
     local front = comp.maxY + 1
+    -- The painted outside strips turn back six native pixels to the
+    -- last solid side panel. Leave all three glazed bays independent.
+    local function bevel(u)
+      return comp.deptUnitStarts and math.max(0,6-u,u-138) or 0
+    end
     local function profile(px)
       for _,r in ipairs({{11,16,24,29},{51,56,88,93},{115,120,128,133}}) do
         if px >= r[1] and px <= r[4] then
           return math.max(0, r[2] - px, px - r[3]), true
         end
       end
-      return 5, false
+      return 5+bevel(px), false
     end
     local function source(px, py)
       py = math.floor(py + .5)
@@ -31346,7 +32939,7 @@ end
       local d, bay = profile(px + .5)
       local da, db = profile(px), profile(px + 1)
       -- Outside a bay, both ends belong to the recessed main wall.
-      if not bay then da, db = 5, 5 end
+      if not bay then da, db = 5+bevel(px), 5+bevel(px+1) end
       local xa, xb = 9 + px / 16, 9 + (px + 1) / 16
       local function strips(a, b, above)
         if above and comp.deptUnitStarts then b=math.min(b,92) end
@@ -31393,9 +32986,13 @@ end
           elseif bay then py = 146 - (h + .5) - d
           else py = 143 - h end
           local samplePx,samplePy=px,py
+          if not above and comp.deptUnitStarts and (px<8 or px>=136) then
+            samplePx=math.max(1,math.min(142,px))
+            samplePy=py-math.max(0,8-samplePx,samplePx-135)
+          end
           if above and comp.deptUnitStarts then
             samplePx=math.max(2,math.min(141,px))
-            samplePy=py-math.max(0,7-samplePx,samplePx-136)
+            samplePy=py-math.max(0,6-samplePx,samplePx-137)
           end
           local list,r,mid,tx,ty = source(samplePx,samplePy)
           local za,zb
@@ -32177,7 +33774,76 @@ end
   end
   -- (the side walls' / plinths' front row stops at a folded corner; key
   -- "L" / "R" or side 1 / 2; bi = the band, nil = any)
+  -- Silph's two outside half-tiles depict a 45 degree return. The exact
+  -- SilphProfiles guard checks the ten stories and both native art layers.
+  grid.silphFront = function(comp,x,bi,base,ov,y0,y1,z)
+    local left = x == comp.minX
+    local a,b = left and .5 or 0, left and 1 or .5
+    local edge = left and x or x+1
+    local ax,az,bx,bz = x+(left and 0 or .5), z-(left and .5 or 0),
+                         x+(left and .5 or 1), z-(left and 0 or .5)
+    local normal = {left and -.70710678 or .70710678,0,.70710678}
+    local function panel(list,r,c,top,bottom,start,finish)
+      local u = ((left and c or 15-c)+.5)/16
+      wallQuad(list,ax,az,bx,bz,y1-finish/16,y1-start/16,subRect(r,u,top/16,u,bottom/16),normal)
+    end
+    local list,r = ov and cutoutOver or opaque,ov or base
+    -- Keep the lifted window overlays joined at the next bay and
+    -- bring them back to the wall plane at the start of the turn.
+    local lift = ov and C.FACADE_OVER_LIFT or 0
+    if ov then wallQuad(opaque,x+a,z,x+b,z,y0,y1,subRect(base,a,0,b,1),N_S) end
+    local function flat(rect,top,bottom)
+      wallQuad(list,x+a,z+(left and 0 or lift),x+b,z+(left and lift or 0),
+        y1-bottom/16,y1-top/16,rect,N_S)
+    end
+    if bi==1 then
+      -- Only the sidewalk triangle remains here. The octagonal soffit
+      -- meets the angled wall directly at the top.
+      local tex=underRect(748)
+      local function cap(xx,zz)
+        return {tex[1]+(xx-x)*(tex[3]-tex[1]),tex[2]+(zz-z+1)*(tex[4]-tex[2])}
+      end
+      tri3(opaque,{ax,y0,az},cap(ax,az),UP,{edge,y0,z},cap(edge,z),UP,{bx,y0,bz},cap(bx,bz),UP)
+      -- Stop the diagonal at the gold course. The final five rows
+      -- in 728/731 are sidewalk pixels, not vertical corner art.
+      flat(subRect(base,left and 9/16 or 0,0,left and 1 or 7/16,11/16),0,11)
+      flat(subRect(base,a,9.5/16,b,9.5/16),11,16)
+      panel(opaque,base,8,0,1,0,2)
+      panel(opaque,base,8,1,6,2,7)
+      panel(opaque,base,8,8.5,8.5,7,16)
+    else
+      flat(subRect(r,a,0,b,1),0,16)
+      -- The flat edge column carries the level lintel. At column 4
+      -- the bright return is projected four rows higher in the art.
+      panel(list,r,8,0,8,0,8)
+      panel(list,r,4,5,bi==2 and 10 or 12,8,16)
+    end
+  end
+
+  -- The same projected sidewalk spans the base up to the two doorway
+  -- jambs. Continue the gray course without touching the glass or door.
+  grid.silphBase = function(comp,x,r,y0,y1,z)
+    wallQuad(opaque,x,z,x+1,z,y0+5/16,y1,subRectV(r,0,11/16),N_S)
+    local offset=x-comp.minX-4
+    if math.abs(offset)>1 then
+      wallQuad(opaque,x,z,x+1,z,y0,y0+5/16,subRectV(r,9.5/16,9.5/16),N_S)
+      return
+    end
+    -- 699/701 have a dark jamb outline that steps inward on row 15.
+    local u=offset<0 and .25 or .75
+    local gray=subRect(r,u,9.5/16,u,9.5/16)
+    local function jamb(top,bottom,width)
+      local a,b=offset<0 and 0 or 1-width,offset<0 and width or 1
+      local c,d=offset<0 and width or 0,offset<0 and 1 or 1-width
+      wallQuad(opaque,x+a,z,x+b,z,y1-bottom,y1-top,gray,N_S)
+      wallQuad(opaque,x+c,z,x+d,z,y1-bottom,y1-top,subRect(r,c,top,d,bottom),N_S)
+    end
+    jamb(11/16,15/16,7/16)
+    jamb(15/16,1,8/16)
+  end
+
   grid.foldD = function(comp, key, bi)
+    if bi and comp.silphReturn then return .5 end
     if key == 1 or key == 2 then key = key == 1 and "L" or "R" end
     local f = comp.fold and comp.fold[key]
     return f and (not bi or f.bands[bi]) and f.d or 0
@@ -33347,7 +35013,6 @@ end
     local v0,v1=U-7,U+23
     local zV=z1+0.5
     local HS,HT,D,HC=27,33,6/16,29 -- ((canopy cut-out) HC: the canopy's flat top, at the panel's mid lines)
-    local function hT(u) return HT-0.5*math.max(0,6-u,u-(W-6)) end
     local AW,AH=atlas.w,atlas.h
     local exact=type(AW)=="number" and AW>0 and type(AH)=="number" and AH>0
     local function own(c)
@@ -33517,10 +35182,20 @@ end
     local function Q(u,h,z) return {x0+u/16,gy+h*tv,z} end
     -- the post's un-skewed column per texel row h (one row up: the angled
     -- wall stands a texel behind the crease); the hidden strip above row 23
+    -- Extend the native plaster above the windows. Let it darken
+    -- only near the soffit, including around the corner posts.
+    local plaster={}
+    for _,ty in ipairs{5,2} do
+      local c=at(comp.minX,cy)
+      local v,layer=vis(c,7,ty)
+      local m=texel(c,7,ty,layer)
+      m.v=v
+      plaster[#plaster+1]=m
+    end
     local function pattern(xc,tx)
       local out={}
       for h=0,HS-1 do
-        local m=HID
+        local m=plaster[h>=HS-1 and 2 or 1]
         if h<23 then
           local r=math.max(0,21-h)
           local c=r>=16 and at(xc,py) or r>=0 and at(xc,cy) or at(xc,cy-1)
@@ -33592,7 +35267,8 @@ end
       local ua,ub=r[1],r[2]
       if ub>ua then
         face({P(ua,0,z1,nil,wallY(0)),P(ub,0,z1,nil,wallY(0)),P(ub,23,z1,nil,wallY(23)),P(ua,23,z1,nil,wallY(23))},N_S)
-        pq(HID,N_S,Q(ua,23,z1),Q(ub,23,z1),Q(ub,HS,z1),Q(ua,HS,z1))
+        pq(plaster[1],N_S,Q(ua,23,z1),Q(ub,23,z1),Q(ub,HS-1,z1),Q(ua,HS-1,z1))
+        pq(plaster[2],N_S,Q(ua,HS-1,z1),Q(ub,HS-1,z1),Q(ub,HS,z1),Q(ua,HS,z1))
       end
     end
     -- the entrance: the door on the wall (row = 31 - h: P rows 14..0), the
@@ -33744,92 +35420,143 @@ end
         end
       end
     end
-    -- the roof: per texel column its back outline row (T row OVER)
-    local back={}
-    for u=0,W-1 do
-      local c=at(x0+math.floor(u/16),T)
-      local o=c and atlas.texels(c.mid,"over")
-      back[u]=1
-      if o then for r=0,15 do local v=o[r*16+u%16+1] if type(v)=="number" and v>=0 then back[u]=r break end end end
-    end
-    -- (eave colour) the side eaves' top past each side wall: the roof's own
-    -- colour beside that side (grid.eaveFill; the 4 columns inside the
-    -- outline column, back outline -> fold)
-    local fill={}
-    for i,sd in ipairs({{1,4,dL},{W-5,W-2,dR}}) do
-      if sd[3]>0 then
-        local t={}
-        for u=sd[1],sd[2] do t[#t+1]={x0*16+u,T*16+back[u],cy*16+math.floor(27-hT(u+0.5))} end
-        fill[i]=grid.eaveFill(own,t)
+    -- The gray rows below B9 depict cast shadow. Keep them on the
+    -- underside. The gold rim wraps each exposed wall bevel in plan.
+    local left,right=x0-dL/16,x1+dR/16
+    local a,b=bev.L and D or 0,bev.R and D or 0
+    local rear=math.min(3/16,math.max(0,z0-zB))
+    local al,br=dL>0 and rear or 0,dR>0 and rear or 0
+    local gateL,gateR=x0+v0/16,x0+v1/16
+    local function point(x,z,h) return {x,gy+h*tv,z} end
+    local outer={{left+a,zF},{gateL,zF},{gateR,zF},{right-b,zF},
+      {right,zF-b},{right,zB+br},{right-br,zB},{left+al,zB},
+      {left,zB+al},{left,zF-a}}
+    local function corners(poly)
+      local out={}
+      for i,p in ipairs(poly) do
+        local q=poly[i%#poly+1]
+        if p[1]~=q[1] or p[2]~=q[2] then out[#out+1]=p end
       end
-    end
-    -- runs of one plane, one outline row, one column rule (clamped past a
-    -- side wall), split at the entrance block's edges
-    local segs={}
-    for u=-dL,W+dR-1 do
-      local cl=u<0 and -1 or u>=W and 1 or 0
-      local bk=back[math.max(0,math.min(W-1,u))]
-      local part=(hT(u)==HT and hT(u+1)==HT) and 0 or (u<W/2 and -1 or 1)
-      local l=segs[#segs]
-      if l and l.part==part and l.back==bk and l.cl==cl and u~=v0 and u~=v1 then l.ub=u+1
-      else segs[#segs+1]={ua=u,ub=u+1,part=part,back=bk,cl=cl} end
-    end
-    -- a plain band column (B row, the first inner cell) and the band's art row at h
-    local XB=x0+1+8.5/16
-    local function bandY(h) return cy+(27-h)/16 end
-    for _,s in ipairs(segs) do
-      local ua,ub=s.ua,s.ub
-      local ha,hb=hT(ua),hT(ub)
-      local Xc=s.cl<0 and x0+0.5/16 or s.cl>0 and x1-0.5/16 or nil
-      local fold=27-hT((ua+ub)/2)
-      local Yb,Yf=T+s.back/16,cy+fold/16
-      -- (eave colour) past a side wall: the roof's own colour
-      local fl=s.cl~=0 and fill[s.cl<0 and 1 or 2]
-      if fl then Xc,Yb,Yf=fl[1],fl[2],fl[2] end
-      local dy=(hb-ha)*tv*16/(ub-ua)
-      face({P(ua,ha,zB,Xc,Yb),P(ub,hb,zB,Xc,Yb),P(ub,hb,zF,Xc,Yf),P(ua,ha,zF,Xc,Yf)},norm3({-dy,1,0}))
-      -- the band on the front eave's edge (the outermost columns: the plain band)
-      -- ((canopy cut-out) over the entrance block: from the canopy's top HC up)
-      do
-        local lo=(ua>=v0 and ub<=v1) and HC or HS
-        local Xf=(ua<1 or ub>W-1) and XB or nil
-        face({P(ua,lo,zF,Xf,bandY(lo)),P(ub,lo,zF,Xf,bandY(lo)),P(ub,hb,zF,Xf,bandY(hb)),P(ua,ha,zF,Xf,bandY(ha))},N_S)
-      end
-      face({P(ub,HS,zB,XB,bandY(HS)),P(ua,HS,zB,XB,bandY(HS)),P(ua,ha,zB,XB,bandY(ha)),P(ub,hb,zB,XB,bandY(hb))},N_N)
-    end
-    -- the side ends of the slab (beside a touching building: above its
-    -- cover, plus -- beside the gym's own rows -- the strip between the
-    -- slope's edge and this gym's wallTopY, where that building's wall stops)
-    for _,s in ipairs({{-dL,N_W,N_E,comp.minX-1,dL},{W+dR,N_E,N_W,comp.maxX+1,dR}}) do
-      local u,n,nb,nx,d=s[1],s[2],s[3],s[4],s[5]
-      local h=hT(u)
-      local xw=x0+u/16
-      local zs={zB}
-      for yy=z0,z1 do if yy>zB+1e-9 and yy<zF-1e-9 then zs[#zs+1]=yy end end
-      zs[#zs+1]=zF
-      for i=1,#zs-1 do
-        local a,b=zs[i],zs[i+1]
-        local cv,o=0,nil
-        if d<=0 then cv,o=cover(nx,math.floor((a+b)/2)) end
-        local lo=math.max(HS,cv)
-        if h>lo+1e-9 then
-          face({{xw,gy+lo*tv,a,XB,bandY(lo)},{xw,gy+lo*tv,b,XB,bandY(lo)},{xw,gy+h*tv,b,XB,bandY(h)},{xw,gy+h*tv,a,XB,bandY(h)}},n)
+      local result={}
+      for i,p in ipairs(out) do
+        local a,b=out[(i-2)%#out+1],out[i%#out+1]
+        if math.abs((p[1]-a[1])*(b[2]-p[2])-(p[2]-a[2])*(b[1]-p[1]))>1e-10 then
+          result[#result+1]=p
         end
-        local top=o and a>=z0-1e-9 and b<=z1+1e-9 and (math.min(comp.wallTopY,o.wallTopY)-gy)/tv
-        if top and top>h+1e-9 then pq(HID,nb,{xw,gy+h*tv,a},{xw,gy+h*tv,b},{xw,gy+top*tv,b},{xw,gy+top*tv,a}) end
+      end
+      return result
+    end
+    -- Native side trim descends one row per two columns. Cut each
+    -- tread against the same corners as the soffit, never stretch a
+    -- corner texel across the face or tip the whole roof over the wall.
+    local function capHeight(x)
+      local d=math.min(x-left,right-x)
+      return HT-3+math.max(0,math.min(3,math.floor(d*8+1e-7)))
+    end
+    local function front(x) return zF-math.max(0,left+a-x,x-right+b) end
+    local function back(x) return zB+math.max(0,left+al-x,x-right+br) end
+    local function deck(x,z,h)
+      local u=(x-left)/(right-left)
+      local v=(z-zB)/(zF-zB)
+      return {x,gy+h*tv,z,x0+(1+u*(W-5.0625))/16,T+(5+v*35)/16}
+    end
+    local function pigment(c,x,y)
+      local _,layer=vis(c,x,y)
+      return texel(c,x,y,layer)
+    end
+    local bright=pigment(at(x0,cy-1),2,5)
+    local gold=pigment(at(x0+1,cy-1),8,8)
+    local shade=pigment(at(x0+1,cy-1),8,9)
+    local function band(x,z,X,Z,h,base,n)
+      local function run(m,lo,hi)
+        lo=math.max(lo,base)
+        if hi>lo then pq(m,n,point(x,z,lo),point(X,Z,lo),point(X,Z,hi),point(x,z,hi)) end
+      end
+      run(shade,HS,HS+1)
+      -- Continue the native louvres (B4..7) on the lip. Keep the
+      -- deck's column phase and clip the rows at the steps and canopy.
+      -- Repeat the inner tile so corner shadows never enter the gold.
+      local lo,hi=math.max(base,HS+1),h-1
+      if hi>lo and X>x then
+        local function column(px)
+          return (1+(px-left)/(right-left)*(W-5.0625))/16
+        end
+        local u,stop=column(x),column(X)
+        local span=stop-u
+        local function rib(t,y,donor)
+          local f=(t-u)/span
+          return {x+(X-x)*f,gy+y*tv,z+(Z-z)*f,x0+1+donor,cy-1+(4+HT-1-y)/16}
+        end
+        local start=u
+        while start<stop do
+          local tile=math.floor(start)
+          local finish=math.min(stop,tile+1)
+          face({rib(start,lo,start-tile),rib(finish,lo,finish-tile),
+            rib(finish,hi,finish-tile),rib(start,hi,start-tile)},n)
+          start=finish
+        end
+      else
+        run(gold,HS+1,h-1)
+      end
+      run(bright,h-1,h)
+    end
+    local cuts={left,left+al,gateL,gateR,right-br,right}
+    for j=1,3 do
+      cuts[#cuts+1]=left+j/8
+      cuts[#cuts+1]=right-j/8
+    end
+    table.sort(cuts)
+    local prev
+    for j=2,#cuts do
+      local x,X=cuts[j-1],cuts[j]
+      if X>x then
+        local h=capHeight((x+X)/2)
+        local f,F,k,K=front(x),front(X),back(x),back(X)
+        face({deck(x,k,h),deck(X,K,h),deck(X,F,h),deck(x,f,h)},UP)
+        band(x,f,X,F,h,(x>=gateL and X<=gateR) and HC or HS,norm3({f-F,0,X-x}))
+        band(x,k,X,K,h,HS,norm3({K-k,0,x-X}))
+        if prev and prev~=h then
+          pq(gold,h>prev and N_W or N_E,point(x,k,prev),point(x,f,prev),point(x,f,h),point(x,k,h))
+        end
+        prev=h
       end
     end
-    -- the soffit: one level ring at HS outside the walls (the bevel's corner
-    -- triangles included; none inside the canopy)
-    local xa,xb,sy=x0-dL/16,x1+dR/16,gy+HS*tv
-    local function sq(ax,az,bx,bz)
-      if bx-ax>1e-9 and bz-az>1e-9 then pq(HIDB,DOWN,{ax,sy,az},{bx,sy,az},{bx,sy,bz},{ax,sy,bz}) end
+    for _,side in ipairs{{left,dL,comp.minX-1,N_W},{right,dR,comp.maxX+1,N_E}} do
+      local x,d,nx,n=unpack(side)
+      local z,stop=back(x),front(x)
+      while z<stop do
+        local Z=d>0 and stop or math.min(stop,math.floor(z)+1)
+        local cv,neighbor=HS,nil
+        if d<=0 then cv,neighbor=cover(nx,math.floor(z)) end
+        local h=capHeight(x)
+        band(x,z,x,Z,h,cv,n)
+        -- Attached gyms share a straight wall. Close the small return
+        -- up to the adjoining wall without projecting past the footprint.
+        if neighbor and z>=z0 and Z<=z1 then
+          local top=(math.min(comp.wallTopY,neighbor.wallTopY)-gy)/tv
+          if top>h then
+            pq(HID,x==left and N_E or N_W,point(x,z,h),point(x,Z,h),point(x,Z,top),point(x,z,top))
+          end
+        end
+        z=Z
+      end
     end
-    sq(xa,z1,x0+v0/16,zF);sq(x0+v1/16,z1,xb,zF)
-    sq(xa,zB,xb,z0)
-    sq(xa,z0,x0,z1);sq(x1,z0,xb,z1)
-    if bev.L then pq(HIDB,DOWN,{x0,sy,z1-D},{x0,sy,z1},{x0+D,sy,z1}) end
-    if bev.R then pq(HIDB,DOWN,{x1-D,sy,z1},{x1,sy,z1},{x1,sy,z1-D}) end
+    -- Close the soffit to the same clipped outline. No square tabs past
+    -- the bevels and no coplanar surfaces inside the entrance canopy.
+    local function under(...)
+      local v={}
+      for _,p in ipairs(corners({...})) do v[#v+1]=point(p[1],p[2],HS) end
+      if #v>=3 then pq(HIDB,DOWN,unpack(v)) end
+    end
+    if zB<z0 then under({left,z0},outer[9],outer[8],outer[7],outer[6],{right,z0}) end
+    for _,s in ipairs{{left,x0,a,outer[10],outer[1],gateL},{right,x1,b,outer[5],outer[4],gateR}} do
+      local l,w,d,p,q,g=unpack(s)
+      local knee=w+(l==left and d or -d)
+      if l~=w then under({l,z0},{w,z0},{w,z1-d},{l,z1-d}) end
+      if d>0 then under({l,z1-d},p,q,{knee,z1},{w,z1-d}) end
+      under(q,{g,zF},{g,z1},{knee,z1})
+    end
+
     -- grounds: the bevel's notch (as grid.foldFloor) and the porch row's own
     -- cells (the posts' feet excluded); another porch cell keeps its box
     local function plainG(q) return q~=nil and q.walkable and not q.isDoor and not q.isSign and not q.hasOver and compOf(q)==nil end
@@ -33917,7 +35644,7 @@ end
     end
     -- the night window rects follow the facade row up (it starts 7 rows up)
     for _,w in ipairs(wins or {}) do w.wy0,w.wy1=w.wy0+7*tv,w.wy1+7*tv end
-    comp.roofAt=function(px) return gy+hT(math.max(-dL,math.min(W+dR,(px-x0)*16)))*tv end
+    comp.roofAt=function(px) return gy+capHeight(px)*tv end
     return "gym-flat",ex0,ex1,ez0,ez1
   end
 
@@ -34512,16 +36239,27 @@ for _,s in ipairs(targets)do
  if hi>lo then
   -- Remove precisely this cell's old lower facade and flat apron; rebuild
   -- their native ownership as wall, ground, solid box and separate foliage.
-  for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do local keep={}
-   for i=1,#list,3 do local wall,floor=true,true
-    for j=i,i+2 do local v=list[j]
-     if v[1]<x-1e-8 or v[1]>x+1+1e-8 then wall=false;floor=false end
-     if math.abs(v[3]-z)>.021 or v[8]<.99 or v[2]>gy+.500001 then wall=false end
-     if v[3]<z-1e-8 or v[3]>z+1+1e-8 or math.abs(v[2]-gy)>1e-8 or v[7]<.99 then floor=false end
+  for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do
+   local pos=1
+   for i=1,#list,3 do
+    if i%1536==1 then deps.yieldSafe() end
+    local first=list[i]
+    local remove=false
+    if first[1]>=x-1e-8 and first[1]<=x+1+1e-8 and first[3]>=z-.021 and first[3]<=z+1+1e-8 then
+     local wall,floor=true,true
+     for j=i,i+2 do local v=list[j]
+      if v[1]<x-1e-8 or v[1]>x+1+1e-8 then wall=false;floor=false;break end
+      if math.abs(v[3]-z)>.021 or v[8]<.99 or v[2]>gy+.500001 then wall=false end
+      if v[3]<z-1e-8 or v[3]>z+1+1e-8 or math.abs(v[2]-gy)>1e-8 or v[7]<.99 then floor=false end
+     end
+     remove=wall or floor
     end
-    if not(wall or floor)then for j=i,i+2 do keep[#keep+1]=list[j]end end
+    if not remove then
+     if pos~=i then list[pos],list[pos+1],list[pos+2]=list[i],list[i+1],list[i+2] end
+     pos=pos+3
+    end
    end
-   for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
+   for j=#list,pos,-1 do list[j]=nil end
   end
   for py=8,15 do for px=0,15 do local xx=x+px/16;local yy=gy+(15-py)/16;local tex=uv(mid,px,py)
    if active[px] then tex=uv(697,8,py)end
@@ -34666,16 +36404,27 @@ grid.celadonSideFinish=function(comp,info)
  table.sort(yc)
  local count=0;local painted={}
  for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do
-  local keep={};for i=1,#list,3 do local t={list[i],list[i+1],list[i+2]};local side
-   for _,v in ipairs(t)do
+  local keep={};local from
+  for i=1,#list,3 do
+   if i%768==1 then deps.yieldSafe() end
+   local f=list[i];local side
+   if f[1]>=x0-1e-8 and f[1]<=x1+1e-8 and f[3]>=z0-1e-8 and f[3]<=z1+1e-8 then
+   for j=i,i+2 do local v=list[j]
     local s=math.abs(v[1]-x0)<1e-8 and v[6]<-.99 and'W'or math.abs(v[1]-x1)<1e-8 and v[6]>.99 and'E'or math.abs(v[3]-z0)<1e-8 and v[8]<-.99 and'N'
     if not s or side and s~=side or v[1]<x0-1e-8 or v[1]>x1+1e-8 or v[3]<z0-1e-8 or v[3]>z1+1e-8 or v[2]<y0-1e-8 or v[2]>y1+1e-8 then side=false;break end;side=s
    end
-   if not side then for _,v in ipairs(t)do keep[#keep+1]=v end
+   end
+   if not side then
+    if from then local k=#keep;keep[k+1],keep[k+2],keep[k+3]=f,list[i+1],list[i+2] end
    else
+    from=from or i
+    local t={f,list[i+1],list[i+2]}
     local axis=side=='N'and 1 or 3;local a,b=axis==1 and x0 or z0,axis==1 and x1 or z1
     local sc={a,a+1/16,a+2/16,b-2/16,b-1/16,b}
+    local ymin,ymax=math.min(f[2],t[2][2],t[3][2]),math.max(f[2],t[2][2],t[3][2])
+    local amin,amax=math.min(f[axis],t[2][axis],t[3][axis]),math.max(f[axis],t[2][axis],t[3][axis])
     for sy=1,#yc-1 do for sx=1,#sc-1 do
+     if ymax>=yc[sy]-1e-8 and ymin<=yc[sy+1]+1e-8 and amax>=sc[sx]-1e-8 and amin<=sc[sx+1]+1e-8 then
      local poly=t;poly=clip(poly,2,yc[sy],true);poly=clip(poly,2,yc[sy+1],false);poly=clip(poly,axis,sc[sx],true);poly=clip(poly,axis,sc[sx+1],false)
      if #poly>=3 then
       local ym=(yc[sy]+yc[sy+1])/2;local band=ym<y0+2/16 or ym>y1-2/16
@@ -34688,10 +36437,13 @@ grid.celadonSideFinish=function(comp,info)
        end
       end
      end
-    end end
+    end end end
    end
   end
-  for i=#list,1,-1 do list[i]=nil end;for _,v in ipairs(keep)do list[#list+1]=v end
+  if from then
+   for i=#list,from+#keep,-1 do list[i]=nil end
+   for i,v in ipairs(keep)do if i%2048==0 then deps.yieldSafe() end;list[from+i-1]=v end
+  end
  end
  for _,v in ipairs(painted)do opaque[#opaque+1]=v end
  info.nativeCeladonSides=count;info.sideSrc='native-panel-post-course';info.nativeCeladonSideBounds={x0,z0,x1,z1,y0,y1}
@@ -35118,9 +36870,10 @@ end
   local doorEmitted = {}
   for _, comp in ipairs(buildings) do
     Y()
-    if grid.bondPortal(comp)then
+    if grid.leagueOwns and grid.leagueOwns(comp)then
+    elseif grid.bondPortal(comp)then
     elseif nativeMemorialStone(input,comp,atlas)then grid.emitNativeMemorial(comp)else
-    if grid.saffronSidingReady and comp.minX==46 and comp.minY==18 and comp.maxX==49 and comp.maxY==21 then grid.saffronHiddenTemplateBefore={};for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do for _,v in ipairs(list)do grid.saffronHiddenTemplateBefore[v]=true end end end
+    if grid.saffronSidingReady and comp.minX==46 and comp.minY==18 and comp.maxX==49 and comp.maxY==21 then grid.saffronHiddenTemplateBefore={};for _,list in ipairs{opaque,cutoutUnder,cutoutOver,cutoutKeyed}do for i,v in ipairs(list)do if i%1024==1 then deps.yieldSafe() end;grid.saffronHiddenTemplateBefore[v]=true end end end
     grid.saffronHouseBegin(comp)
     comp.emeraldHouseShape=comp.nativeBuildingProfile and comp.nativeBuildingProfile.nativeEmeraldHouse
     comp.emeraldHouseSentinel=comp.emeraldHouseShape and {opaque[#opaque]or false,cutoutUnder[#cutoutUnder]or false,cutoutOver[#cutoutOver]or false,cutoutKeyed[#cutoutKeyed]or false}
@@ -35951,6 +37704,7 @@ end
         and sideArt.posts and comp.maxX - comp.minX >= 2 and comp.roofCell and famOf(comp.roofCell.mid) == 1 then
       comp.chamfer = math.max(C.CHAMFER_MIN, math.min(C.CHAMFER_MAX, comp.hipStrip / 16))
     end
+    if comp.nativeBuildingProfile and comp.nativeBuildingProfile.name=="silph-native-core" and #bands==10 then comp.silphReturn=true end
     grid.foldSetup(comp, bands, sideArt, facesOtherBuilding) -- 25d: the folded corners (or comp.fold = nil)
     grid.networkSetup(comp,bands,sideArt,facesOtherBuilding)
     grid.networkSideSetup(comp)
@@ -36013,6 +37767,7 @@ end
     if comp.projectEntrance then comp.entranceStarts={#opaque,#cutoutUnder,#cutoutOver,#cutoutKeyed}end
     -- (gym flat) the list lengths before this gym's generic walls: grid.gymBuild cuts back to them
     if comp.gymFlat then comp.gymMark={#opaque,#cutoutUnder,#cutoutOver,#cutoutKeyed,#grid.ov1Deferred} end
+    if comp.nativeBuildingProfile and comp.nativeBuildingProfile.nativeLabRoof then comp.labWalls={#opaque,#cutoutOver} end
     -- Front (south) wall.
     local trimUv
     do
@@ -36024,7 +37779,8 @@ end
       local legacyDoor = below and below.isDoor
       for bi, band in ipairs(bands) do
         local y0, y1 = groundY + band.y0, groundY + band.y1
-        if bi == 1 and doorCol then
+        if grid.mansionEntry(comp,x,bi,y0,y1,bz1) then
+        elseif bi == 1 and doorCol then
           -- M5: door art recessed DOOR_INSET into the footprint, with jambs
           -- and a lintel underside.
           local zr = bz1 - C.DOOR_INSET
@@ -36061,6 +37817,10 @@ end
             -- leaving the only visible window-top pixels in the partial strip.
             -- Emitted after sideArt.wallFn is prepared below.
           elseif grid.viridianGardenFront(comp,x,band,base,ov,y0,y1,bz1) then
+          elseif comp.silphReturn and (x==comp.minX or x==comp.maxX) then
+            grid.silphFront(comp,x,bi,base,ov,y0,y1,bz1)
+          elseif comp.silphReturn and bi==1 and x~=comp.minX+4 then
+            grid.silphBase(comp,x,base,y0,y1,bz1)
           elseif grid.networkFront(comp,x,bi,base,ov,y0,y1) then
           elseif comp.fold and grid.foldFront(comp, x, bi, base, ov, y0, y1) then -- 25d: a folded / attached corner
           elseif cw and (x == comp.minX or x == comp.maxX) and not facesOtherBuilding(x == comp.minX and x - 1 or x + 1, comp.maxY) then
@@ -36957,9 +38717,90 @@ end
         end
         local function rise(i)return (16-edge(i))/16 end
         artCount(function()
-          for _,q in ipairs{{29,32},{35,38}}do
-            roofArtFace(comp,{q[1],A.Y0,q[2],A.Y1},{q[1],ptop,ez0},{q[2],ptop,ez0},{q[2],ptop,ez1},{q[1],ptop,ez1},UP,A.covered)
+          -- The lower yellow annexes touch only the walls. Both roof wings
+          -- have the same overhang above them. Offset a 45-degree line by
+          -- the eave depth *normal* to the wall, not once along each axis.
+          local e=C.EAVE_OVERHANG
+          local bevel=.5+(2-math.sqrt(2))*e
+          local rim=4/16
+          local trim=overRect(688)
+          local field=overRect(689)
+          local endTile=overRect(697)
+          local purple=subRect(field,.5,.5,.5,.5)
+          local fascia=subRect(endTile,.5,12/16,.5,1)
+          local shade=subRect(trim,3.5/16,.5,3.5/16,.5)
+          local function edgeStrip(a,b,c,d)
+            local dx,dz=b[1]-a[1],b[3]-a[3]
+            local len=math.sqrt(dx*dx+dz*dz)
+            wallQuad(cutoutOver,a[1],a[3],b[1],b[3],wallTopY,ptop,fascia,{-dz/len,0,dx/len})
+            -- Down-facing soffit between the true wall and the outer lip.
+            local p,q={a[1],wallTopY,a[3]},{b[1],wallTopY,b[3]}
+            local t={shade[1],shade[2]}
+            tri3(cutoutOver,p,t,DOWN,d,t,DOWN,q,t,DOWN)
+            if c[1]~=d[1] or c[3]~=d[3] then
+              tri3(cutoutOver,p,t,DOWN,c,t,DOWN,d,t,DOWN)
+            end
           end
+          local function wing(side,join)
+            local wall=side<0 and bx0 or bx1
+            local function atDepth(x,z) return {wall-side*x,ptop,z} end
+            local function outline(inset)
+              local x=inset-e
+              local rear,front=ez0+inset,ez1-inset
+              -- Six-pixel back cut from 680/682. Keep trim parallel to
+              -- the edge through both turns so the ribs stay straight.
+              local adjust=(2-math.sqrt(2))*inset
+              local backCut,frontCut=6/16-adjust,bevel-adjust
+              return {{join,ptop,rear},atDepth(x+backCut,rear),atDepth(x,rear+backCut),
+                      atDepth(x,front-frontCut),atDepth(x+frontCut,front),{join,ptop,front}}
+            end
+            local out,inner=outline(0),outline(rim)
+            local rear={wall,wallTopY,bz0}
+            local base={{join,wallTopY,bz0},rear,rear,{wall,wallTopY,bz1-.5},
+                        {wall-side*.5,wallTopY,bz1},{join,wallTopY,bz1}}
+            local from,to={trim[1],trim[2]},{trim[1]+(trim[3]-trim[1])*.25,trim[2]}
+            for k=1,5 do
+              local i,j=k,k+1
+              if side>0 then i,j=j,i end
+              edgeStrip(out[i],out[j],base[i],base[j])
+              quad4(cutoutOver,out[i],from,out[j],from,inner[j],to,inner[i],to,UP)
+            end
+            local function deck(a,b,c,d,uv)
+              if side<0 then quad(cutoutOver,a,b,c,d,uv,UP)
+              else quad(cutoutOver,d,c,b,a,subRect(uv,0,1,1,0),UP) end
+            end
+            local z0,z1=inner[1][3],inner[6][3]
+            -- Fill the two tapered margins with native purple. All five
+            -- rib columns and their end shading use rectangular UVs.
+            -- Match the original rib endpoints along the 72-row wing.
+            local row=(ez1-ez0)/72
+            local zBack,zFront=ez0+8*row,ez1-3*row
+            local begin=10/16
+            local r0,r1=atDepth(begin,z0),atDepth(begin,z1)
+            deck(inner[2],inner[3],inner[4],inner[5],purple)
+            deck(r0,inner[2],inner[5],r1,purple)
+            local function margin(za,zb)
+              deck(atDepth(3,za),atDepth(begin,za),atDepth(begin,zb),atDepth(3,zb),purple)
+            end
+            margin(z0,zBack)
+            margin(zFront+row,z1)
+            for tile=0,2 do
+              local lo=tile==0 and begin or 0
+              local x0,x1=tile+lo,tile+1
+              local function lane(za,zb,uv)
+                deck(atDepth(x1,za),atDepth(x0,za),atDepth(x0,zb),atDepth(x1,zb),uv)
+              end
+              local u0,u1=side<0 and 1 or 0,side<0 and lo or 1-lo
+              lane(zBack,zFront,subRect(field,u0,.5,u1,.5))
+              lane(zFront,zFront+row,subRect(endTile,u0,12.5/16,u1,12.5/16))
+            end
+          end
+          wing(-1,32)
+          wing(1,35)
+          edgeStrip({32,ptop,ez1},{35,ptop,ez1},{32,wallTopY,bz1},{35,wallTopY,bz1})
+          edgeStrip({35,ptop,ez0},{32,ptop,ez0},{35,wallTopY,bz0},{32,wallTopY,bz0})
+          comp.silphEaves=true
+
           for i=0,47 do
             local xa,xb=32+i/16,32+(i+1)/16
             local ya,yb=ptop+rise(i),ptop+rise(i+1)
@@ -36983,11 +38824,6 @@ end
               end
             end
           end
-          -- Native gray fascia closes the shallow wing deck above the walls.
-          local fasciaOver=atlas.hasOver(697);local uv=subRect(fasciaOver and overRect(697)or underRect(697),.5,15/16,.5,15/16)
-          for _,dir in ipairs{"down","up","left","right"}do
-            faceQuad(fasciaOver and cutoutOver or opaque,dir,ex0,ex1,ez0,ez1,wallTopY,ptop,uv)
-          end
         end)
         comp.roofAt=function(px)
           if px<=32 or px>=35 then return ptop end
@@ -37000,22 +38836,28 @@ end
       -- The concealed depth/curvature is a bounded shallow reconstruction,
       -- within the existing footprint. No ground/support relocation.
       roofMode='native-laboratory-curved'
+      -- One physical column per native column at the spring line. Extending
+      -- the roof by the generic eave pushes both outer hoops off their posts.
+      ex0,ex1=bx0,bx1
+      grid.labWalls(comp)
       ez0,ez1=comp.minY,comp.maxY+1 -- row6 is artwork projection, not northern physical depth
       ;(function()
         local rise=(8.5-6)/2
-        local nx,nz=28,10
+        local nx,nz=28,20
         local function h(x,z)
           local dz=(z-(ez0+ez1)/2)/((ez1-ez0)/2)
           local dx=math.max(0,ex0+1-x,x-(ex1-1))
           return wallTopY+rise*math.sqrt(math.max(0,1-dz*dz))*math.sqrt(math.max(0,1-dx*dx))
         end
         artCount(function()
-          for iz=0,nz-1 do for ix=0,nx-1 do
+          for iz=0,nz-1 do for ix=4,nx-5 do
             local xa,xb=ex0+(ex1-ex0)*ix/nx,ex0+(ex1-ex0)*(ix+1)/nx
-            local za,zb=ez0+(ez1-ez0)*iz/nz,ez0+(ez1-ez0)*(iz+1)/nz
+            local function zAt(i)return ez0+(ez1-ez0)*(.5-.5*math.cos(math.pi*i/nz)) end
+            local za,zb=zAt(iz),zAt(iz+1)
             local a,b,c,d={xa,h(xa,za),za},{xb,h(xb,za),za},{xb,h(xb,zb),zb},{xa,h(xa,zb),zb}
             local n=norm3(cross3(sub3(d,a),sub3(b,a)))
-            roofArtFace(comp,{5+7*ix/nx,6+2.5*iz/nz,5+7*(ix+1)/nx,6+2.5*(iz+1)/nz},a,b,c,d,n,artMap.covered)
+            local function course(i)return i==0 and 6+1.5/16 or 6+2.5*i/nz end
+            roofArtFace(comp,{5+7*ix/nx,course(iz),5+7*(ix+1)/nx,course(iz+1)},a,b,c,d,n,artMap.covered)
           end end
         end)
         comp.roofAt=h
@@ -37655,7 +39497,8 @@ end
     -- r12 (USER: "double / triple rendering the roof"): the soffit covers
     -- only the overhang RING outside the walls -- no second surface under
     -- the whole roof (with culling off it showed through the roof art)
-    if comp.fold and round_ then grid.foldSoffit(comp, ex0, ex1, ez0, ez1, bx0, bx1, bz0, bz1, sy, trimUv) else -- 25d
+    if comp.silphEaves then -- already closed against the wall footprint
+    elseif comp.fold and round_ then grid.foldSoffit(comp, ex0, ex1, ez0, ez1, bx0, bx1, bz0, bz1, sy, trimUv) else -- 25d
     do
     local bz1 = comp.deptBays and bz1 - 5/16 or bz1
     for _, rr in ipairs({ { ex0, ex1, ez0, bz0 }, { ex0, ex1, bz1, ez1 }, { ex0, bx0, bz0, bz1 }, { bx1, ex1, bz0, bz1 } }) do
@@ -37663,6 +39506,9 @@ end
         local soffitList,soffitUv=opaque,trimUv
         local p=comp.nativeBuildingProfile
         local s=p and p.nativeSoffitSample
+        -- The generic wall swatch can be an entire window scanline.
+        -- Continue the verified roof lip shade around the overhang ring.
+        if comp.nativeCeladonFascia then s={mid=745,x=8,y=10} end
         if s then
           local r=overRect(s.mid)
           soffitList=cutoutOver
@@ -38110,8 +39956,19 @@ end
           -- Vermilion's east island, instead of stretching a two-pixel rim or
           -- grass/sand across mainland banks. Surface positions are unchanged.
           local bank=underRect(data.nativeCoast.mid);local changed=0
+          local rows={}
+          for i=1,#opaque,3 do
+            if i%1536==1 then deps.yieldSafe() end
+            local v=opaque[i]
+            if math.abs(v[7])<=1e-8 then
+              for z=math.ceil(v[3]-1-1e-8),math.floor(v[3]+1e-8) do
+                local row=rows[z] or {};rows[z]=row;row[#row+1]=i
+              end
+            end
+          end
           for _,e in ipairs(data.nativeCoast.edges)do local r=underRect(e.source[3])
-            for i=1,#opaque,3 do local yes=true
+            deps.yieldSafe()
+            for _,i in ipairs(rows[e.z] or {})do local yes=true
               for j=i,i+2 do local v=opaque[j]
                 if math.abs(v[6]-e.nx)>1e-8 or math.abs(v[8]-e.nz)>1e-8 or math.abs(v[7])>1e-8
                   or v[1]<e.x-1e-8 or v[1]>e.x+1+1e-8 or v[3]<e.z-1e-8 or v[3]>e.z+1+1e-8 or v[2]<e.bottom-1e-8 or v[2]>e.top+1e-8
@@ -38240,6 +40097,7 @@ end
           for j=i,i+2 do opaque[j].nativeVermilionGroundRestore=data.openHarbor and'harbor-floor'or'fan-water'end
         end
       end
+      if data.openHarbor then grid.vermilionGate=data.parts end
       if data.harborExtras then
         local sea=at(19,33).hgt
         -- Remove only the flattened native columns and source ground/skirts
@@ -38395,11 +40253,19 @@ end
       local list=ly==1 and cutoutOver or opaque
       local r=uv(mid,ly,tx,ty,tx+x1-x0,ty+span)
       local lo,hi=topY-(row+span)/16,topY-row/16
-      wallQuad(list,6+x0/16,z,6+x1/16,z,lo,hi,r,N_S)
+      if grid.plazaSculptures then
+        if kind==0 then
+          if mid==771 or mid==772 or mid==773 or ((mid==763 or mid==764 or mid==765) and ly==1) then
+            list=opaque;r=uv(785,0,tx,ty,tx+x1-x0,ty+span)
+          end
+          wallQuad(list,6+x0/16,z,6+x1/16,z,lo,hi,r,N_S)
+        end
+      elseif kind~=1 then wallQuad(list,6+x0/16,z,6+x1/16,z,lo,hi,r,N_S) end
       -- Foreground cards are source-owned separate objects. Matching reversed
       -- cards preserve their native silhouette when seen from behind.
-      if kind>=2 then wallQuad(list,6+x1/16,z-.002,6+x0/16,z-.002,lo,hi,{r[3],r[2],r[1],r[4]},N_N)end
+      if not grid.plazaSculptures and kind>=2 then wallQuad(list,6+x1/16,z-.002,6+x0/16,z-.002,lo,hi,{r[3],r[2],r[1],r[4]},N_N)end
     end
+    if grid.plazaSculptures then grid.plazaSculptures()end
     -- The source roof reaches the north map boundary; no unseen ridge/pitch
     -- or extra north cell is invented. Four native rows have one common plane.
     for yy=0,3 do for xx=6,16 do
@@ -38419,26 +40285,78 @@ end
     for x=6,16 do for iy=0,2 do local y0=gy+iy;local y1=math.min(top,y0+1)
       if y1>y0 then faceQuad(opaque,'up',x,x+1,0,6.5,y0,y1,subRect(underRect(785),0,0,1,y1-y0))end
     end end
-    -- Entry backing connects its projecting source front to the main volume.
-    -- Native gray silhouette row endpoints determine each strip, not a box cap.
-    local profile={{87,88},{85,90},{83,92},{81,94},{79,96},{77,98},{75,100},{74,101},{74,101},{74,101},{74,101},{75,100},{75,100},{74,101},{74,101},{74,101},{74,101},{74,101},{74,101},{72,103},{70,105},{68,107},{66,109},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111},{64,111}}
-    for row,e in ipairs(profile)do
-      local y1=3.75-(row-1)/16;local y0=y1-1/16
-      local xa,xb=6+e[1]/16,6+(e[2]+1)/16
-      local c=at(6+math.floor(e[1]/16),4+math.floor((row-1)/16))
-      local t=atlas.texels(c.mid,'over');local vi=(row-1)%16*16+e[1]%16+1
-      local layer=c.hasOver and t and t[vi]and t[vi]>=0 and 1 or 0
-      local r=uv(c.mid,layer,e[1]%16,(row-1)%16,e[1]%16+1,(row-1)%16+1)
-      local list=layer==1 and cutoutOver or opaque
-      faceQuad(list,'left',xa,xb,6.5,7.002,y0,y1,r)
-      faceQuad(list,'right',xa,xb,6.5,7.002,y0,y1,r)
-      if y1>top then wallQuad(cutoutOver,xb,6.5,xa,6.5,math.max(y0,top),y1,uv(780,1,7,0,8,1),N_N)end
-      if row==1 then hQuad(list,xa,6.5,xb,7.002,y1,r)
-      else local a=profile[row-1]
-        if e[1]<a[1]then hQuad(list,xa,6.5,6+a[1]/16,7.002,y1,r)end
-        if e[2]>a[2]then hQuad(list,6+(a[2]+1)/16,6.5,xb,7.002,y1,r)end
+    -- Native blue doors sit behind the fluted surrounds. Both wings
+    -- recede to the orange facade and each light stripe wraps the gable.
+    local function X(p)return 10+p/16 end
+    local function Yp(p)return 3.75-p/16 end
+    local function Z(p)
+      local d=math.min(p,48-p)
+      if d<10 then return 6.56+d*.025 end
+      return 7
+    end
+    local function panel(q)
+      local _,a,b,j,m,u,v,ly,_,_,h=unpack(q)
+      a=a-64;b=b-64
+      local y=math.max(j,18)
+      if y>=j+h then return end
+      for _,e in ipairs{10,17,31,38,48}do
+        local l=math.max(a,({[10]=0,[17]=10,[31]=17,[38]=31,[48]=38})[e])
+        local r=math.min(b,e)
+        local k=(e==10 or e==48) and math.max(y,30) or y
+        if r>l and k<j+h then
+          local za,zb=Z(l),Z(r)
+          if e==10 then zb=6.81 elseif e==48 then za=6.81 end
+          if e==31 then za,zb=6.82,6.82 end
+          local slope=(za-zb)*16/(r-l)
+          local inv=1/math.sqrt(1+slope*slope)
+          wallQuad(ly==1 and cutoutOver or opaque,X(l),za,X(r),zb,Yp(j+h),Yp(k),
+            uv(m,ly,u+l-a,v+k-j,u+r-a,v+h),{slope*inv,0,inv})
+        end
       end
     end
+    for _,q in ipairs(commands)do if q[1]==1 then panel(q)end end
+    local function paint(row)return uv(780,1,8,row,9,row+1)end
+    local function rake(l,r,a,b,za,zb,row,rear,clip)
+      local col=paint(row);local u,v=col[1],col[2]
+      local function point(x,y,z)return {X(x),Yp(y),z,u,v}end
+      local function surface(p,q,t,s,nx,ny,nz)
+        for _,i in ipairs{p,q,t,p,t,s}do vN(cutoutOver,i[1],i[2],i[3],u,v,nx,ny,nz) end
+      end
+      local n=(b-a)/(r-l);local inv=1/math.sqrt(1+n*n)
+      surface(point(l,a,rear),point(l,a,za),point(r,b,zb),point(r,b,rear),n*inv,inv,0)
+      if clip then
+        surface(point(l,a,rear),point(r,b,rear),point(r,8,rear),point(l,8,rear),0,0,-1)
+      end
+    end
+    local function stripes(l,r,a,b,za,zb,seq,stop)
+      for i,e in ipairs(seq)do
+        local t=e[1];local k=seq[i+1] and seq[i+1][1]
+        local col=paint(e[2]);local u,v=col[1],col[2]
+        local d=(za-zb)*16/(r-l);local inv=1/math.sqrt(1+d*d)
+        quadN(cutoutOver,X(l),Yp(k and a+k or stop),za,u,v,X(r),Yp(k and b+k or stop),zb,u,v,
+              X(r),Yp(b+t),zb,u,v,X(l),Yp(a+t),za,u,v,d*inv,0,inv)
+      end
+    end
+    for _,side in ipairs{0,1}do
+      local l,r=side==0 and 10 or 24,side==0 and 24 or 38
+      local a,b=side==0 and 7 or 0,side==0 and 0 or 7
+      rake(l,r,a,b,7,7,2,6.5,true)
+      stripes(l,r,a,b,7,7,{{0,0},{.8,1},{4,5},{6,7},{10,12}},18)
+      l,r=side==0 and 0 or 38,side==0 and 10 or 48
+      a,b=side==0 and 24 or 19,side==0 and 19 or 24
+      local za,zb=side==0 and 6.56 or 6.81,side==0 and 6.81 or 6.56
+      rake(l,r,a,b,za,zb,1,6.5,false)
+      stripes(l,r,a,b,za,zb,{{0,0},{.6,1},{2.1,5},{3.2,7},{4.4,12}},30)
+      local x=side==0 and 10 or 38
+      for _,s in ipairs{{7,8,0},{8,11,1},{11,13,5},{13,17,7},{17,48,12}}do
+        faceQuad(cutoutOver,side==0 and 'left' or 'right',X(x),X(x),6.5,7,Yp(s[2]),Yp(s[1]),paint(s[3]))
+      end
+      x=side==0 and 17 or 31
+      faceQuad(cutoutOver,side==0 and 'right' or 'left',X(x),X(x),6.82,7,.75,Yp(18),paint(0))
+      x=side==0 and 0 or 48
+      faceQuad(cutoutOver,side==0 and 'left' or 'right',X(x),X(x),6.5,6.56,.75,Yp(24),paint(12))
+    end
+    hQuad(cutoutOver,X(17),6.82,X(31),7,Yp(18),paint(0),{0,-1,0})
     -- Restore only floor that was hidden by the admitted structural blocks.
     -- Door/apron cells remain their original producer and support.
     for yy=6,7 do for xx=6,16 do local c=at(xx,yy)
@@ -39090,13 +41008,18 @@ false,
     for _, bc in ipairs(blocks) do
       Y()
       local runs, maxRows = bc.runs, bc.maxRows
-      if grid.indigoOwners and grid.indigoOwners[bc] then
+      if grid.leagueOwns and grid.leagueOwns(bc)then
+      elseif grid.indigoOwners and grid.indigoOwners[bc] then
         if not grid.indigoEmitted then grid.emitIndigo();grid.indigoEmitted=true end
       else
       for _, run in ipairs(runs) do
         local duplicateSilph=grid.saffronSideFinishReady and bc.minX==28 and bc.maxX==38 and bc.minY==17 and bc.maxY==30 and run.x==38 and run.yT==22 and run.yB==25
         local hiddenHouse=grid.saffronHouseReady and ((bc.minX==26 and bc.maxX==27 and bc.minY==18 and bc.maxY==21)or(bc.minX==28 and bc.maxX==38 and bc.minY==17 and bc.maxY==30 and run.x==28))
-        if hiddenHouse then
+        if grid.plantBlock==bc and (run.x==2 or run.x==12)then
+          for z=run.yT,run.yB do
+            if at(run.x,z).coll==7 then hQuad(opaque,run.x,z,run.x+1,z+1,.75,underRect(1),UP)end
+          end
+        elseif hiddenHouse then
           for z=run.yT,run.yB do hQuad(opaque,run.x,z,run.x+1,z+1,.75,underRect(745),UP)end
         elseif duplicateSilph then
           for z=22,25 do hQuad(opaque,38,z,39,z+1,.75,underRect(745),UP)end
@@ -39104,8 +41027,10 @@ false,
         local x0, x1 = run.x + 0.0, run.x + 1.0
         local zT, zB = run.yT + 0.0, run.yB + 1.0
         local gy, top = run.gy, run.top
+        local plant=grid.plantBlock==bc and run.x>=3 and run.x<=11
+        if plant then grid.plantFront(run);if run.x==3 then grid.plantShell(top)end end
         -- facade: bottom row first
-        for i = 0, run.nf - 1 do
+        for i = 0, (plant and 0 or run.nf) - 1 do
           local c = at(run.x, run.yB - i)
           local y0, y1 = gy + i * run.bh, gy + (i + 1) * run.bh
           for li, l in ipairs((grid.route15FenceOwned[c] or grid.woodRenderOwned[c]) and {} or layers(c)) do
@@ -39115,7 +41040,8 @@ false,
         end
         -- top: the roof rows' art stretched over the run's depth
         local nr = run.R - run.nf
-        if nr >= 1 then
+        if plant then grid.plantDeck(run.x,top)
+        elseif nr >= 1 then
           local dz = (zB - zT) / nr
           for j = 0, nr - 1 do
             local c = at(run.x, run.yT + j)
@@ -39128,6 +41054,7 @@ false,
           local base = underRect(c.mid)
           if base and not grid.route15FenceOwned[c] and not grid.woodRenderOwned[c] then hQuad(opaque, x0, zT, x1, zB, top, subRect(base, 0, 0, 1, 1 / 16)) end
         end
+        if not plant then
         -- sides and back, down to the lower neighbour
         local pl, puv = plainOf(run, bc)
         for yy = run.yT, run.yB do
@@ -39136,12 +41063,13 @@ false,
             local low = volTop(n) or math.min(gy, n and n.hgt or gy)
             -- (a door / sign fill row keeps its own ground skirt: R3)
             if run.fill and yy == run.yB and run.fill.hgt > low then low = run.fill.hgt end
-            if not grid.route15FenceOwned[at(run.x,yy)] and not grid.woodRenderOwned[at(run.x,yy)] and low < top - C.BLOCK_TOP_BIAS - EPS then wallBands(pl, puv, s[1], x0, x1, yy + 0.0, yy + 1.0, low, top, bc, gy) end
+            if not grid.route15FenceOwned[at(run.x,yy)] and not grid.woodRenderOwned[at(run.x,yy)] and low < top - C.BLOCK_TOP_BIAS - EPS then wallBands(pl, puv, s[1], x0, x1, yy + 0.0, yy+1.0, low, top, bc, gy) end
           end
         end
         local nb = at(run.x, run.yT - 1)
         local lowB = volTop(nb) or math.min(gy, nb and nb.hgt or gy)
         if not grid.route15FenceOwned[at(run.x,run.yT)] and not grid.woodRenderOwned[at(run.x,run.yT)] and lowB < top - C.BLOCK_TOP_BIAS - EPS then wallBands(pl, puv, "up", x0, x1, zT, zT + 1, lowB, top, bc, gy) end
+        end -- Plant has its own side and rear bays
       end -- native Silph side projection is not a second block
       end
       end -- exact admitted Indigo architecture replaces its three blocks only
@@ -39491,7 +41419,9 @@ false,
       local lists={opaque=opaque,cutoutUnder=cutoutUnder,cutoutOver=cutoutOver,cutoutKeyed=cutoutKeyed}
       local removed={};if deps.debugGrid then grid.route15FacadeRemoved=removed end
       for nm,list in pairs(lists)do local keep={};removed[nm]={}
-        for i=1,#list,3 do local west,east=true,true
+        for i=1,#list,3 do
+        if i%1536==1 then deps.yieldSafe() end
+        local west,east=true,true
           for j=i,i+2 do local v=list[j];local ok=v.otherRouteGate and v[2]>=.749 and v[2]<=3.75001 and v[3]>=7.999 and v[3]<=13.001;west=west and ok and v[1]>=9.874 and v[1]<=10.121;east=east and ok and v[1]>=15.879 and v[1]<=16.126 end
           local dest=(west or east)and removed[nm]or keep;for j=i,i+2 do dest[#dest+1]=list[j]end
         end
@@ -39657,13 +41587,18 @@ false,
     local roofBacking={}
     for _,name in ipairs{'opaque','cutoutUnder','cutoutKeyed'}do
       local list=name=='opaque'and opaque or name=='cutoutUnder'and cutoutUnder or cutoutKeyed;local n=0
+      local materials={}
+      for _,q in ipairs(s.cells)do materials[q]=underRect(q[3][1]) end
       for i=1,#list,3 do local a,b,c=list[i],list[i+1],list[i+2];local chosen
-        for _,q in ipairs(s.cells)do local x,z,mid=q[1],q[2],q[3][1];local r=underRect(mid)
-          local inUV=true;for j=i,i+2 do local v=list[j];if v[4]<r[1]-1e-7 or v[4]>r[3]+1e-7 or v[5]<r[2]-1e-7 or v[5]>r[4]+1e-7 then inUV=false;break end end
-          local cx,cz=(a[1]+b[1]+c[1])/3,(a[3]+b[3]+c[3])/3
+        if i%1536==1 then deps.yieldSafe() end
+        local cx,cz=(a[1]+b[1]+c[1])/3,(a[3]+b[3]+c[3])/3
+        for _,q in ipairs(s.cells)do local x,z,mid=q[1],q[2],q[3][1];local r=materials[q]
           local inSite=resort and cx>=37.79 and cx<=43.21 and cz>=5.97 and cz<=8.03 or not resort and cx>=x-1e-7 and cx<=x+1+1e-7 and cz>=z-1e-7 and cz<=z+1+1e-7
           local raised=not blue or a[2]>.750001 or b[2]>.750001 or c[2]>.750001
+          if inSite and raised then
+          local inUV=true;for j=i,i+2 do local v=list[j];if v[4]<r[1]-1e-7 or v[4]>r[3]+1e-7 or v[5]<r[2]-1e-7 or v[5]>r[4]+1e-7 then inUV=false;break end end
           if inUV and inSite and raised then chosen={mid=mid,r=r};break end
+          end
         end
         if chosen and resort then
           -- Keep the same roof vertices; only separate the fence-painted backing.
@@ -40116,8 +42051,20 @@ false,
     local room=deps.require("mesh/interiors/SilphLobby")
     if deps.require("mesh/interiors/SilphLobbyRuntime").admit(grid,W,H,room,atlas) then
       opaque,cutoutUnder,cutoutOver,cutoutKeyed,IN.southWalls={},{},{},{},{}
+      -- Both jets also had fixed white glints sampled from tile 98.
+      -- Retain this common trim swatch everywhere outside the spray.
+      local function oldSpray(q)
+        if q[1]==990 then return true end
+        if q[1]~=98 or q[9]~=.09375 or q[10]~=.03125 then return false end
+        local center=q[6]<18 and 14.5 or 21.5
+        for j=6,16,5 do
+          if math.abs(q[j]-center)>.5 or math.abs(q[j+2]-11.65625)>.271 or
+             q[j+1]<1.578125 or q[j+1]>1.96875 then return false end
+        end
+        return true
+      end
       for _,q in ipairs(room.faces) do
-        if q[2]==0 then
+        if q[2]==0 and not oldSpray(q) then
           local function draw(list,r,lift)
             local function pt(i)return {q[i]+q[3]*lift,q[i+1]+q[4]*lift,q[i+2]+q[5]*lift}end
             local function uv(i)return {r[1]+q[i]*(r[3]-r[1]),r[2]+q[i+1]*(r[4]-r[2])}end
@@ -40267,6 +42214,63 @@ false,
       end
     end
   end
+  -- City-side boarding gate. Same white corrugated sheets and gold posts
+  -- as the seaward gate. The two art rows project above the actual footings.
+  if grid.vermilionGate and not isBorder and input.mapId=='FR_VERMILION_CITY'
+      and W==48 and H==40 and input.pair=='general__rom_082d4b24' then (function()
+    local floor=at(36,23).hgt
+    for dz=0,2 do for dx=0,2 do
+      local c=at(35+dx,21+dz)
+      if not c or c.mid~=716+8*dz+dx or c.hgt~=floor then return end
+    end end
+    for id,want in pairs({[716]=3137011594,[717]=4152460512,[718]=2856268734,[724]=3137011594,[725]=4152460512,[726]=2856268734,[732]=1560360506,[733]=4152460512,[734]=4101775300,[448]=3137011594,[450]=2856268734,[1740]=541012574,[1741]=3658561824,[1742]=4078538586,[1748]=3092460411,[1749]=3525992032,[1750]=2786682865}) do
+      local a=atlas.texels(id%1024,id>=1024 and 'over' or 'under')
+      if not a or #a~=256 then return end
+      local h=0
+      for k=1,256 do h=(h*131+a[k]+1)%4294967296 end
+      if h~=want then return end
+    end
+    local flattened={}
+    for i=1,#cutoutOver,3 do
+      local ok=true
+      for j=i,i+2 do
+        local v=cutoutOver[j]
+        if v[1]<35 or v[1]>38 or v[3]<21 or v[3]>23 or math.abs(v[2]-floor-.02)>.00001 then ok=false end
+      end
+      if ok then flattened[i]=true end
+    end
+    local count=0
+    for _ in pairs(flattened)do count=count+1 end
+    if count~=12 then return end
+    local n=0
+    for i=1,#cutoutOver,3 do if not flattened[i]then
+      for j=i,i+2 do n=n+1;cutoutOver[n]=cutoutOver[j] end
+    end end
+    for i=#cutoutOver,n+1,-1 do cutoutOver[i]=nil end
+    -- Remove painted post shadows only from the two outer ground cells.
+    -- Adjacent tiles have identical paving, trim and grass border.
+    for i=1,#opaque,3 do
+      local a,b,c=opaque[i],opaque[i+1],opaque[i+2]
+      local x=math.floor((a[1]+b[1]+c[1])/3)
+      if (x==35 or x==37) and a[2]==floor and b[2]==floor and c[2]==floor
+          and math.min(a[3],b[3],c[3])>=23 and math.max(a[3],b[3],c[3])<=24 then
+        local r=underRect(448+x-35)
+        for j=i,i+2 do
+          local v=opaque[j]
+          v[4]=r[1]+(v[1]-x)*(r[3]-r[1]);v[5]=r[2]+(v[3]-23)*(r[4]-r[2])
+        end
+      end
+    end
+    for _,t in ipairs(grid.vermilionGate)do
+      local mid=t.over and t.mid>=747 and t.mid<=749 and t.mid-31 or t.mid
+      local r=t.over and overRect(mid) or underRect(mid)
+      local list=t.over and cutoutOver or opaque
+      for _,v in ipairs(t.p)do
+        list[#list+1]={35+v[1],floor+v[2],22+v[3],r[1]+v[4]*(r[3]-r[1]),r[2]+v[5]*(r[4]-r[2]),t.n[1],t.n[2],t.n[3],nativeHarbor=t.tag}
+      end
+    end
+  end)() end
+
   -- The ferry boarding basin is an open quay. Its middle rail row is
   -- projected over the deck fascia in the original angled artwork.
   if input.pair=='harbor' and not isBorder and W==18 and H==14 and type(atlas.texels)=='function' then (function()
@@ -40502,6 +42506,250 @@ false,
     end
   end)() end
 
+  -- Four connected flights. Three start on Indigo and the lowest starts
+  -- on Route 23. The seam falls in a flat landing on both maps.
+  if grid.leagueFlights then (function()
+    local plaza=H==20
+    local seen={}
+    local function rebase(list)
+      local dst=1
+      for i=1,#list,3 do
+        local a,b,c=list[i],list[i+1],list[i+2]
+        local x,z=(a[1]+b[1]+c[1])/3,(a[3]+b[3]+c[3])/3
+        local keep,dy=true,0
+        if plaza then
+          keep=z<14 and (z<12 or (x>=6 and x<17))
+          dy=4
+        elseif z<1 or z<2 and (x<7 or x>=16 or x>=9 and x<14) then
+          keep=false
+        end
+        if keep then
+          for j=i,i+2 do
+            local v=list[j]
+            if dy~=0 and not seen[v] then
+              seen[v]=true
+              v[2]=v[2]+dy
+              maxY=math.max(maxY,v[2])
+            end
+            list[dst]=v;dst=dst+1
+          end
+        end
+      end
+      for j=#list,dst,-1 do list[j]=nil end
+    end
+    rebase(opaque)
+    if not plaza then
+      rebase(cutoutKeyed)
+      hQuad(opaque,16,1,17,2,.75,underRect(643),UP)
+      at(16,1).hgt=.75
+    end
+    if plaza then
+      -- The columns and lintels already sit over the two landings.
+      -- Preserve those meshes and raise each to its own landing.
+      for _,list in ipairs{cutoutOver,cutoutUnder,cutoutKeyed}do
+        for _,v in ipairs(list)do
+          if not seen[v] then seen[v]=true;v[2]=v[2]+(v[3]>18 and 1 or v[3]>15 and 3 or 4)end
+          maxY=math.max(maxY,v[2])
+        end
+      end
+      for _,p in ipairs(treeOccluders)do p.y0=p.y0+4;p.y1=p.y1+4 end
+      for _,p in ipairs(IN.voxelTrees and IN.voxelTrees.trees or {})do p.y=p.y+4 end
+      for z=0,13 do for x=0,W-1 do local c=at(x,z);c.hgt=c.hgt+4 end end
+      grid.nativeIndigoArches.groundY=1.75;grid.nativeIndigoArches.topY=6.75
+      grid.nativeIndigoArches.bases={3.75,1.75}
+    end
+    local wall=overRect(plaza and 721 or 728)
+    local rail=plaza and subRect(wall,.25,.54,.70,.68) or subRect(wall,.895,.29,.915,.60)
+    local cap=subRect(overRect(plaza and 712 or 728),.47,.04,.52,.12)
+    local function balustrade(x,z,t,y,b)
+      local d=(b-y)/(t-z)
+      local f=1/math.sqrt(1+d*d)
+      local function panel(a,b,c,d,r,nx,ny,nz)
+        local function v(p,u,w)vN(cutoutOver,p[1],p[2],p[3],r[u],r[w],nx,ny,nz)end
+        v(a,1,2);v(b,3,2);v(c,3,4);v(a,1,2);v(c,3,4);v(d,1,4)
+      end
+      local A,B,C,D={x,y+.52,z},{x+1,y+.52,z},{x+1,b+.52,t},{x,b+.52,t}
+      panel(A,D,C,B,cap,0,f,-d*f)
+      local low=math.min(y,b)-.12
+      panel(A,{x,low,z},{x,low,t},D,rail,-1,0,0)
+      panel(C,{x+1,low,t},{x+1,low,z},B,rail,1,0,0)
+      if not plaza and t==2 then
+        faceQuad(cutoutOver,'down',x,x+1,z,t,b,b+.52,rail)
+        local base=subRect(underRect(at(x,1).mid),.14,.63,.86,.985)
+        for _,side in ipairs{'left','right','up','down'}do
+          faceQuad(opaque,side,x+.09,x+.91,1.40,1.99,b+.52,b+.69,base)
+        end
+        hQuad(cutoutOver,x+.09,1.40,x+.91,1.99,b+.69,cap,UP)
+      end
+    end
+    local function landing(z,t,h,src)
+      for x=10,12 do
+        local r=underRect(at(x,math.floor(z)).mid)
+        hQuad(opaque,x,z,x+1,t,h,subRectV(r,src,src+t-z),UP)
+      end
+    end
+    grid.caveRamps=grid.caveRamps or {}
+    local function support(x,z,samples)
+      local key=z*W+x+1
+      if grid.terraceSupport then grid.terraceSupport[key]=nil end
+      if grid.caveRamps.sandRidgeSurfaces then grid.caveRamps.sandRidgeSurfaces[key]=nil end
+      at(x,z).hgt=samples[1]
+      table.insert(grid.caveRamps,1,{x=x,z=z,north=samples[1],south=samples[5],northEdge={width=1,samples=samples}})
+    end
+    for j=0,plaza and 2 or 0 do
+      local k=plaza and 14+j*2 or 0
+      local y=plaza and 4.75-j or 1.75
+      landing(k,k+.25,y,0)
+      landing(k+1.5,k+2,y-1,.5)
+      for x=10,12 do
+        for i=0,4 do
+          local z=k+.25+i*.25
+          local h=y-i*.2
+          local v=z-math.floor(z)
+          local r=underRect(at(x,math.floor(z)).mid)
+          hQuad(opaque,x,z,x+1,z+.25,h,subRectV(r,v,v+.125),UP)
+          faceQuad(opaque,'down',x,x+1,z,z+.25,h-.2,h-.0375,subRectV(r,v+.125,v+.25))
+          faceQuad(opaque,'down',x,x+1,z,z+.25,h-.0375,h,subRectV(r,v+.035,v+.083))
+        end
+      end
+      for x=9,13 do
+        support(x,k,{y,y,y-.2,y-.4,y-.6})
+        support(x,k+1,{y-.6,y-.8,y-1,y-1,y-1})
+      end
+      for _,x in ipairs{9,13}do
+        balustrade(x,k,k+.25,y,y)
+        balustrade(x,k+.25,k+1.5,y,y-1)
+        balustrade(x,k+1.5,k+2,y-1,y-1)
+      end
+    end
+    if grid.footSculptures then grid.footSculptures() end
+    -- Upper silhouettes follow the 124/113 face and cap rows. Each of
+    -- the four contours drops exactly a tier. The stagger at either end
+    -- belongs to that contour, not to another raised bank.
+    local function blend(t)
+      t=math.min(1,math.max(0,t))
+      return t*t*(3-2*t)
+    end
+    local function sample(x,z)
+      local u=math.min(x,23-x)
+      if not plaza then
+        local offset=1-blend(x<9 and x-6 or 18-x)
+        local a=math.min(1,math.max(0,z-offset))
+        return 1.75-a, a
+      end
+      local y=4.75
+      for i=0,2 do
+        local a=blend(u-(5-i))
+        local first= i==0 and 12 or 13+2*i
+        local start=first+(14.25+2*i-first)*a
+        local t=(z-start)/(1+.25*a)
+        if t<0 then break end
+        if t<1 then return y-t,t end
+        y=y-1
+      end
+      return y,1
+    end
+    for z=plaza and 12 or 0,plaza and 19 or 1 do
+      for x=0,W-1 do
+        local terrace=plaza and ((z<14 and (x<6 or x>=17)) or (z>=14 and (x<9 or x>=14)))
+        local foot=not plaza and ((z==0 and (x<9 or x>=14)) or (z==1 and (x<7 or x>=17)))
+        if terrace or foot then
+          local s={}
+          for i=0,4 do s[i+1]=sample(x+.5,z+i*.25)end
+          support(x,z,s)
+          local function tile(a,b,c,r)
+            local dx,dy,dz=b[1]-a[1],b[2]-a[2],b[3]-a[3]
+            local du,dv,dw=c[1]-a[1],c[2]-a[2],c[3]-a[3]
+            local nx,ny,nz=dy*dw-dz*dv,dz*du-dx*dw,dx*dv-dy*du
+            local f=1/math.sqrt(nx*nx+ny*ny+nz*nz)
+            for _,p in ipairs{a,b,c}do
+              vN(opaque,p[1],p[2],p[3],r[1]+(r[3]-r[1])*p[4],r[2]+(r[4]-r[2])*p[5],nx*f,ny*f,nz*f)
+            end
+          end
+          local turn=plaza and (x==3 or x==4 or x==5 or x==17 or x==18 or x==19) or
+                     not plaza and (x==6 or x==17)
+          local n=turn and 4 or 1
+          for i=0,n-1 do for j=0,3 do
+            local function pt(a,b)
+              local u,v=a/n,b/4
+              local h=sample(x+u,z+v)
+              return{x+u,h,z+v,u,v}
+            end
+            local a,b,c,d=pt(i,j),pt(i,j+1),pt(i+1,j+1),pt(i+1,j)
+            local function tri(p,q,s)
+              local top=math.max(p[2],q[2],s[2])
+              local low=math.min(p[2],q[2],s[2])
+              if top-low<1e-6 then
+                for _,v in ipairs{p,q,s}do v[5]=v[3]-z end
+                tile(p,q,s,underRect(foot and z==1 and 1 or 113))
+              else
+                local crest=math.ceil(top-.75-1e-6)+.75
+                for _,v in ipairs{p,q,s}do v[5]=math.max(0,math.min(1,crest-v[2]))end
+                tile(p,q,s,underRect(plaza and 124 or 121))
+              end
+            end
+            tri(a,b,c);tri(a,c,d)
+          end end
+        end
+      end
+    end
+  end)()end
+
+  if input.mapId=='FR_VIRIDIAN_CITY' and input.pair=='viridian_outdoor' and W==48 and H==40 and not input.isBorder then
+    (function()
+      local function raise(y)
+        return y+.3125*math.min(1,math.max(0,(y-.75)/.875))
+      end
+      local function inside(x,z)
+        return (x>=23.84 and x<=29.16 and z>=22 and z<=27.4)
+          or (x>=33.8 and x<=38.2 and z>=16.2 and z<=20.65)
+      end
+      -- Both building source door cells must be the known native leaf.
+      if at(26,26).mid~=98 or at(36,19).mid~=98 then return end
+      local seen={}
+      local function lift(v)
+        if seen[v] then return end
+        seen[v]=true
+        local old=v[2]
+        if old<1.625 and v[7]~=0 then
+          local nx,ny,nz=v[6],v[7]/(1+.3125/.875),v[8]
+          local length=math.sqrt(nx*nx+ny*ny+nz*nz)
+          if length>0 then v[6],v[7],v[8]=nx/length,ny/length,nz/length end
+        end
+        v[2]=raise(old)
+        if v[2]>maxY then maxY=v[2] end
+      end
+      for _,list in ipairs{opaque,cutoutUnder,cutoutOver} do
+        for i,v in ipairs(list) do
+          if i%1024==0 then deps.yieldSafe() end
+          if v[2]>.75 and inside(v[1],v[3]) then lift(v) end
+        end
+      end
+      for _,b in ipairs(buildingInfo) do
+        if (b.minX==24 and b.maxX==28 and b.minY==23 and b.maxY==26)
+          or (b.minX==34 and b.maxX==37 and b.minY==17 and b.maxY==19) then
+          for _,name in ipairs{'wallTopY','roofY','roofMinY','roofMaxY','bodyTopY','crownTopY'} do
+            if type(b[name])=='number' then b[name]=raise(b[name]) end
+          end
+          if b.wallTopY then b.wallHeight=b.wallTopY-b.groundY end
+          for _,door in ipairs(b.doors or {}) do
+            if (door.x==26 and door.z==26) or (door.x==36 and door.z==19) then door.h=1.25 end
+          end
+          for _,win in ipairs(b.windows or {}) do
+            if win.wy0 then win.wy0=raise(win.wy0) end
+            if win.wy1 then win.wy1=raise(win.wy1) end
+          end
+          -- Native pane triangle vertices generally alias the source mesh;
+          -- independently held copies receive the same correction exactly once.
+          for _,win in ipairs(b.nativeWindowTriangles or {}) do
+            for _,v in ipairs(win.vertices or {}) do
+              if v[2]>.75 and inside(v[1],v[3]) then lift(v) end
+            end
+          end
+        end
+      end
+    end)()
+  end
   local tris = (#opaque + #cutoutUnder + #cutoutOver + #cutoutKeyed + #IN.southWalls) / 3
   if indoor and atlas.standardSilphPCPalette then
     C.standardPC=deps.require("mesh/interiors/StandardPCReplacement").finish(input,W,H,grid,opaque,newV,atlas,underRect,overRect)
@@ -40699,6 +42947,13 @@ false,
       grid.caveRamps.sandRidgeSurfaces[key]=out
     end
   end)() end
+  -- Terrace triangles cover entire cells, including water contacts below
+  -- the .75 sand plane. Publish after sand-only hull reduction.
+  if grid.terraceSupport then
+    local terrain=grid.caveRamps.sandRidgeSurfaces or {}
+    for key,bin in pairs(grid.terraceSupport)do terrain[key]=bin end
+    grid.caveRamps.sandRidgeSurfaces=terrain
+  end
   grid.querySandRidge=function(surfaces,width,x,z)
     if not surfaces or x<0 or x>=width or z<0 then return nil end
     local bin=surfaces[math.floor(z)*width+math.floor(x)+1]
@@ -40732,7 +42987,10 @@ false,
           if x<0 or z<0 or x>=W or z>=H then return nil end;local c=input.cellAt(x,z);return c and c.mid
         end
         local m,n=mid(-1),mid(0)
-        if (not m or m==q[11]) and (not n or n==q[12]) then
+        -- These two ramp meshes share their edge vertices. Retire just the
+        -- former filler triangles between the two unraised approaches.
+        local joined=grid.leagueFlights and axis==2 and ((H==20 and k==20)or(H==160 and k==0)) and a>=0 and b<=24
+        if not joined and (not m or m==q[11]) and (not n or n==q[12]) then
           local north=axis==2 and sign<0 and grid.northCliffCourse(q[12])
           local r=north or underRect(donor)
           if r then
@@ -40747,9 +43005,48 @@ false,
               end
               return newV(x,h,z,r[1]+(r[3]-r[1])*(t-j),r[2]+(r[4]-r[2])*math.min(.98,.05+(math.max(ua,ub)-h)*.9),axis==0 and sign or 0,0,axis==2 and sign or 0)
             end
-            local vs={v(a,la),v(b,lb),v(b,ub),v(a,ua)}
             local order=(axis==0 and sign<0 or axis==2 and sign>0) and {1,2,3,1,3,4} or {3,2,1,4,3,1}
-            for _,i in ipairs(order) do opaque[#opaque+1]=vs[i] end
+            -- Lavender owns the low side of three native connections. Fit
+            -- inside its blocked border cells and keep the neighbouring rim
+            -- exact. End the west returns at the original path boundaries.
+            local bank=input.mapId=="FR_LAVENDER_TOWN" and
+              ((axis==2 and (k==20 or k==0 and sign==1)) or (axis==0 and k==0))
+            if bank then
+              local face=north or underRect(axis==0 and 121 or 124) or r
+              local function point(t,lo,hi,u)
+                local rise=hi-lo
+                local taper=math.min(1,rise/1.15)
+                if axis==0 then taper=taper*math.min(1,t<=8 and (8-t)*2 or (t-14)*2) end
+                local width=.98*taper
+                local d=width*(1-u)
+                local x,z=axis==0 and k+sign*d or t,axis==2 and k+sign*d or t
+                -- Shared southwest mitre
+                if axis==0 and t>19 then z=z-(t-19)*d
+                elseif axis==2 and k==20 and t<1 then x=x+(1-t)*d end
+                local ang=u*math.pi*.5
+                local drop=1-math.sin(ang)
+                local base=math.max(.75,lo-1.1*taper)
+                local height=hi-(hi-base)*drop
+                local side=(hi-base)*math.cos(ang)*math.pi*.5
+                local len=math.max(.00001,math.sqrt(width*width+side*side))
+                if rise<=EPS then width,len=1,1 end
+                local along=axis==0 and z or x
+                local tex=north and 1-(along-j) or along-j
+                local tx=face[1]+(face[3]-face[1])*(.005+.99*tex)
+                local ty=face[2]+(face[4]-face[2])*(.03+.75*drop)
+                return newV(x,height,z,tx,ty,axis==0 and sign*side/len or 0,width/len,axis==2 and sign*side/len or 0)
+              end
+              local l,rp=point(a,la,ua,0),point(b,lb,ub,0)
+              for step=1,4 do
+                local nl,nr=point(a,la,ua,step/4),point(b,lb,ub,step/4)
+                local vs={l,rp,nr,nl}
+                for _,i in ipairs(order) do opaque[#opaque+1]=vs[i] end
+                l,rp=nl,nr
+              end
+            else
+              local vs={v(a,la),v(b,lb),v(b,ub),v(a,ua)}
+              for _,i in ipairs(order) do opaque[#opaque+1]=vs[i] end
+            end
           end
         end
       end

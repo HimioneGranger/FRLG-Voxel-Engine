@@ -44,7 +44,8 @@ local function pedestal(ctx,list,p,g,H)
 end
 
 
-return function(out,overOut,newV,atlas,underRect,overRect)
+return function(out,overOut,newV,atlas,underRect,overRect,exteriorFaces)
+ if exteriorFaces then return sculptFaces end
  local ctx={env={underRect=underRect},newVfn=function()return newV end}
  local f=newV
  local list=out
